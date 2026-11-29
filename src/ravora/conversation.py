@@ -1,7 +1,8 @@
 """Sentence-at-a-time speech controller, bounded queues, and local SQLite memory."""
 from copy import copy
+from dataclasses import replace
 from functools import partial
-from ravora import ray_self_disclosure, session_window, viewer_dialogue
+from ravora import ray_self_disclosure, session_window, spoken_taste, viewer_dialogue
 import datetime as dt
 import json
 import logging
@@ -204,7 +205,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
 
     def _played(self,turn_id,*,capture,scope='offline',memory_enabled=True,memory_ttl_days=30,memory_capacity=16,
                memory_policy=None,memory_model=None,memory_min_confidence=.7,relationship_enabled=True,developer_id=None,program_latency=None,
-               unspoken_hooks=None):
+               unspoken_hooks=None, remember_tastes=False):
         now=time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
@@ -239,6 +240,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 if source and source[0]=='ray-initiative':memory_enabled=False;relationship_enabled=False
                 if relationship_enabled:self.record_relationship_played(db,turn_id,scope,now)
                 db.execute("UPDATE utterances SET status='playback_acknowledged',playback_ack_at=COALESCE(playback_ack_at,?) WHERE turn_id=? AND status='claimed'",(now,turn_id))
+                if (remember_tastes and memory_enabled and source and row[1] == scope+':'+source[2]
+                        and source[0] in ('twitch','youtube')):
+                    spoken_taste.remember(db,turn_id,row[0],scope,source[2],row[2],now,memory_ttl_days)
                 if (memory_enabled and developer_id and banter_preference(row[2])
                         and row[1].partition(':')[0]==scope and self.save_banter_feedback(
                             db,row[0],row[1].partition(':')[2],scope,developer_id,memory_ttl_days,now)):
@@ -500,7 +504,7 @@ class SpeechController:
             if session_mode and rag and viewer_recall_search.COMPARISON.search(comment) and (
                     not ram_rows or viewer_recall_search.has_named_topics(comment)):
                 from ravora.gemini_memory import source_block_reason
-                eligible = eligible or not source_block_reason(comment)
+                eligible = eligible or (not viewer_dialogue.asks_ray_preference(comment) and not source_block_reason(comment))
             if session_mode and ram_rows and viewer_recall_search.recent_reference(comment):
                 eligible = False
             candidates = lookup(self.store, viewer, comment, self.s, turn_id) if eligible else []
@@ -515,9 +519,11 @@ class SpeechController:
         wait_for_selection = bool(candidates) and (viewer_recall == 'jev' if use_viewer_recall else self.s.semantic_memory_mode=='jev')
         previous_message=self.store.semantic_previous_message(viewer,scope=self.s.mode,turn_id=turn_id) if candidates and not use_viewer_recall else ''
         topic_evidence = None
+        taste = ()
+        lead_render = None
         generation_history=history
         def prepare_context(key, *, repair=False):
-            nonlocal generation_history, ram_rows, topic_evidence
+            nonlocal generation_history, ram_rows, topic_evidence, taste
             # Refresh before dispatch: a removed source cannot survive in the
             # adapter's context from an earlier turn.
             if use_viewer_recall:
@@ -559,6 +565,7 @@ class SpeechController:
                 ram_rows = session_window.validated(self.store,binding.get('key'),read_window())
                 metrics['session_window'].update(sent_pairs=len(ram_rows), validate_ms=round((time.perf_counter()-began)*1000,3))
             recent=prior(self.s.memory_turns)
+            generation_decision['recent'] = recent
             if pace_questions:
                 cadence_history=recent if self.s.memory_turns>=JAPANESE_QUESTION_WINDOW else prior(JAPANESE_QUESTION_WINDOW)
                 questions=[asked_listener_in_japanese(line) for role,line in cadence_history if role=='model']
@@ -607,6 +614,9 @@ class SpeechController:
                 if dialogue_mode in ('day','shift','story','joke','wish','recap') and ram_rows and self.s.memory_turns:
                     topic_evidence = viewer_dialogue.session_topics(self.store, binding, turn_id)
                     labels, exchange_count = topic_evidence
+            if (plan and self.s.memory_enabled and viewer.startswith(('twitch:','youtube:')) and not disclosure
+                    and not (session_mode and eligible)):
+                taste = spoken_taste.recall(self.store,self.s.mode,comment,recent)
             if isinstance(self.text,GeminiText):
                 self.text.grounded_choices = (public_lines or viewer_dialogue.grounded_choices(
                     dialogue_mode, comment, recent, labels, self.s.language[:2])
@@ -625,6 +635,26 @@ class SpeechController:
                     instruction = 'Continue the concrete wish in your immediately previous answer; give one specific first step.'
                 plan = viewer_dialogue.apply_plan(plan, dialogue_mode, instruction)
                 metrics['viewer_dialogue'] = dict(mode=dialogue_mode, topics=labels)
+            if taste:
+                if isinstance(self.text,GeminiText):
+                    self.text.grounded_choices = ()
+                plan = replace(plan,delivery=(plan.delivery+' '+spoken_taste.direction(taste,comment)).strip(),has_spoken_taste=True)
+            if (plan and session_mode and voices and not eligible and not disclosure
+                    and spoken_taste.choice_with_reason(comment)):
+                generation_decision['choice_lead'] = True
+                if isinstance(self.text,GeminiText):
+                    self.text.grounded_choices = ()
+                plan = replace(plan, delivery=(plan.delivery + ' Lead with the selected option and one short reason '
+                               'in a single short sentence. End that sentence before any optional aside or question.').strip())
+            if (taste and plan and session_mode and voices and self.program_pcm and not initiative
+                    and isinstance(self.text,GeminiText) and self.s.language.startswith('ja')
+                    and getattr(voices['ja'],'local',False) and voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal'):
+                lead = spoken_taste.predictable_lead(comment,taste)
+                if lead:
+                    generation_decision['known_lead'] = lead
+                    ask_back = not any(asked_listener_in_japanese(line) for role,line in recent[-4:] if role=='model')
+                    self.text.grounded_choices = spoken_taste.known_reply_options(comment,lead,ask_back)
+                    plan = replace(plan,delivery=plan.delivery + ' Start with this exact spoken text: ' + lead)
             if hasattr(self.text,'set_character_plan'):self.text.set_character_plan(plan)
             generation_decision['character_plan']=plan
             self.memory_worker.character_referenced(memories)
@@ -641,13 +671,15 @@ class SpeechController:
             if not cancel.is_set():emit({'kind':'held','status':'held','code':'API_DISABLED','metrics':metrics})
             return metrics
 
-        def prepared(provider,operation,summary):
-            local = provider == 'tts' and getattr(speech, 'local', False)
-            model = getattr(speech, 'voice', models['tts']) if provider == 'tts' else models[provider]
+        def prepared(provider,operation,summary,*,voice=None):
+            adapter = speech if voice is None else voice
+            local = provider == 'tts' and getattr(adapter, 'local', False)
+            model = getattr(adapter, 'voice', models['tts']) if provider == 'tts' else models[provider]
             key=self.store.prepare_call(turn_id,provider,operation,summary,model=model,mode='local' if local else self.s.mode)
             publish('call_prepared',call_id=key,provider=provider,operation=operation)
             return key
-        def dispatch(key,provider,*,repair=False):
+        def dispatch(key,provider,*,repair=False,voice=None):
+            adapter = speech if voice is None else voice
             if not current():self.store.call_state(key,'cancelled_before_send');return False
             if provider=='gemini':
                 prepare_context(key,repair=repair)
@@ -655,7 +687,7 @@ class SpeechController:
                     self.store.call_state(key, 'held', code='AUTHORED_PUBLIC_REPLY')
                     publish('call_held',call_id=key,provider=provider,code='AUTHORED_PUBLIC_REPLY')
                     return True
-            local = provider == 'tts' and getattr(speech, 'local', False)
+            local = provider == 'tts' and getattr(adapter, 'local', False)
             remote = self.s.mode == 'cloud' and not local
             if provider=='gemini' and remote and self.s.monthly_reply_llm_usd:
                 return True  # GeminiText supplies the assembled payload size immediately before send.
@@ -672,17 +704,17 @@ class SpeechController:
         def accepted(key,provider):
             state='accepted' if current() else 'discarded_after_cancel'
             self.store.call_state(key,state);publish('call_'+state,call_id=key,provider=provider)
-        def failed(key,provider,exc):
+        def failed(key,provider,exc,*,voice=None):
             code=str(exc) if isinstance(exc,ProviderError) else 'PROVIDER_STAGE_FAILED'
             uncertain='CONNECTION_FAILED' in code or 'DEADLINE' in code or 'STREAM_INTERRUPTED' in code
             state='outcome_unknown' if uncertain else 'failed'
-            adapter={'gemini':self.text,'jev':self.reaction,'tts':speech}[provider]
+            adapter={'gemini':self.text,'jev':self.reaction,'tts':voice if voice is not None else speech}[provider]
             self.store.call_usage(key,getattr(adapter,'usage',{}))
             self.store.call_state(key,state,code=code);publish('call_failed',call_id=key,provider=provider,code=code,state=state)
             return code
 
         def generate():
-            nonlocal speech
+            nonlocal speech, lead_render
             buffer=SentenceBuffer(self.s.sentence_chars);characters=0;key=None;got_response=False
 
             def select_fixed(action, target, *, verify_memory=False):
@@ -789,6 +821,15 @@ class SpeechController:
                         if not readable(sentence.speech, target):
                             pending = ('repair', target)
                             return
+                    if (voices and decoder.structured and not initiative and not (session_mode and eligible)
+                            and viewer.startswith(('twitch:','youtube:')) and not isinstance(speech,RecordedReply)):
+                        question = viewer_dialogue.reciprocal_question(comment,sentence.speech,target,generation_decision['recent'])
+                        if question:
+                            joiner = (' ' if target=='en' else '') if sentence.speech.endswith(tuple('.!?。！？')) else ('。' if target=='ja' else '. ')
+                            wording = sentence.speech+joiner+question
+                            if len(wording)<=self.s.max_reply_chars:
+                                sentence = PublicOutput(wording,sentence.expression,sentence.motion)
+                                metrics['reciprocal_question_added'] = True
                     emit_speech(sentence)
 
                 def normalize_name(sentence, target):
@@ -800,6 +841,8 @@ class SpeechController:
 
                 def checked_memory_output(sentence, language):
                     nonlocal speech
+                    if taste and spoken_taste.recall(self.store,self.s.mode,comment,generation_decision['recent']) != taste:
+                        raise ProviderError('CHARACTER_MEMORY_SOURCE_REVOKED')
                     if session_mode and ram_rows:
                         live_rows = read_window()
                         if not all(r in live_rows for r in ram_rows) or session_window.validated(self.store,binding['key'],ram_rows)!=ram_rows:
@@ -833,6 +876,11 @@ class SpeechController:
                             recall.update(clarified=True, clarification_reason=reason,
                                           clarification_kind=kind, recorded=isinstance(speech, RecordedReply))
                             return PublicOutput(line) if isinstance(sentence, PublicOutput) else line
+                    if taste and isinstance(sentence,PublicOutput):
+                        name = spoken_taste.name_only(comment,taste,language)
+                        wording = name or spoken_taste.reason_reply(comment,sentence.speech)
+                        if wording != sentence.speech:
+                            return PublicOutput(wording,sentence.expression,sentence.motion)
                     return sentence
 
                 def emit_speech(sentence):
@@ -846,6 +894,8 @@ class SpeechController:
                         # The producer has validated the full reply. The consumer numbers and
                         # publishes each sentence while the previous one plays.
                         parts = japanese_reply_parts(sentence.speech)
+                        if generation_decision.get('choice_lead'):
+                            parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
                         if not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
                             pieces = parts
                     if initiative and self.program_pcm and decoder.structured:
@@ -888,6 +938,42 @@ class SpeechController:
                         metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000, 2)
                         emit_speech(checked)
                     return
+                lead = generation_decision.get('known_lead')
+                if lead and current():
+                    from concurrent.futures import Future
+                    from tempfile import TemporaryDirectory
+                    lead_voice = voices['ja']
+                    result = Future()
+                    lead_render = (lead, lead_voice, result)
+                    book_send = speaker.get('before_send')
+                    def synthesize_lead():
+                        job = None
+                        try:
+                            job = prepared('tts','synthesize',{'characters':len(lead),'chunk':0,'purpose':'candidate_lead'},voice=lead_voice)
+                            if not dispatch(job,'tts',voice=lead_voice):
+                                raise ProviderError('TURN_CANCELLED')
+                            with TemporaryDirectory(dir=self.output) as directory:
+                                path = Path(directory)/'lead.wav'
+                                pcm = []
+                                timing = lead_voice.create(lead, path, on_pcm=pcm.append)
+                                if len(pcm)!=1 or not pcm[0] or not 0<timing['duration']<=12:
+                                    raise ProviderError('INVALID_TTS_RESULT')
+                                wav = path.read_bytes()
+                            received(job,'tts')
+                            accepted(job,'tts')
+                            result.set_result((job,timing,wav,pcm[0]))
+                        except Exception as exc:
+                            try:
+                                if job and current():failed(job,'tts',exc,voice=lead_voice)
+                            finally:
+                                result.set_exception(exc)
+                    def prepare_voice(size,output,attempts):
+                        if book_send:book_send(size,output,attempts)
+                        if not current():raise ProviderError('TURN_CANCELLED')
+                        thread=threading.Thread(target=synthesize_lead,daemon=True)
+                        aux.append(thread)
+                        thread.start()
+                    speaker['before_send']=prepare_voice
                 for delta in self.text.stream(comment,generation_history,**speaker):
                     if not got_response:received(key,'gemini');got_response=True
                     if not current():break
@@ -1017,11 +1103,25 @@ class SpeechController:
                     sentence=sentence.speech
                 index=metrics['chunks'];name=f'{turn_id}-{index}.wav';path=self.output/name
                 publish('sentence',index=index,text=sentence)
-                key=prepared('tts','synthesize',{'characters':len(sentence),'chunk':index});reservation=None
+                used_voice = speech
+                rendered = None
+                cached_failure = None
+                if index==0 and lead_render and sentence==lead_render[0] and speech is lead_render[1]:
+                    try:
+                        rendered = lead_render[2].result(timeout=max(.001,deadline-self.clock()))
+                    except ProviderError as exc:
+                        # Only a known local 503 can switch to the already configured fallback.
+                        if str(exc)!='LOCAL_TTS_HTTP_503' or not getattr(speech,'fallback_voice',None):
+                            raise
+                        cached_failure = exc
+                    if not current():break
+                key=rendered[0] if rendered else (None if cached_failure else
+                    prepared('tts','synthesize',{'characters':len(sentence),'chunk':index}))
+                reservation=None
                 try:
                     if self.s.mode=='cloud' and not getattr(speech, 'local', False):
                         reservation=self.store.reserve(len(sentence),self.s.monthly_tts_chars)
-                    if not dispatch(key,'tts'):break
+                    if not rendered and not cached_failure and not dispatch(key,'tts'):break
                     tts_start=self.clock()
                     options = {}
                     sink = self.program_pcm
@@ -1034,18 +1134,26 @@ class SpeechController:
                             sink(turn_id, sentence, packet)
                         options['on_pcm'] = on_pcm
                     try:
-                        timing = speech.create(sentence, path, **options)
+                        if cached_failure:raise cached_failure
+                        if rendered:
+                            _,timing,wav,pcm = rendered
+                            path.write_bytes(wav)
+                            if 'on_pcm' in options:options['on_pcm'](pcm)
+                            metrics['parallel_lead_used'] = True
+                        else:
+                            timing = speech.create(sentence, path, **options)
                     except ProviderError as exc:
                         backup = getattr(speech, 'fallback_voice', None)
                         if (str(exc) != 'LOCAL_TTS_HTTP_503' or backup is None or index != 0
                                 or metrics.get('first_pcm_ms') is not None or not current()
                                 or self.reply_playable is None or not self.reply_playable()):
                             raise
-                        failed(key, 'tts', exc)
+                        if not cached_failure:failed(key, 'tts', exc)
+                        used_voice = backup
                         key = prepared('tts', 'synthesize', {'characters':len(sentence), 'chunk':index,
-                                                            'purpose':'local_cpu_fallback'})
+                                                            'purpose':'local_cpu_fallback'},voice=backup)
                         metrics['tts_failover'] = {'reason':str(exc), 'outcome':'attempted'}
-                        if not dispatch(key, 'tts'):
+                        if not dispatch(key, 'tts',voice=backup):
                             break
                         # No PCM has been released. Use the same voice in a separate local worker.
                         try:
@@ -1054,13 +1162,15 @@ class SpeechController:
                             metrics['tts_failover']['outcome'] = 'failed'
                             raise
                         metrics['tts_failover']['outcome'] = 'synthesized'
-                    received(key,'tts')
+                    if not rendered:received(key,'tts')
                     duration=timing.get('duration',0)
                     if not isinstance(duration,(int,float)) or not 0<duration<=60 or not path.is_file() or path.stat().st_size>12*1024*1024:raise ProviderError('INVALID_TTS_RESULT')
                     if reservation:self.store.usage_complete(reservation)
                     metrics['chunks']+=1;metrics['characters']+=len(sentence);reply.append(sentence)
-                    accepted(key,'tts')
-                except Exception as exc:raise ProviderError(failed(key,'tts',exc)) from None
+                    if not rendered:accepted(key,'tts')
+                except Exception as exc:
+                    if rendered or key is None:raise
+                    raise ProviderError(failed(key,'tts',exc,voice=used_voice)) from None
                 if not current():break
                 if brief:
                     # Validate the exact WAV before publishing any prefix, subtitle or audio.
@@ -1180,7 +1290,7 @@ class ConversationBridge:
                 memory_ttl_days=s.memory_ttl_days,memory_capacity=s.memory_queue_size,
                 memory_policy=self.controller.memory_worker.policy,memory_model=self.controller.memory_worker.model,
                 memory_min_confidence=s.memory_min_confidence,relationship_enabled=s.memory_enabled and s.relationship_enabled,developer_id=s.developer_id,
-                program_latency=program_latency,
+                program_latency=program_latency,remember_tastes=bool(character),
                 unspoken_hooks=hooks)
             audience = self.viewer.startswith('audience:')
             if accepted and not audience and s.memory_enabled and self.controller.store.memory_pending(self.viewer,s.mode):

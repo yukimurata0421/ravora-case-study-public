@@ -55,6 +55,7 @@ Japanese voice first reached program audio and checked the entire reply waveform
 | Speech output starts before text generation finishes. | Offline replay with mock providers | `python3 scripts/demo.py replay` |
 | A provisional reaction can arrive before the input ends; generation uses only the final transcript. | Replay with low-stability transcript hypotheses | `python3 scripts/demo.py early-reaction` |
 | Private developer dialogue reaches a public reply only as a reviewed summary, and revocation removes it. | Replay and unit tests | `python3 scripts/demo.py replay` |
+| Ray can explain the same preference to different viewers in Japanese and English. | [Ordered seven-turn trial](docs/measurements.md#choice-and-reason-in-program-audio) | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_spoken_taste.py` |
 | Viewer contact state respects daily caps, playback acknowledgements and owner/scope separation. | Replay with fictional contacts | `python3 scripts/demo.py relationships` |
 | Mouth shapes and video timestamps follow the audio sample clock. | Synthetic phone sequence and browser module tests | `python3 scripts/demo.py media-timing` |
 | Incoming chat or operator speech can take priority over a spontaneous turn. | [Scheduled playout and audience tests](tests/test_twitch_audience_idle.py) | [Reproduce the broadcast timing report](docs/studio-observations.md#try-the-pipeline-offline) |
@@ -181,7 +182,7 @@ environment are excluded from this snapshot.
 
 The portable slice retains the schema, turn fencing, provider boundaries, mock
 streaming, up to one reservation per reaction stage, character and reply-length policies,
-sharing approvals, and retrieval provenance. Its thirty-two schema migrations preserve
+sharing approvals, and retrieval provenance. Its thirty-four schema migrations preserve
 earlier reaction attempts and add source-bound contact accounting, dialogue routing,
 session and chat usage ledgers, broadcast timing, coverage and scheduled runs. The reference API adapters
 are available for inspection. The replay commands and console use mock providers

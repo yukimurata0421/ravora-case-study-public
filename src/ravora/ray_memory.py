@@ -146,6 +146,7 @@ class CharacterMemory:
         with self.store.connect() as db:
             db.execute("UPDATE character_memories SET status='deleted' WHERE scope=?", (self.scope,))
             db.execute('DELETE FROM dialogue_hooks WHERE scope=?', (self.scope,))
+            db.execute('DELETE FROM ray_spoken_tastes WHERE scope=?', (self.scope,))
 
     def set_preference(self, topic, strength, *, kind='preference'):
         if topic not in TOPICS or kind not in ('preference','value','interest') or type(strength) not in (int,float) or not 0<=strength<=1:

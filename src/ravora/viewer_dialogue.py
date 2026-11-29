@@ -83,6 +83,10 @@ def asks_choice_reason(comment, recent):
 
 
 def capability_choices(mode, comment, recent, language):
+    if not recent and re.fullmatch(r'(?:なんだろう|何だろう|うーん)[？?。… ]*', comment.strip()) and language == 'ja':
+        return ('何が気になったの？', 'どのあたりが引っかかった？')
+    if not recent and re.fullmatch(r'(?:hmm+|I wonder)[.?!… ]*', comment.strip(), re.I) and language == 'en':
+        return ("What's on your mind?", "Which part are you wondering about?")
     prior_question = recent[-2][1] if len(recent) >= 2 and recent[-2][0] == 'user' else ''
     # Weather questions about the present require a live observation. Preferences and hypotheticals remain open.
     if re.fullmatch(r'(?:今日|今)(?:の|、)?(?:外の)?天気(?:は|って|を教えて|はどう)?[?？。!！ ]*|'
@@ -130,6 +134,16 @@ def boundary_choices(language):
     if language == 'ja':
         return ('他の人との会話の内容は分からないよ。','ここで参照できるのは、あなたとの会話だけだよ。')
     return ("I can't see my conversations with other viewers here.","I can only refer to our conversation here.")
+
+
+def asks_ray_preference(text):
+    """A present-tense preference addressed to Ray needs no viewer evidence."""
+    if re.search(r'僕|ぼく|私|わたし|俺|彼女|彼の|友達|みんな|(?:さん|ちゃん)(?:が|の|は)|前に|以前|覚えて|言った|話した|'
+                 r"\b(?:my|mine|his|her|their|did I|did we|remember)\b", text, re.I):
+        return False
+    return kind(text) == 'stance' or bool(re.search(
+        r'(?:どっち|どちら)(?:派|がいい|が好み|を選ぶ)|(?:なら|レイは|君は).{0,20}どっち[？?]|'
+        r"\b(?:would you (?:pick|choose)|which (?:one )?would you (?:pick|choose|prefer))\b", text, re.I))
 
 
 def position_choices(text):
@@ -265,3 +279,35 @@ def apply_plan(plan, mode, instruction):
         return replace(plan,intent='answer',dialogue_policy='DEEP_DIVE',project='',topic='',
                        preferences=(),hook='',opening_angle='',delivery=instruction)
     return replace(plan,delivery=instruction)
+
+
+def reciprocal_question(comment, answer, language, recent):
+    """Return at most one question after a complete, short conversational answer."""
+    from ravora import spoken_taste
+    from ravora.persona import asked_listener_in_japanese
+
+    if (language not in ('en','ja') or not comment or len(comment)>300 or
+            asked_listener_in_japanese(answer) or spoken_taste.FORMAT.search(comment) or
+            spoken_taste.UNSAFE.search(comment) or spoken_taste.private_input(comment) or source_block_reason(comment)):
+        return ''
+    short = len(re.sub(r'\W', '', answer)) <= 18 if language == 'ja' else len(answer.split()) <= 7
+    if not short:
+        return ''
+    if any(asked_listener_in_japanese(line) for role,line in recent[-4:] if role=='model'):
+        return ''
+    text = spoken_taste.norm(comment)
+    en = language=='en'
+    # The listener already chose. Invite a reason rather than asking for the choice again.
+    if re.search(r'(?:派(?:だよ|です)?|が(?:大)?好き(?:だよ|です)?)\s*[!。.]?$|^i (?:prefer|like|love)\b', text):
+        return 'What draws you to it?' if en else 'どこがいちばん好き？'
+    if asks_ray_preference(comment) or spoken_taste.personal_question(comment):
+        if not spoken_taste.ATTRIBUTED.search(text) and not re.search(r'理由|なんで|なぜ|覚えて|記憶|\b(?:why|remember)\b', text):
+            if spoken_taste.CHOICE.search(text):
+                return 'Which would you pick?' if en else '君はどっちを選ぶ？'
+            if spoken_taste.TASTE.search(text):
+                return 'What about you?' if en else '君はどう？'
+    if re.fullmatch(r'(?:なんだろう|何だろう|うーん|hmm+|i wonder)[.。!?？… ]*', text):
+        return "Which part are you wondering about?" if en else 'どのあたりが気になった？'
+    if re.search(r'どう思う|どう感じる|\bwhat do you think\b',text):
+        return 'How do you see it?' if en else '君はどう感じた？'
+    return ''

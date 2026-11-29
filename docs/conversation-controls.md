@@ -4,6 +4,27 @@ This page covers voice selection, turn-taking, topic changes, Ray's interests,
 recall and cloud budgets. Source ownership and sharing rules are described
 separately in [memory ownership and sharing](privacy.md).
 
+## How Ray answers a preference question
+
+Ask Ray to choose between tea and coffee. She gives her choice and a short reason
+first. She can then ask what the viewer likes. A request for just the name gets a
+one-word answer. An ambiguous opening with no earlier exchange gets a short
+clarifying question.
+
+After acknowledged playback, Ray can remember a preference she stated in a
+public reply. The record contains a subject from a bounded vocabulary, the
+comparison or stance, and an optional reason drawn from the words she spoke.
+Another viewer can ask in English and get the same preference and reason.
+A viewer saying they like jazz provides no evidence about Ray's taste.
+The record expires within 30 days. Deleting its source comment removes the
+associated record.
+
+For a plain Japanese comparison with a known answer, the local voice can
+synthesize a candidate first phrase while the text request is in flight. The
+controller checks the returned wording and voice against that candidate after
+validating the reply. A match releases the prepared audio once. A different
+phrase uses normal synthesis. [Playback and rejection tests](../tests/test_spoken_taste.py)
+
 ## Selecting a voice
 
 The current integration sends US English to the Tokyo Chirp 3 HD endpoint with

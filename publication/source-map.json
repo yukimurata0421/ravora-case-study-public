@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Bilingual character interviews, viewer dialogue, local speech and scheduled Twitch chat layout.",
+  "source_state": "Portable studio with playback-backed character preferences, validated first-phrase synthesis and scheduled chat layout.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-11-28T23:35:22+09:00",
+  "updated_at_jst": "2026-11-29T14:59:18+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -51,8 +51,8 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b01968445e97193d07092db19fa9b8268949b51c8d0934d7a6467ec8b75c6422",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "sha256": "e21acf2b80e58e8e1eb1c6b6b392bcb169257abc04dbdd34d2f000a2481e1290",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "deploy/k3s/ray-monitor/Dockerfile",
@@ -102,8 +102,8 @@
       "path": "docs/conversation-controls.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "f2394e9a1d7c78fbddf0830678d58f5ff3456b4fee750880a0d0a5c67927dc75",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "sha256": "6948e46b63af97af8100f2e2256a085e1d03d6628f97a7d59561a1b658b6ef90",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "docs/early-reactions.md",
@@ -170,8 +170,8 @@
       "path": "docs/measurements.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "de0caa08b60d11c9ec95a481d84741677a9722e5829abd31601e80dd72f7cf46",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "sha256": "b8ec598585427fa4d4a1dffe5867e267e210255de798bccca1a60bf30d15b8cc",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "docs/media/ray-mouth-before-after-comparison.mp4",
@@ -441,8 +441,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "7f74bc3e122a80ee056f5046d0e163bba006107361f8e9091895f335de3e7be6",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "sha256": "a848d3b564e93f6e7f4742d5edec3410aa7ff87000f7caf414503fba023d619a",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -621,6 +621,13 @@
       "source": "case-study",
       "sha256": "30af12ac5ca3e9e70efcc7dced95c9e7dff966d08b6b2313f38635c258974a43",
       "note": "Previous public validation record, preserved unchanged."
+    },
+    {
+      "path": "publication/history/2026-11-28-chat-layout-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "5073a51b9b59ab40f0fa764686ca5aae46faadb077bafcd885f4429f82d46c2b",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "publication/measurement-summary.json",
@@ -871,11 +878,11 @@
     },
     {
       "path": "src/ravora/conversation.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "0b4cddaaf266f2855fd0a76a57032a697f031b969edc21a27c14c07cfd3984ae",
-      "sha256": "0b4cddaaf266f2855fd0a76a57032a697f031b969edc21a27c14c07cfd3984ae",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "ba97e1f8e8c4f4b9d56af7d8cf91f3b90f6139b59d7db9c6e994275226e6a6cf",
+      "sha256": "09ff4985d4637e218176b209ecbc08295a97e75600c9e6eaa8165aadef4d13e4",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -945,9 +952,9 @@
       "path": "src/ravora/fast_voice.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
-      "source_sha256": "4177fdfd4e6e846185554a8476b52f258614a6fe9e71653c04d2836711f08801",
-      "sha256": "03a61f9bf77256eca169765b311f6f67ba61f03dc058862853aa301181cd3554",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "83212b903328e0bcec1d64f64203a3ebae9e047a35098e54ef4408bf0f8a2930",
+      "sha256": "e44c3cb1f43bd2d9ac87e7146d251f5d9b9b71c87b613480f6dc9ca59f6520ef",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/fast_voice_server.py",
@@ -1137,9 +1144,9 @@
       "path": "src/ravora/memory.py",
       "kind": "copied",
       "source": "src/ravora/memory.py",
-      "source_sha256": "cb7683282499f775a01803e06dcee12fbea041bba1f4852536901e708c0df6ab",
-      "sha256": "cb7683282499f775a01803e06dcee12fbea041bba1f4852536901e708c0df6ab",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "b2d86abf8b10e8d4144cbc0b3eed581aae8930809c00e967840d1b306cb2844f",
+      "sha256": "b2d86abf8b10e8d4144cbc0b3eed581aae8930809c00e967840d1b306cb2844f",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/memory_extraction.py",
@@ -1414,6 +1421,22 @@
       "note": "Packaged SQLite migration for studio or viewer records."
     },
     {
+      "path": "src/ravora/migrations/033_spoken_tastes.sql",
+      "kind": "copied",
+      "source": "migrations/033_spoken_tastes.sql",
+      "source_sha256": "cf69b65df6fe03fc7b7b5f24a640ee6380656bdfb65617a000b454cea523b2c6",
+      "sha256": "cf69b65df6fe03fc7b7b5f24a640ee6380656bdfb65617a000b454cea523b2c6",
+      "note": "Packaged migration for source-linked preferences and their spoken reasons."
+    },
+    {
+      "path": "src/ravora/migrations/034_spoken_taste_reason.sql",
+      "kind": "copied",
+      "source": "migrations/034_spoken_taste_reason.sql",
+      "source_sha256": "320d71acfa25e57e9258b847d8b095d7898813368acdf280569232d9f664158b",
+      "sha256": "320d71acfa25e57e9258b847d8b095d7898813368acdf280569232d9f664158b",
+      "note": "Packaged migration for source-linked preferences and their spoken reasons."
+    },
+    {
       "path": "src/ravora/observation_site.py",
       "kind": "adapted",
       "source": "observation-site/scripts/collect_ray_public.py",
@@ -1471,11 +1494,11 @@
     },
     {
       "path": "src/ravora/providers.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "703cafb29ebef5be4dd3d665bd1e23c2b2d97fa538daa5adeb1b926ecb5e97b9",
-      "sha256": "703cafb29ebef5be4dd3d665bd1e23c2b2d97fa538daa5adeb1b926ecb5e97b9",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "a437ce72fe52fd17fded3b429d3b6eac67a4a919b08201cc7026c766156a0d61",
+      "sha256": "2bc0ab82f61bcd325f4f734f964b296b7e7b60ac34dc03e966b099bd37700754",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -1486,20 +1509,28 @@
       "note": "Adapted to the public package, its asset bindings or its synthetic test fixtures."
     },
     {
+      "path": "src/ravora/public_privacy.py",
+      "kind": "copied",
+      "source": "src/ravora/public_privacy.py",
+      "source_sha256": "bcd03e15c7e2d75fad4ce753c386f054eba2c04a2f13bf3cb1c6df3a9f4a1fc6",
+      "sha256": "bcd03e15c7e2d75fad4ce753c386f054eba2c04a2f13bf3cb1c6df3a9f4a1fc6",
+      "note": "Screen text before it can supply a public character preference."
+    },
+    {
       "path": "src/ravora/ray_character.py",
       "kind": "adapted",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "ac3961ca067321370ad67b2a85621f5582a7c3fc93cc70bb1bb74bdd54d934f3",
-      "sha256": "31e187731f75bf3d1432346640c8e749f719af6754bb77bf45dea19f40f714b6",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "cd5cb71e1a4b41994fae401f57c50f041659f5149965deb227ca5efa5e182120",
+      "sha256": "27f166bb37dd9fd7b4d08dceed8f29e9743d9fc9dd1ba19776dfe397a38db589",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/ray_memory.py",
       "kind": "adapted",
       "source": "src/ravora/ray_memory.py",
-      "source_sha256": "fc4167e902dda9574401b1f6e142f30d5476c747699645178e53a972041f24fd",
-      "sha256": "6816802629dce387e56438b02807b0b63a689ffdbc6be60ef1bd120591826c52",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "d281b19b6c0815f32cb67b259401ae30e26d5d1359b542905b7415693c66705e",
+      "sha256": "b434cb5f42ecf6d4d2c416aa11ee04ea7bd1a39fd455f554a6bebaaa6809b5a5",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/ray_page.py",
@@ -1626,6 +1657,14 @@
       "source_sha256": "8750fef7bf05fbe91321e0327e91251840dcb607f0c87f6713690b337fd87d69",
       "sha256": "cbf5b4be8acc20942b3e9b0715f1b59350d9a9b2f25864a618ad64a4d4623a87",
       "note": "Portable conversation studio, playback, observation or configuration."
+    },
+    {
+      "path": "src/ravora/spoken_taste.py",
+      "kind": "copied",
+      "source": "src/ravora/spoken_taste.py",
+      "source_sha256": "8a95eadf21c690ccd0d16759282721b01eefb078451d02aa81d180dd150774be",
+      "sha256": "8a95eadf21c690ccd0d16759282721b01eefb078451d02aa81d180dd150774be",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/stream_pitch.py",
@@ -1811,11 +1850,11 @@
     },
     {
       "path": "src/ravora/viewer_dialogue.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/viewer_dialogue.py",
-      "source_sha256": "d02368c5d2e7a00d617bb94d36ac1d788794b9d8447a4fafd8a5e1606f09cdee",
-      "sha256": "d02368c5d2e7a00d617bb94d36ac1d788794b9d8447a4fafd8a5e1606f09cdee",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "3fa080cb6b964dd589ffec0e3d352cdedb892961bc48c2fd8f0c0ddddd496cf4",
+      "sha256": "80102771363cc6623954eefe0c9ad32ab9537d600cdbec9aaf64693dfb44b952",
+      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
     },
     {
       "path": "src/ravora/viewer_recall.py",
@@ -2196,8 +2235,8 @@
       "path": "tests/test_case_study.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "a9b20f05138f4b60edf8fcc10670bf7071ee07fdd6c1da980be0261b6b0026d8",
-      "note": "Offline studio regression using synthetic inputs."
+      "sha256": "06f24f7da5304a3f02a7239fcb484ff7625e850eac1f3c9bacd06af114a61b49",
+      "note": "Public guide, package regression or preserved validation record."
     },
     {
       "path": "tests/test_chat_selection.py",
@@ -2434,6 +2473,14 @@
       "source_sha256": "531919dfbc7ff0705ea462c55fcfbec6df52921a377c78dafb757e6e45ef9479",
       "sha256": "a6655f28eda2162e1bf1c95abf7f36de3c13daa99712946f3a7de01f61e660cc",
       "note": "Offline studio regression using synthetic inputs."
+    },
+    {
+      "path": "tests/test_spoken_taste.py",
+      "kind": "adapted",
+      "source": "tests/test_spoken_taste.py",
+      "source_sha256": "3482b18a29c0bbbff4b16d32747c4d271d54b58a2a3bc07ab49434b4c6e3a6be",
+      "sha256": "4124fc0463da1167e8487ac7a58d12eec6d638751114704b0875303fe4bf46d7",
+      "note": "Synthetic playback, source removal, bilingual recall and validated release of a prepared audio phrase."
     },
     {
       "path": "tests/test_studio_launchers.py",

@@ -37,6 +37,8 @@ class MemoryRepository(Database):
 
     @staticmethod
     def purge_expired(db,now):
+        if db.execute('PRAGMA user_version').fetchone()[0] >= 33:
+            db.execute('DELETE FROM ray_spoken_tastes WHERE expires_at<=?', (now,))
         db.execute("""UPDATE memory_jobs SET status='cancelled',reason='SOURCE_EXPIRED',completed_at=?,
             claim_token=NULL,lease_until=NULL WHERE status IN ('pending','running') AND source_event_id IN
             (SELECT id FROM source_events WHERE expires_at<=? OR raw_purged_at IS NOT NULL OR is_deleted=1)""",(now,now))

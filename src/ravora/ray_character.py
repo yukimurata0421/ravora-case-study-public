@@ -208,6 +208,7 @@ class PublicPlan:
     introduce_show: bool = False
     opening_angle: str = ''
     delivery: str = ''
+    has_spoken_taste: bool = False
 
     def instruction(self):
         # This projection is intentionally constructed, never asdict(InnerState).

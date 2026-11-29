@@ -716,7 +716,7 @@ class FastVoiceSession:
         accepted=self.store.played(token['turn_id'],scope=self.s.mode,memory_enabled=self.s.memory_enabled,memory_ttl_days=self.s.memory_ttl_days,
             memory_capacity=self.s.memory_queue_size,memory_policy=self.memory.policy,memory_model=self.memory.model,memory_min_confidence=self.s.memory_min_confidence,
             relationship_enabled=self.s.memory_enabled and self.s.relationship_enabled,developer_id=self.s.developer_id,
-            unspoken_hooks=self.character.hooks_for(self.key) if self.character else None)
+            remember_tastes=bool(self.character),unspoken_hooks=self.character.hooks_for(self.key) if self.character else None)
         if accepted:
             if not self.initiative:
                 if self.generated_asked is None:self.recent_questions.clear()

@@ -9,6 +9,32 @@ The [character interview trials](character-interview.md#measuring-comment-to-spe
 measure application receipt through the first audible sample in program output.
 The trials below use their own input and output boundaries.
 
+## Choice and reason in program audio
+
+On November 29, 2026 (JST), an isolated development studio replayed seven
+comments in their original order. Separate test viewers asked about the same
+preference in Japanese and English. The test database already held Ray's
+previously voiced preference for tea and its reason. Each interval starts at
+comment intake and ends at the first audible sample detected in program audio.
+
+| Turn | Comment or request | Onset (ms) |
+| --- | --- | ---: |
+| 1 | Tea or coffee, in Japanese | 1,441.6 |
+| 2 | Viewer says they like jazz | 1,443.9 |
+| 3 | Another viewer reverses the two choices | 1,209.4 |
+| 4 | Why? | 1,246.4 |
+| 5 | Tea or coffee, in English | 1,584.6 |
+| 6 | Give just the name | 1,176.0 |
+| 7 | Ambiguous opening from a new viewer | 615.7 |
+
+The Japanese and English replies both chose tea because its aroma was calming.
+Six turns used the live text provider. The last used an authored clarification.
+Both voices ran on a GPU. All nine synthesized chunks matched the recorded
+program waveform through their final audible sample. The median onset was
+1,246.4 ms. In an earlier revision the first choice took 2,004.2 ms and the
+name-only answer took 1,806.3 ms. The public package exercises these paths
+offline with synthetic inputs. [Conversation behavior](conversation-controls.md#how-ray-answers-a-preference-question)
+
 ## Direct local orchestration trial
 
 | Delivery profile | Trials | Mean input-send completion to browser audio signal |

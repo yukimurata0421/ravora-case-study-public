@@ -247,7 +247,7 @@ class GeminiText:
         if studio_wire:
             from ravora.viewer_dialogue import position_choices
             # Leave room to name the subject in a short English reply (including misspelled input).
-            choices = position_choices(comment) if not speech_repair_language and self.s.language=='ja-JP' else ()
+            choices = position_choices(comment) if not self.character_plan.has_spoken_taste and not speech_repair_language and self.s.language=='ja-JP' else ()
             if self.grounded_choices and speech_repair_language in (None,self.s.language[:2]):
                 choices = self.grounded_choices
             prompt = prompt.replace('Speak in plain text without stage directions.','')
