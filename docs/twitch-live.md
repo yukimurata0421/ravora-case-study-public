@@ -123,5 +123,8 @@ Twitch Stream Manager and the watch player for delivery. The
 [operations record](twitch-live-operations-20261124.md) shows how a real
 reply was timed at both the sender and the player.
 
+To send Ray a typed host comment or read the latency card, see the
+[operator console guide](studio-operations.md#send-a-typed-comment-from-windows).
+
 For continuous publishing and reopening the same operator screen, use the
 [user-service setup and Windows launcher](studio-operations.md#run-the-studio-as-a-linux-user-service).

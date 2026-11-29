@@ -54,6 +54,12 @@ class LiveHandler(Handler):
             with program.lock:
                 stage = asdict(program.stage)
             self.reply(200, stage)
+        elif re.fullmatch(r'/v1/host/comment/[0-9a-f]{32}', path):
+            from ravora.studio_text import status
+            self.reply(200, status(program, path.rsplit('/', 1)[1]))
+        elif path == '/v1/host/telemetry':
+            from ravora.studio_telemetry import snapshot
+            self.reply(200, snapshot(program))
         elif path == '/v1/host/metrics':
             self.reply(200, self.server.metrics.snapshot())
         elif path == '/v1/status':
@@ -82,7 +88,12 @@ class LiveHandler(Handler):
         owner = self.headers.get('X-Mic-Session')
         dell = getattr(self.server, 'dell_mic', None)
         mic = dell or program.mic
-        if self.path == '/v1/host/language':
+        if self.path == '/v1/host/comment':
+            from ravora.studio_text import submit
+            request = self.object(('text',))
+            result = submit(program, self.headers.get('X-Input-ID'), request['text'])
+            self.reply(202 if result['status'] == 'queued' else 200, result)
+        elif self.path == '/v1/host/language':
             request = self.object(('language',))
             self.reply(200, program.select_language(request['language']))
         elif self.path == '/v1/host/mic/volume':

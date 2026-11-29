@@ -5,19 +5,47 @@
 <body class="studio"><main>
 <header class="studio-head"><h1>RAY <span>配信スタジオ</span></h1>
 <a href="/overlay" target="_blank" rel="noopener">配信画面を開く ↗</a></header>
+<div class="studio-overview">
 <section class="screen" aria-label="配信プレビュー">
 <canvas id="screen" width="1920" height="1080" role="img" aria-label="Rayの配信画面、コメントと発話字幕"></canvas>
 <p id="screen-status" role="status">配信画面を接続中…</p></section>
+<section id="turn-telemetry" class="telemetry" aria-labelledby="telemetry-heading">
+<header class="telemetry-head"><h2 id="telemetry-heading" lang="en">Live telemetry</h2><span id="turn-source">入力待ち</span></header>
+<ol class="turn-stages">
+<li id="step-received"><span>コメント受付</span><output>—</output></li>
+<li id="step-model"><span>LLM 初回応答</span><output>—</output></li>
+<li id="step-audio"><span>最初の音声チャンク</span><output>—</output></li>
+<li id="step-play"><span>番組音声で発声</span><output>—</output></li>
+</ol>
+<div class="turn-result"><span>コメント取得 <span class="nowrap">→ 初声</span></span>
+<strong id="turn-timer">—</strong><small id="turn-target">目標 <span class="nowrap">1.800 秒</span></small></div>
+<p id="turn-note" role="status">計測データを待っています。</p>
+</section>
+</div>
+<dl class="run-meta">
+<div><dt>配信開始 <small>JST</small></dt><dd id="run-start">—</dd></div>
+<div><dt title="管理画面が初回計測時に取得したGit HEADと、Rayが読み込んだ会話リリース">Git HEAD / 稼働版</dt><dd id="run-build">—</dd></div>
+<div><dt>実行環境</dt><dd id="run-hardware">—</dd></div>
+</dl>
 <section class="controls" aria-label="ホストの音声操作">
+<form id="host-comment-form">
+<label for="host-comment">Rayにコメントを送る</label>
+<div class="actions"><input id="host-comment" type="text" maxlength="1000" placeholder="コメントを入力…" autocomplete="off" required>
+<button id="host-comment-send" type="submit" disabled>コメントを送信</button></div>
+<p id="host-comment-status" role="status" aria-live="polite"></p>
+</form>
+<div class="voice-panel"><div class="voice-title"><h2>マイク・返答モニター</h2>
 <div id="language-tabs" role="tablist" aria-label="ホストとの会話言語" hidden>
 <button id="tab-ja" role="tab" aria-selected="false" aria-controls="conversation" tabindex="-1" data-language="ja">日本語</button>
 <button id="tab-en" role="tab" aria-selected="false" aria-controls="conversation" tabindex="-1" data-language="en" lang="en">English</button>
 </div>
-<span id="language-error" role="status"></span>
+</div><span id="language-error" role="status"></span>
 <div id="conversation"><div class="actions">
 <label for="talk-mode">会話モード</label><select id="talk-mode"><option value="auto">ハンズフリー</option><option value="manual">押して話す</option></select>
 <button id="mic" type="button" aria-pressed="false" disabled>マイクをオン</button>
-<div class="mic-volume">
+<button id="record" type="button" aria-pressed="false" disabled>Rayに話しかける</button>
+<button id="monitor" type="button" aria-pressed="false" disabled>返答モニターを有効化</button></div>
+<div class="volume-row"><div class="mic-volume">
 <label for="host-volume">自分の配信音量</label>
 <input id="host-volume" type="range" min="-24" max="0" step="1" disabled>
 <output for="host-volume" id="host-volume-value">— dB</output>
@@ -28,14 +56,14 @@
 <output for="bgm-volume" id="bgm-volume-value">— dB</output>
 <span id="bgm-track"></span>
 </div>
-<button id="record" type="button" aria-pressed="false" disabled>Rayに話しかける</button>
-<button id="monitor" type="button" aria-pressed="false" disabled>返答モニターを有効化</button></div>
+</div>
+
 <p id="reply-mode"></p>
 <p id="host-volume-error" role="status"></p>
 <p id="bgm-volume-error" role="status"></p>
 <p id="transport-status" role="status" hidden></p>
 <p id="chat-status" role="status" hidden></p>
-<p id="notice" role="status">マイクはミュートです。</p></div></section>
+<p id="notice" role="status">マイクはミュートです。</p></div></div></section>
 <section id="studio-metrics" aria-labelledby="metrics-heading">
 <header class="metrics-head"><div><h2 id="metrics-heading">稼働モニター</h2><p id="metrics-fresh" role="status">計測待ち</p></div>
 <label>表示期間 <select id="metrics-window"><option value="60">直近1分</option><option value="300" selected>直近5分</option></select></label></header>

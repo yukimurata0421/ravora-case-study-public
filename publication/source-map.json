@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Portable studio with playback-backed character preferences, validated first-phrase synthesis and scheduled chat layout.",
+  "source_state": "Portable studio with playback-backed preferences, authenticated typed host comments and per-input program speech timing.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-11-29T14:59:18+09:00",
+  "updated_at_jst": "2026-11-29T17:03:18+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -51,7 +51,7 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e21acf2b80e58e8e1eb1c6b6b392bcb169257abc04dbdd34d2f000a2481e1290",
+      "sha256": "b712843fbc16082d8cba8882f69ffedfb539b9eb59cdb5ef62f421563c89f2f8",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -235,7 +235,7 @@
       "path": "docs/studio-operations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "9bc39cd88619f458f2a66308e39020452c9ca61b87e11ffb1cf547a2a763cced",
+      "sha256": "e5ca7ac426114a904c27f965713d6a33ca9b8ae385692b9cdaf96d6295544de8",
       "note": "Portable user-service setup, audio controls, observability and measurements."
     },
     {
@@ -250,7 +250,7 @@
       "kind": "adapted",
       "source": "docs/twitch-live.md",
       "source_sha256": "b85315deeb71e1045b7e6a61bf299337356393e9f7ffb69a058afe8652f4bc3f",
-      "sha256": "caaa48408438b225ed2693172015ab1aa9234f06c8ae1fca5039f5a859e3d072",
+      "sha256": "2990a3b99671cedd9ca152821736bf5ce9f2ec2815522bb39c232b4dec2e6546",
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
@@ -278,7 +278,7 @@
       "path": "docs/youtube-live.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "a8699114f5397300c54f7c7193d3727d9925964c24f9627bfb98e2a8ea80a103",
+      "sha256": "c4f845a13bdc71c3654ce2488accad8f4f188bee5105dc52b51062ac467b644d",
       "note": "YouTube managed event, recovery and chat budgeting guide."
     },
     {
@@ -441,7 +441,7 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "a848d3b564e93f6e7f4742d5edec3410aa7ff87000f7caf414503fba023d619a",
+      "sha256": "3d54a35fb772826c93eb3584144251964ea1b87519a70c0ce668baa245c414b5",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -628,6 +628,13 @@
       "source": "case-study",
       "sha256": "5073a51b9b59ab40f0fa764686ca5aae46faadb077bafcd885f4429f82d46c2b",
       "note": "Public guide, package regression or preserved validation record."
+    },
+    {
+      "path": "publication/history/2026-11-29-spoken-preference-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "note": "Preserved validation record from the previous public snapshot.",
+      "sha256": "a6d9213191cb82e1d172ec29969c694caedd135622981b0c59dd2b5782ef784c"
     },
     {
       "path": "publication/measurement-summary.json",
@@ -1040,9 +1047,9 @@
       "path": "src/ravora/live_http.py",
       "kind": "adapted",
       "source": "src/ravora/live_http.py",
-      "sha256": "32025eb23ed7b255bb1fed634a85d9b3162ffa010aee5e40ef1545d993eb6594",
-      "source_sha256": "e42314ffcb07d854b669f286215b960fdcfcb4fb997f460c815745bcf938143b",
-      "note": "Adapt the authenticated monitor and metrics endpoints to bundled web assets."
+      "sha256": "4c2b8e01b2187aa242a29f3c47d95073e2b0d2faf9474d1d2ce39dca9472ead2",
+      "source_sha256": "cd7369a4d8a57989d244304dfa66c77152f1def64f911568886bc7f583cdf284",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "src/ravora/live_media.py",
@@ -1731,6 +1738,22 @@
       "note": "Public broadcast studio implementation."
     },
     {
+      "path": "src/ravora/studio_telemetry.py",
+      "source": "src/ravora/studio_telemetry.py",
+      "sha256": "b7551c74167f755e37752285ebdfdd4e217a20d67e128a45accda76c639ba00f",
+      "source_sha256": "92903b565fc1f47b57705f0633472e4f368a5067a2db6770e45f110a04f0b15b",
+      "kind": "adapted",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/studio_text.py",
+      "source": "src/ravora/studio_text.py",
+      "sha256": "959b17ead2ce39cf3a5ab179a6815c300e253657440b73e83a082f8e5a350cb6",
+      "source_sha256": "959b17ead2ce39cf3a5ab179a6815c300e253657440b73e83a082f8e5a350cb6",
+      "kind": "copied",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+    },
+    {
       "path": "src/ravora/twitch_ack.py",
       "kind": "copied",
       "source": "src/ravora/twitch_ack.py",
@@ -1924,33 +1947,33 @@
       "path": "src/ravora/web/developer/live-host.html",
       "kind": "copied",
       "source": "renderer/developer/live-host.html",
-      "sha256": "5764806cb7e62db0d751f8c69f50eefa7a8c9eddf796629e4e5b5045c3b9c293",
-      "source_sha256": "5764806cb7e62db0d751f8c69f50eefa7a8c9eddf796629e4e5b5045c3b9c293",
-      "note": "Studio runtime or synthetic regression port from the development snapshot."
+      "sha256": "96cbc45f35f229289bbd077589e219ac074430b11f6d0a0425dcba82232cb061",
+      "source_sha256": "96cbc45f35f229289bbd077589e219ac074430b11f6d0a0425dcba82232cb061",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "src/ravora/web/developer/live-host.js",
       "kind": "copied",
       "source": "renderer/developer/live-host.js",
-      "source_sha256": "08fa7f8afbc2963b8a5db232f978dd53244b83705f1adc34fdebb46f9808004a",
-      "sha256": "08fa7f8afbc2963b8a5db232f978dd53244b83705f1adc34fdebb46f9808004a",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "6ea083825325a4338c8335bee56d0fa7cec45b29e2a388e7c58398ff57046168",
+      "sha256": "6ea083825325a4338c8335bee56d0fa7cec45b29e2a388e7c58398ff57046168",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "src/ravora/web/developer/live-metrics.css",
       "kind": "copied",
       "source": "renderer/developer/live-metrics.css",
-      "sha256": "9d00edd86a8c0f890e3685df9443af1a78667e095a57886008f84bf886e6bbad",
-      "source_sha256": "9d00edd86a8c0f890e3685df9443af1a78667e095a57886008f84bf886e6bbad",
-      "note": "Studio runtime or synthetic regression port from the development snapshot."
+      "sha256": "f0c6c709eca519732a53352518302c190fb600f92a655b9953065ce80b97b3c0",
+      "source_sha256": "f0c6c709eca519732a53352518302c190fb600f92a655b9953065ce80b97b3c0",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "src/ravora/web/developer/live-metrics.js",
       "kind": "copied",
       "source": "renderer/developer/live-metrics.js",
-      "sha256": "afc268340b8b747bfe62e217ceee9e9a4f59cae12c4741b9d8ff946b767631b1",
-      "source_sha256": "afc268340b8b747bfe62e217ceee9e9a4f59cae12c4741b9d8ff946b767631b1",
-      "note": "Studio runtime or synthetic regression port from the development snapshot."
+      "sha256": "0e3269d3dd77686ccdaa506dd985d28be48205e592c1c20d56fe435bf4a51d2e",
+      "source_sha256": "0e3269d3dd77686ccdaa506dd985d28be48205e592c1c20d56fe435bf4a51d2e",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "src/ravora/web/developer/live-monitor.js",
@@ -2512,6 +2535,22 @@
       "source_sha256": "cc2ff4bc4f7c0223ba32c4f0fed214ff18482d6a681eb6ae24b1aff78e8ea071",
       "sha256": "cc2ff4bc4f7c0223ba32c4f0fed214ff18482d6a681eb6ae24b1aff78e8ea071",
       "note": "Synthetic regression for the broadcast and observation pipeline."
+    },
+    {
+      "path": "tests/test_studio_telemetry.py",
+      "source": "tests/test_studio_telemetry.py",
+      "sha256": "9ac34a02ae5b6ce5bc0a45f061c641398eac2ea2cf627850082f1d9be9705d67",
+      "source_sha256": "09f067eddc2e47fd14d78cae6ded9560411e82dc935bcb560c0bcbf7c708a44d",
+      "kind": "adapted",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+    },
+    {
+      "path": "tests/test_studio_text.py",
+      "source": "tests/test_studio_text.py",
+      "sha256": "869898feeecfd0bbac8968ebc3a60507bc187a5e2f121ee9b6b8ca11150a4d50",
+      "source_sha256": "f30553213de806ff1512fac91676c443d40e9d7eb0b30f425408481b900f33f8",
+      "kind": "adapted",
+      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
       "path": "tests/test_twitch_audience_idle.py",

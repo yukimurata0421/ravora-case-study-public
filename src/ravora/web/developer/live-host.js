@@ -3,7 +3,143 @@ import { startMetrics } from './live-metrics.js';
 const secret = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 const headers = {Authorization: 'Bearer ' + secret};
+function startTurnTelemetry(headers) {
+  const panel = document.querySelector('#turn-telemetry');
+  if (!panel) return;
+  const $ = id => document.getElementById(id);
+  const dates = new Intl.DateTimeFormat('ja-JP', {timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit',
+    day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'});
+  const clock = new Intl.DateTimeFormat('ja-JP', {timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit',
+    second: '2-digit', fractionalSecondDigits: 3, hourCycle: 'h23'});
+  const seconds = ms => (ms / 1000).toFixed(3) + ' 秒';
+  const phases = {queued: '返答待ち', claimed: '返答準備中', processing: '返答処理中', generated: '返答生成済み',
+    played: '再生完了', dropped: '受付見送り', failed: '返答失敗', expired: '期限切れ', held: '保留',
+    cancelled: 'キャンセル', removed: '削除済み'};
+  function line(id, value, label) {
+    const row = $(id);
+    row.classList.toggle('observed', value !== null);
+    row.querySelector('output').textContent = value ?? '—';
+    if (label) row.querySelector('span').textContent = label;
+  }
+  function render({meta, turn}) {
+    $('run-start').textContent = Number.isFinite(meta.started) ? dates.format(meta.started * 1000) : '—';
+    $('run-build').textContent = [meta.checkout?.slice(0, 8) || '—', meta.release?.slice(0, 8) || '—'].join(' / ');
+    $('run-build').title = [meta.checkout, meta.release].filter(Boolean).join(' / ');
+    $('run-hardware').textContent = meta.hardware || '—';
+    const sources = {twitch: 'Twitch', youtube: 'YouTube', 'live-host': 'ホスト'};
+    $('turn-source').textContent = turn ? '直近の' + (sources[turn.source] || '入力') + ' · ' + (phases[turn.status] || '取得済み') : '入力待ち';
+    line('step-received', turn ? clock.format(turn.received * 1000) : null);
+    line('step-model', Number.isFinite(turn?.llm_ms) ? seconds(turn.llm_ms) : null);
+    if (turn?.authored && !Number.isFinite(turn.llm_ms)) $('step-model').querySelector('output').textContent = '定型応答';
+    line('step-audio', Number.isFinite(turn?.audio_ms) ? seconds(turn.audio_ms) : null,
+      turn?.audio_kind === 'buffer' ? '先頭バッファ準備' : '最初の音声チャンク');
+    const played = Number.isFinite(turn?.play_ms);
+    line('step-play', played ? seconds(turn.play_ms) : null);
+    $('turn-timer').textContent = played ? (turn.play_ms / 1000).toFixed(3) : '—';
+    $('turn-timer').dataset.unit = played ? '秒' : '';
+    panel.dataset.result = played ? (turn.within_target ? 'pass' : 'late') : 'pending';
+    $('turn-target').firstChild.textContent = played ? (turn.within_target ? '達成 · ' : '超過 · ') : '目標 ';
+    const waiting = turn && !played && ['queued','claimed','processing','generated'].includes(turn.status);
+    $('turn-note').textContent = !turn ? 'この枠のコメントを待っています。' : waiting ? '番組音声の初声を計測中。' :
+      (turn.audio_kind === 'buffer' ? 'LLMは生成開始から、バッファ・初声は受付から。' : 'LLM・合成は生成開始から、初声は受付から。');
+  }
+  async function refresh() {
+    try {
+      const response = await fetch('/v1/host/telemetry', {headers, cache: 'no-store', signal: AbortSignal.timeout(4000)});
+      if (!response.ok) throw new Error();
+      render(await response.json());
+    } catch {
+      render({meta: {}, turn: null});
+      $('turn-source').textContent = '未接続';
+      $('turn-note').textContent = '計測データを取得できません。';
+    } finally { setTimeout(refresh, document.hidden ? 5000 : 700); }
+  }
+  refresh();
+}
+
+startTurnTelemetry(headers);
 startMetrics(headers);
+const commentForm = document.getElementById('host-comment-form');
+const commentInput = document.getElementById('host-comment');
+const commentSend = document.getElementById('host-comment-send');
+const commentStatus = document.getElementById('host-comment-status');
+const commentPhases = {
+  queued: 'Rayがコメントを受け付けました。', claimed: 'Rayが返答を準備中です。',
+  processing: 'Rayが返答中です。', generated: 'Rayが返答中です。', played: 'Rayの返答を最後まで再生しました。',
+  dropped: 'コメントを受け付けられませんでした。', expired: 'コメントの受付期限が切れました。',
+  cancelled: '返答はキャンセルされました。', failed: '返答を生成できませんでした。',
+  held: '返答は保留されました。', removed: 'コメントは削除されました。'
+};
+let commentConnected = false, postingComment = false, pendingComment, watchedComment;
+function commentControls() {
+  if (commentSend) commentSend.disabled = !commentConnected || postingComment || !commentInput.value.trim();
+}
+function showCommentPhase(result) {
+  commentStatus.textContent = commentPhases[result.status] || 'コメントの状態を確認できませんでした。';
+}
+async function watchComment(id) {
+  for (let n = 0; n < 120 && watchedComment === id; n++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    if (watchedComment !== id) return;
+    try {
+      const response = await fetch('/v1/host/comment/' + id, {headers, signal: AbortSignal.timeout(4000)});
+      if (watchedComment !== id) return;
+      if (!response.ok) break;
+      const result = await response.json();
+      if (watchedComment !== id) return;
+      showCommentPhase(result);
+      if (!['queued', 'claimed', 'processing', 'generated'].includes(result.status)) return;
+    } catch { break; }
+  }
+  if (watchedComment === id) commentStatus.textContent = '受付済み。最新の再生状態を確認できませんでした。';
+}
+commentInput?.addEventListener('input', commentControls);
+commentInput?.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && (event.isComposing || event.keyCode === 229)) event.preventDefault();
+});
+commentForm?.addEventListener('submit', async event => {
+  event.preventDefault();
+  const text = commentInput.value.trim();
+  if (!text || !commentConnected || postingComment) return;
+  if (!pendingComment || pendingComment.text !== text)
+    pendingComment = {text, id: crypto.randomUUID().replaceAll('-', '')};
+  const {id} = pendingComment;
+  postingComment = true;
+  watchedComment = null;
+  commentInput.readOnly = true;
+  commentControls();
+  commentStatus.textContent = '送信中…';
+  try {
+    const response = await fetch('/v1/host/comment', {method: 'POST',
+      headers: {...headers, 'Content-Type': 'application/json', 'X-Input-ID': id},
+      body: JSON.stringify({text}), signal: AbortSignal.timeout(5000)});
+    const result = await response.json();
+    if (!response.ok) {
+      if (response.status >= 500) throw new Error();
+      pendingComment = null;
+      const messages = {HOST_COMMENT_BUSY: '前のホストコメントの返答を待ってから送信してください。',
+        HOST_COMMENT_QUEUE_FULL: 'コメント待ちがいっぱいです。少し待って送信してください。',
+        PROGRAM_STOPPED: 'この枠は終了中です。次の枠の操作画面を開いてください。',
+        CONVERSATION_PAUSED: '現在、Rayの会話は一時停止中です。',
+        INVALID_COMMENT_TEXT: '1〜1000文字のコメントを入力してください。',
+        UNAUTHORIZED: 'Windowsのランチャーから操作画面を開き直してください。'};
+      commentStatus.textContent = messages[result.error] || 'コメントを受け付けられませんでした。';
+      return;
+    }
+    pendingComment = null;
+    commentInput.value = '';
+    showCommentPhase(result);
+    watchedComment = id;
+    if (['queued', 'claimed', 'processing', 'generated'].includes(result.status)) watchComment(id);
+  } catch {
+    commentStatus.textContent = '送信結果を確認できませんでした。同じ内容のまま再送して確認できます。';
+  } finally {
+    postingComment = false;
+    commentInput.readOnly = false;
+    commentControls();
+  }
+});
+
 const micButton = document.querySelector('#mic');
 function volumeControl(id, endpoint, field, {muteAt, live = false} = {}) {
   const slider = document.getElementById(id);
@@ -459,8 +595,9 @@ async function update() {
     const revision = languageRequest;
     const trimRevision = hostVolume.revision, bgmRevision = bgmVolume.revision;
     const response = await fetch('/v1/status', {headers});
-    if (!response.ok) { notice.textContent = '起動時に表示された操作URLを開いてください'; return; }
+    if (!response.ok) { commentConnected = false; commentControls(); notice.textContent = '起動時に表示された操作URLを開いてください'; return; }
     const state = await response.json();
+    commentConnected = true; commentControls();
     sequencedMonitor = state.monitor_protocol === 'sequence_v1';
     hostVolume.sync(state.host_trim_db, trimRevision);
     bgmVolume.sync(state.bgm?.available ? state.bgm.volume_db : null, bgmRevision);
@@ -535,7 +672,7 @@ async function update() {
         }
       }
     }
-  } catch { notice.textContent = '配信バックエンドとの接続を確認してください'; }
+  } catch { commentConnected = false; commentControls(); notice.textContent = '配信バックエンドとの接続を確認してください'; }
   finally { setTimeout(update, 150); }
 }
 update();

@@ -1,0 +1,39 @@
+{
+  "status": "PASS_PUBLIC_SPOKEN_PREFERENCE_PORT",
+  "validated_at_jst": "2026-11-29T15:01:52+09:00",
+  "scope": "Public checkout and installed wheel, using synthetic comments, a simulated text transport and local audio fixtures.",
+  "checks": {
+    "python_version": "3.14.4",
+    "checkout_with_media": {
+      "discovered": 636,
+      "passed": 635,
+      "skipped": 1,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_wheel_with_media": {
+      "discovered": 636,
+      "passed": 635,
+      "skipped": 1,
+      "errors": 0,
+      "failures": 0
+    },
+    "browser_module_tests_passed": 14,
+    "schema_upgrade_tested": [
+      32,
+      34
+    ],
+    "wheel_payload_entries_matched_against_source_and_install": 172,
+    "wheel_sha256": "2fd66cca0123099de7677811bfc8ed7f7bdc9396ab137efdf432ae71dadc68f8",
+    "allowlisted_files": 342,
+    "file_digests_verified": 340,
+    "unexpected_files": 0,
+    "broken_local_links": 0,
+    "private_defaults_found": 0,
+    "secret_scan_findings": 0
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "new_live_broadcast": false,
+  "earlier_validation_preserved": "publication/history/2026-11-28-chat-layout-validation.json"
+}

@@ -22,7 +22,7 @@ const views = {
     ['音声認識に送った長さ', '秒', [['audio_seconds']], 1],
   ],
 };
-const colors = ['#f7bd71', '#8ccae8', '#efa3a2', '#a8d9b0'];
+const colors = ['#a8d4ff', '#76e2ad', '#f4c286', '#d8abed'];
 const format = (value, decimals) => value.toLocaleString('ja-JP', {maximumFractionDigits: decimals});
 function element(type, className, text) {
   const node = document.createElement(type);
@@ -72,8 +72,8 @@ function draw(chart, points, end, windowSeconds, interval) {
   const right = width - 5, bottom = height - 17;
   const x = t => right - (end - t) / windowSeconds * (right - left);
   const y = v => bottom - (bottom - 8) * v / top;
-  ctx.fillStyle = '#b9a99b';
-  ctx.strokeStyle = '#514238';
+  ctx.fillStyle = '#afbed0';
+  ctx.strokeStyle = '#39495d';
   ctx.lineWidth = 1;
   for (const v of [0, top]) {
     ctx.beginPath(); ctx.moveTo(left, y(v)); ctx.lineTo(right, y(v)); ctx.stroke();
@@ -106,7 +106,7 @@ function draw(chart, points, end, windowSeconds, interval) {
   canvas.setAttribute('aria-label', description.join('、') + '　' + chart.unit);
   if (!available.length) {
     const local = latest && latest.queued === null && series[0][0] === 'queued';
-    ctx.fillStyle = '#cbbfb4'; ctx.textAlign = 'center';
+    ctx.fillStyle = '#afbed0'; ctx.textAlign = 'center';
     ctx.fillText(local ? 'ローカル録画中' : 'データ待ち', (left + right) / 2, bottom / 2 + 5);
     ctx.textAlign = 'left';
   }

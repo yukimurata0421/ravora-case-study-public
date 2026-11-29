@@ -90,6 +90,44 @@ For a maintenance recovery of an already-live YouTube event, use the
 [pinned event procedure](youtube-live.md#recover-the-same-live-event).
 The shared publisher lock permits one publisher per studio directory.
 
+## Send a typed comment from Windows
+
+Open the console with the PowerShell command above. If the tab has lost its
+session, run the launcher again. For a local rehearsal, open the operator URL
+printed by the offline studio. [Local recording setup](youtube-live.md#start-a-local-recording)
+
+1. Leave the microphone muted. Under the preview, type up to 1,000 characters
+   into the comment field, then press Enter or click the send button. When
+   composing Japanese text, finish the conversion before pressing Enter to send.
+2. The status beneath the field follows your submission from acceptance through
+   reply preparation to playback completion. If the request times out, leave the
+   text intact and resend in the same tab. The console reuses the submission ID.
+3. Use the reply monitor to listen on Windows. During a broadcast, Ray answers
+   on program audio with on-screen reply captions. Typed comments go straight
+   to the host queue, bypassing speech recognition and the platform chat. The
+   viewer chat panel shows messages received from the platform.
+
+## Read live telemetry
+
+The card beside the preview follows the newest viewer or host input in the
+current session. On narrow screens it sits below the preview. A new input
+starts with its own empty timings. Spontaneous turns do not replace the card.
+The status under the comment field continues to track the host submission even
+when the card switches to a new viewer comment.
+
+| Console reading | What it measures |
+| --- | --- |
+| Comment received | Studio receipt time in JST. |
+| First model response | Elapsed time from generation start to the primary text model's first response. An authored reply has its own label. A dash means no measurement is available. |
+| First audio chunk | Elapsed time from generation start to first PCM or first ready audio chunk. If only the buffer timestamp is available, the row changes to **first buffer ready** and uses receipt as its starting point. |
+| Program speech onset | Time from receipt to the first audible Ray frame written to the program. Green means at or below 1.800 seconds. Amber means above it. The comparison uses the underlying measurement before rounding the display to three decimals. |
+
+These stages have different starting points. Read the last row directly for
+end-to-end studio latency. Playback completion is a separate status. A Twitch
+or YouTube viewer can hear the reply later because of delivery and player
+buffering. Session start is shown in JST. Checkout revision, running release
+and host hardware show a dash when the process cannot supply them.
+
 ## Read the console and verify delivery
 
 [Per-broadcast observations, the public dashboard and its offline reproduction](studio-observations.md) cover first commenters, viewer counts, reply timing and API usage across sessions.

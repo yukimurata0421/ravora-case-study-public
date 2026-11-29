@@ -127,8 +127,10 @@ disable retention. See [automatic voice evaluation](docs/voice-evaluation.md).
 Record Ray and a host microphone with synchronized subtitles, or publish a
 1080p30 program to YouTube in HEVC or to Twitch in H.264. The studio receives
 YouTube chat through gRPC `streamList` and Twitch chat through EventSub.
-The authenticated operator console controls the audio mix and reports
-sender progress and API usage.
+From the Windows operator console you can send Ray a typed comment with the mic
+muted, follow it through playback, and see whether Ray started speaking on
+program audio within 1.800 seconds. The console also shows sender progress and
+API usage. [Comment controls and timing](docs/studio-operations.md#send-a-typed-comment-from-windows)
 [Live studio guide](docs/youtube-live.md) · [Twitch](docs/twitch-live.md) ·
 [Operator setup](docs/studio-operations.md)
 

@@ -4,6 +4,7 @@ This guide installs the studio, records locally, connects a microphone and
 publishes to YouTube. The [Twitch studio guide](twitch-live.md) builds on the
 same installation. The [studio operations guide](studio-operations.md) covers
 the shared mixer, graphs and persistent user service for both destinations.
+You can also [type to Ray and follow a reply through playback](studio-operations.md#send-a-typed-comment-from-windows) from that console.
 
 The Linux studio mixes the host microphone and Ray's voice into one 1920 by 1080, 30 fps program. It draws chat, expressions and subtitles into the encoded video. The host can speak over Ray, mute the microphone independently, or switch between Japanese and English in the operator console. A local recording exercises the same HEVC and AAC encoder used for Enhanced RTMP over TLS.
 
