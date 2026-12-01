@@ -113,10 +113,12 @@ class TwitchAudience:
                 if self.stop.is_set():
                     break
                 try:
-                    self.record(time.time(), *result)
+                    delay = self.record(time.time(), *result)
                 except sqlite3.Error:
                     logging.getLogger(__name__).warning('STUDIO_AUDIENCE_WRITE_FAILED')
-                self.stop.wait(60)
+                    delay = None
+                # The scheduled playback monitor can request an earlier Helix sample.
+                self.stop.wait(delay if type(delay) in (int, float) and 1 <= delay <= 15 else 60)
 
     def close(self):
         self.stop.set()

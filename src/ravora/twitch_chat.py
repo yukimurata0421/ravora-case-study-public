@@ -95,10 +95,10 @@ class TwitchOAuth:
             raise TwitchError('TWITCH_CHAT_REFRESH_SAVE_FAILED_REAUTHORIZE') from exc
         self.access, self.refresh = access, refresh
 
-    def validate(self, *, scope=SCOPE):
+    def validate(self, *, scope=SCOPE, refresh_on_401=True):
         response = self.http.get(OAUTH + 'validate', headers={'Authorization': 'OAuth ' + self.access},
                                  timeout=5, allow_redirects=False)
-        if response.status_code == 401:
+        if response.status_code == 401 and refresh_on_401:
             self._refresh()
             response = self.http.get(OAUTH + 'validate', headers={'Authorization': 'OAuth ' + self.access},
                                      timeout=5, allow_redirects=False)

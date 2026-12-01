@@ -6,7 +6,7 @@ extracted source files with hashes. Generated case-study files are also listed.
 
 ## Included
 
-- source-backed SQLite memory, session usage and chat admission across thirty-four schema migrations;
+- source-backed SQLite memory, session usage and chat admission across thirty-seven schema migrations;
 - three-tier retrieval, explicit summary sharing, and revocation;
 - deterministic viewer contact state, daily caps, and qualitative request background;
 - streaming orchestration, input ledgers, and session-bound playback fences;
@@ -74,7 +74,8 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-11-29 | Typed host comments and per-input program speech timing in the operator console. [Usage](../docs/studio-operations.md#read-live-telemetry) | [Current](validation.json) |
+| 2026-12-02 | Studio recording takes, viewer memory and clarification, scheduled topic boards, chat review, playback recovery and optional invoice totals. | [Current](validation.json) |
+| 2026-11-29 | Typed host comments and per-input program speech timing in the operator console. [Usage](../docs/studio-operations.md#read-live-telemetry) | [Record](history/2026-11-29-studio-telemetry-validation.json) |
 | 2026-11-29 | Playback-backed preferences and parallel preparation of the first spoken phrase. [Measurement](../docs/measurements.md#choice-and-reason-in-program-audio) | [Record](history/2026-11-29-spoken-preference-validation.json) |
 | 2026-11-28 | Keep the selected reply and latest chat message visible under the scheduled topic. [Chat layout](../docs/twitch-live.md#what-viewers-see-in-chat) | [Record](history/2026-11-28-chat-layout-validation.json) |
 | 2026-11-28 | Authored character interviews, playback-bound viewer recall, durable chat intake, bounded speech retries and the isolated program-audio measurements. [Interview](../docs/character-interview.md) | [Record](history/2026-11-28-character-interview-validation.json) |

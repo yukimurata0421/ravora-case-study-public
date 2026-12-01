@@ -138,9 +138,16 @@ def validate(value, now):
     # Validation runs at the publication boundary. The Dell exporter needs only stdlib.
     from jsonschema import Draft7Validator
     version = value.get('schema') if isinstance(value,dict) else None
+    from ravora.ray_cloud_billing import SCHEMA as billing_version, validate as validate_billing
+    if version == billing_version:
+        validate_billing(value.get('billing'), now)
+        value_to_check = {key: field for key, field in value.items() if key != 'billing'}
+        value_to_check['schema'] = version = SCHEMA
+    else:
+        value_to_check = value
     schema = {LEGACY_SCHEMA:LEGACY_SOURCE_SCHEMA, V5_SCHEMA:V5_SOURCE_SCHEMA, V6_SCHEMA:V6_SOURCE_SCHEMA, V7_SCHEMA:V7_SOURCE_SCHEMA,
               V8_SCHEMA:V8_SOURCE_SCHEMA}.get(version,SOURCE_SCHEMA) if isinstance(version,str) else SOURCE_SCHEMA
-    if not Draft7Validator(schema).is_valid(value):
+    if not Draft7Validator(schema).is_valid(value_to_check):
         raise ValueError('SCHEMA')
     if not now - 120 <= value['generated_at'] <= now + 10:
         raise ValueError('GENERATED_AT')

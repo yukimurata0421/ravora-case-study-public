@@ -7,6 +7,7 @@ import re
 import time
 import uuid
 
+from ravora import viewer_subject
 from ravora.database import Database
 from ravora.developer_identity import developer_keys, memory_source_filter
 from ravora.memory_extraction import ALIASES, banter_preference, dialogue_terms, POLICY, Extraction, LocalPreferenceExtractor, retrieval_query
@@ -224,6 +225,31 @@ class MemoryRepository(Database):
             return bool(db.execute("SELECT 1 FROM memory_jobs WHERE viewer_key=? AND scope=? AND status IN ('pending','running')"+clause+' LIMIT 1',
                 (viewer_key,scope,*(policies or ()))).fetchone())
 
+    @staticmethod
+    def confirmation_context(db, job, now):
+        """A bare 'me' can settle only the immediately preceding, played question in this chat."""
+        if not viewer_subject.self_confirmation(job['text']):
+            return None
+        row = db.execute("""SELECT p.id,p.text,t.reply,j.enqueued_at,p.expires_at,p.is_deleted,p.raw_purged_at,
+                   t.status,t.played,t.comment,a.received_at
+              FROM source_events a JOIN source_events p ON p.id=(
+                    SELECT s.id FROM source_events s WHERE s.viewer_key=a.viewer_key AND s.stream_id=a.stream_id
+                      AND s.platform=a.platform AND (s.received_at,s.rowid)<(a.received_at,a.rowid)
+                      AND s.received_at>=a.received_at-600 ORDER BY s.received_at DESC,s.rowid DESC LIMIT 1)
+              JOIN conversation_turns t ON t.source_event_id=p.id AND t.viewer=?
+              JOIN memory_jobs j ON j.turn_id=t.turn_id AND j.scope=?
+             WHERE a.id=? AND a.platform='twitch' AND a.viewer_key=?""",
+             (job['scope']+':'+job['viewer_key'], job['scope'], job['source_event_id'], job['viewer_key'])).fetchone()
+        if not row:
+            return None
+        event, text, reply, played, expires, deleted, purged, status, audible, original, received = row
+        from ravora.gemini_memory import source_block_reason
+        if (status == 'completed' and audible and played <= received and expires > now and not deleted
+                and purged is None and text == original and text and not source_block_reason(text)
+                and viewer_subject.asked_subject(reply) and viewer_subject.save_request(text)):
+            return event, text
+        return None
+
     def claim_memory_job(self,scope,*,policy=POLICY,lease_seconds=15):
         now=time.time();token=uuid.uuid4().hex
         with self.connect() as db:
@@ -251,7 +277,8 @@ class MemoryRepository(Database):
                    AND t.viewer=memory_jobs.scope||':'||s.viewer_key
                    AND s.raw_purged_at IS NULL AND s.expires_at>?)""",(now,scope,now))
             row=db.execute("""SELECT j.turn_id,j.source_event_id,j.viewer_key,j.scope,j.policy,j.ttl_seconds,s.text,
-                    t.reply,j.model,j.min_confidence
+                    t.reply,j.model,j.min_confidence,
+                    CASE WHEN json_valid(t.metrics) THEN json_extract(t.metrics,'$.subject_confirmation.acknowledgment') END
                 FROM memory_jobs j JOIN source_events s ON s.id=j.source_event_id
                 JOIN conversation_turns t ON t.turn_id=j.turn_id
                 WHERE j.scope=? AND j.policy=? AND j.status='pending' AND j.request_attempted=0
@@ -259,19 +286,35 @@ class MemoryRepository(Database):
             if not row:return None
             db.execute("""UPDATE memory_jobs SET status='running',claim_token=?,lease_until=?,claimed_at=?,
                 attempts=attempts+1 WHERE turn_id=? AND status='pending'""",(token,now+lease_seconds,now,row[0]))
-        job=dict(zip(('turn_id','source_event_id','viewer_key','scope','policy','ttl_seconds','text','reply','model','min_confidence'),row),claim_token=token)
+        *fields, acknowledgment = row
+        job=dict(zip(('turn_id','source_event_id','viewer_key','scope','policy','ttl_seconds','text','reply','model','min_confidence'),fields),claim_token=token)
+        # Keep the full played reply in chat history. The optional flourish is
+        # not part of the acknowledgment sent as context for memory extraction.
+        if isinstance(acknowledgment,str) and acknowledgment and job['reply'].startswith(acknowledgment+' '):
+            job['reply'] = acknowledgment
+        if policy in (GEMINI_POLICY, EPISODE_POLICY) and viewer_subject.self_confirmation(job['text']):
+            with self.connect() as db:
+                job['confirmation_context'] = self.confirmation_context(db, job, now)
         if policy==EPISODE_POLICY:
-            job['prior_candidates']=self.episode_candidates(job['viewer_key'],job['text'],scope=scope)
+            candidates = self.episode_candidates(job['viewer_key'], job['text'], scope=scope)
+            if job['viewer_key'].startswith('live-host:'):
+                from ravora import studio_take
+                take = studio_take.for_turn(self, job['turn_id'])
+                if take:
+                    candidates = studio_take.within_take(self, take, candidates, job['turn_id'])
+            job['prior_candidates'] = candidates
         return job
 
     def complete_memory_job(self,job,result):
+        confirmation = job.get('confirmation_context')
+        evidence_text = confirmation[1] if confirmation else job['text']
         if job['policy']==POLICY:
             if not isinstance(result,Extraction) or result!=LocalPreferenceExtractor().extract(job['text']):raise ValueError('INVALID_EXTRACTION_RESULT')
             items=result.preferences
         elif job['policy']==GEMINI_POLICY:
-            result=validate_extraction(result,job['text'],job['min_confidence']);items=result.candidates
+            result=validate_extraction(result,evidence_text,job['min_confidence'],confirmed=bool(confirmation));items=result.candidates
         elif job['policy']==EPISODE_POLICY:
-            result=validate_episodes(result,job['text']);items=result.candidates
+            result=validate_episodes(result,evidence_text,confirmed=bool(confirmation));items=result.candidates
         else:raise ValueError('INVALID_EXTRACTION_POLICY')
         now=time.time()
         with self.connect() as db:
@@ -282,12 +325,25 @@ class MemoryRepository(Database):
                   AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?
                   AND t.played=1 AND t.status='completed' AND t.viewer=j.scope||':'||s.viewer_key""",
                 (job['turn_id'],job['claim_token'],now,now)).fetchone()
-            if not row:
+            if not row or (confirmation and self.confirmation_context(db,job,now) != confirmation):
                 db.execute("""UPDATE memory_jobs SET status='cancelled',reason='SOURCE_UNAVAILABLE',completed_at=?,
                     claim_token=NULL,lease_until=NULL WHERE turn_id=? AND status='running' AND claim_token=?""",
                     (now,job['turn_id'],job['claim_token']))
                 return False
             if row[0]!=job['text'] or row[1]!=job['viewer_key']:raise ValueError('MEMORY_SOURCE_CHANGED')
+            if viewer_subject.asked_subject(job['reply']):
+                from ravora.gemini_memory import GeminiExtraction
+                items=()
+                result=GeminiExtraction(reason='SUBJECT_UNRESOLVED')
+            def attach_evidence(memory_id, quote):
+                evidence_id = confirmation[0] if confirmation else job['source_event_id']
+                offset = evidence_text.index(quote)
+                spans = [(memory_id,evidence_id,offset,offset+len(quote),hashlib.sha256(quote.encode()).hexdigest())]
+                if confirmation:
+                    answer = job['text']
+                    spans.append((memory_id,job['source_event_id'],0,len(answer),hashlib.sha256(answer.encode()).hexdigest()))
+                db.executemany('''INSERT INTO memory_sources(memory_id,event_id,quote_start,quote_end,quote_sha256)
+                    VALUES(?,?,?,?,?)''',spans)
             saved=0
             for preference in items:
                 content=preference.content();key=uuid.uuid4().hex
@@ -304,9 +360,7 @@ class MemoryRepository(Database):
                         VALUES(?,?,?,?,?,1,'approved','non_sensitive',?,?,?,?,?)''',
                         (key,job['viewer_key'],job['scope'],content['summary'],json.dumps(content['tags'],ensure_ascii=False),
                          row[3],now+row[2],job['turn_id'],preference.topic,job['policy']))
-                    quote=preference.evidence_quote;offset=job['text'].index(quote)
-                    db.execute('''INSERT INTO memory_sources(memory_id,event_id,quote_start,quote_end,quote_sha256)
-                        VALUES(?,?,?,?,?)''',(key,job['source_event_id'],offset,offset+len(quote),hashlib.sha256(quote.encode()).hexdigest()))
+                    attach_evidence(key,preference.evidence_quote)
                     db.execute('''INSERT INTO memory_episodes(memory_id,episode_id,subject_quote,event_state,state_quote,
                         time_quote,previous_memory_id,relation,link_state) VALUES(?,?,?,?,?,?,?,?,?)''',
                         (key,uuid.uuid4().hex,preference.subject_quote,preference.event_state,preference.state_quote,
@@ -331,9 +385,7 @@ class MemoryRepository(Database):
                     (key,job['viewer_key'],job['scope'],content['summary'],json.dumps(content['tags'],ensure_ascii=False),content['confidence'],
                      now,now+row[2],job['turn_id'],preference.topic,getattr(preference,'polarity',None),job['policy']))
                 if job['policy']==GEMINI_POLICY:
-                    quote=preference.evidence_quote;offset=job['text'].index(quote)
-                    db.execute('''INSERT INTO memory_sources(memory_id,event_id,quote_start,quote_end,quote_sha256)
-                        VALUES(?,?,?,?,?)''',(key,job['source_event_id'],offset,offset+len(quote),hashlib.sha256(quote.encode()).hexdigest()))
+                    attach_evidence(key,preference.evidence_quote)
                 else:db.execute('INSERT INTO memory_sources(memory_id,event_id) VALUES(?,?)',(key,job['source_event_id']))
                 saved+=1
             status='completed' if saved else 'skipped'

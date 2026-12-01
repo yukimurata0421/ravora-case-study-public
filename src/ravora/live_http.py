@@ -57,6 +57,9 @@ class LiveHandler(Handler):
         elif re.fullmatch(r'/v1/host/comment/[0-9a-f]{32}', path):
             from ravora.studio_text import status
             self.reply(200, status(program, path.rsplit('/', 1)[1]))
+        elif path == '/v1/host/take':
+            from ravora.studio_take import status
+            self.reply(200, status(program.pipeline.inbox))
         elif path == '/v1/host/telemetry':
             from ravora.studio_telemetry import snapshot
             self.reply(200, snapshot(program))
@@ -91,8 +94,13 @@ class LiveHandler(Handler):
         if self.path == '/v1/host/comment':
             from ravora.studio_text import submit
             request = self.object(('text',))
-            result = submit(program, self.headers.get('X-Input-ID'), request['text'])
+            result = submit(program, self.headers.get('X-Input-ID'), request['text'],
+                            client_clock=self.headers.get('X-Ray-Client-Clock'))
             self.reply(202 if result['status'] == 'queued' else 200, result)
+        elif self.path == '/v1/host/take':
+            from ravora.studio_take import start
+            request = self.object(('session','previous'))
+            self.reply(200, start(program, self.headers.get('X-Input-ID'), request['session'], request['previous']))
         elif self.path == '/v1/host/language':
             request = self.object(('language',))
             self.reply(200, program.select_language(request['language']))

@@ -1,0 +1,60 @@
+{
+  "status": "PASS_PUBLIC_STUDIO_COMMENT_TELEMETRY_PORT",
+  "validated_at_jst": "2026-11-29T17:04:47+09:00",
+  "scope": "Public checkout and installed wheel. A loopback browser sent a synthetic comment to the offline recording command with the microphone muted.",
+  "checks": {
+    "python_version": "3.14.4",
+    "checkout_with_media": {
+      "discovered": 641,
+      "passed": 639,
+      "skipped": 2,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_wheel_with_media": {
+      "discovered": 641,
+      "passed": 639,
+      "skipped": 2,
+      "errors": 0,
+      "failures": 0
+    },
+    "browser_module_tests_passed": 14,
+    "studio_regression_tests_passed": 5,
+    "installed_cli_replays_passed": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "offline_browser": {
+      "program_onset_ms": 706.202,
+      "console_seconds": "0.706",
+      "playback_status": "played",
+      "encoded_audio": "The AAC recording contained speech through the end of the acknowledged sample range (within 50 ms at the decoding threshold).",
+      "host_stt_calls": 0,
+      "browser_retry_after_lost_response_played_turns": 1,
+      "layout_widths_css_px": [
+        320,
+        390,
+        660,
+        860,
+        1440
+      ]
+    },
+    "wheel_payload_entries_matched_against_source_and_install": 174,
+    "wheel_sha256": "19659e0c8d8f4f51987285201d4054920b0f35c7710e3ecd488f302646ca2045",
+    "allowlisted_files": 347,
+    "file_digests_verified": 345,
+    "unexpected_files": 0,
+    "broken_local_links": 0,
+    "private_defaults_found": 0,
+    "secret_scan_findings": 0
+  },
+  "initial_local_test_environment": "An initial checkout run lacked the console WebSocket dependency. The full suite was repeated with the declared console extra available.",
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "new_live_broadcast": false,
+  "windows_native_launcher_exercised": false,
+  "earlier_validation_preserved": "publication/history/2026-11-29-spoken-preference-validation.json"
+}

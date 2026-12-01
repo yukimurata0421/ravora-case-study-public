@@ -115,6 +115,8 @@ def banter_preference(text):
 def reply_cue(text):
     """High precision hints about the current turn, never durable preferences."""
     words = " ".join(re.findall(r"[^\W_]+", text.casefold().replace("’", "'")))
+    if re.match(r"^(?:wdym\b|huh$)", words):
+        return 'explain'
     if re.search(r"\b(?:what (?:did|do) you mean(?: by that| exactly)?|what (?:did|does) that mean|(?:please |can you |could you )?explain "
                  r"(?:it|that|what you (?:said|meant)))(?: please)?$|\bwhat did you mean by\b", words) or re.search(
                      r"どういう意味|今の(?:冗談|言葉).*(?:説明|意味)", text):

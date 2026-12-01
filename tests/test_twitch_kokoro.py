@@ -68,6 +68,27 @@ class KokoroTests(unittest.TestCase):
         self.assertEqual(sink.call_count,1)
         self.assertIsNone(voice.preview_caption)
 
+    def test_tail_503_splits_only_the_unsent_tail_once(self):
+        for final in (b'zZ', ProviderError('LOCAL_TTS_HTTP_503')):
+            with self.subTest(final=final), tempfile.TemporaryDirectory() as tmp:
+                voice = KokoroSpeech(ProviderSettings())
+                voice.viewer_reply = True
+                voice._pcm = Mock(side_effect=[b'aA',ProviderError('LOCAL_TTS_HTTP_503'),b'bB',final])
+                sink = Mock()
+                path = Path(tmp)/'out.wav'
+                if isinstance(final, ProviderError):
+                    with self.assertRaises(ProviderError):
+                        voice.create(LONG,path,on_pcm=sink)
+                    self.assertFalse(path.exists())
+                else:
+                    voice.create(LONG,path,on_pcm=sink)
+                    with wave.open(str(path)) as wav:
+                        self.assertEqual(wav.readframes(wav.getnframes()), b'aAbBzZ')
+                head,tail,left,right = [c.args[0] for c in voice._pcm.call_args_list]
+                self.assertEqual(head+' '+tail, LONG)
+                self.assertEqual(left+' '+right, tail)
+                sink.assert_called_once_with(b'aA')
+
     @unittest.skipUnless(all(find_spec(pkg) for pkg in ("av", "numpy", "PIL")), "studio extra required")
     def test_reload_preserves_admitted_voice_and_applies_to_new_turns(self):
         from threading import RLock

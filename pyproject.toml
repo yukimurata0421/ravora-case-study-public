@@ -19,6 +19,7 @@ avatar = ["Pillow>=10"]
 phone-alignment = ["pocketsphinx==5.1.1"]
 
 [project.scripts]
+ravora-cloud-billing = "ravora.ray_cloud_billing:main"
 ravora-studio-report = "ravora.studio_report_cli:main"
 ravora-ray-export = "ravora.ray_public_cli:main"
 ravora-ray-site = "ravora.observation_site:main"

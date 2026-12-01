@@ -3,6 +3,7 @@ import json
 from http.client import HTTPConnection
 import time
 import unittest
+from unittest.mock import patch
 
 import test_studio_text as studio_fixture
 from ravora.comments import Comment, CommentInbox
@@ -19,6 +20,42 @@ class StudioTelemetryTests(unittest.TestCase):
         self.program = self.case.program
         self.program.observe('twitch', 'telemetry-test')
         self.inbox = self.program.pipeline.inbox
+
+
+    def test_client_clock_is_bound_to_first_accepted_input(self):
+        sent_ms = time.time()*1000-125
+        h = {'X-Ray-Client-Clock': f'{sent_ms},3.5'}
+        self.assertEqual(self.case.request('時計を測る', headers=h)[0], 202)
+        self.case.request('時計を測る', headers={'X-Ray-Client-Clock': f'{sent_ms-300},1'})
+        data = snapshot(self.program)
+        t = data['turn']
+        self.assertEqual(t['input_id'], self.case.key)
+        self.assertAlmostEqual(t['client_ms'], t['received']*1000-sent_ms, places=2)
+        self.assertEqual(t['client_error_ms'], 3.5)
+        self.assertIsNone(t['client_total_ms'])
+        self.assertLessEqual(*data['clock_ms'])
+        with self.inbox.store.connect() as db:
+            db.execute('UPDATE studio_inputs SET first_written=received+1.75 WHERE receipt=?',(t['key'],))
+        after = snapshot(self.program)['turn']
+        self.assertAlmostEqual(after['client_total_ms'], 1750 + t['client_ms'],places=2)
+        self.assertTrue(after['within_target'])
+
+    def test_dell_receipt_precedes_queue_wait(self):
+        put = self.inbox.put
+        entered = []
+        def held(*args, **kwargs):
+            entered.append(time.time())
+            time.sleep(.12)
+            return put(*args, **kwargs)
+        with patch.object(self.inbox, 'put', side_effect=held):
+            self.assertEqual(self.case.request('受付時刻を確認')[0], 202)
+        received = snapshot(self.program)['turn']['received']
+        self.assertLessEqual(received, entered[0])
+        self.assertGreaterEqual(time.time() - received, .12)
+
+    def test_future_or_invalid_client_sample_does_not_hide_dell_timing(self):
+        self.assertEqual(self.case.request('測定なし', headers={'X-Ray-Client-Clock':'nan,inf'})[0],202)
+        self.assertIsNone(snapshot(self.program)['turn']['client_ms'])
 
     def test_empty_session_and_authenticated_endpoint(self):
         self.assertIsNone(snapshot(self.program)['turn'])

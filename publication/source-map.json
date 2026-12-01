@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Portable studio with playback-backed preferences, authenticated typed host comments and per-input program speech timing.",
+  "source_state": "Studio recording takes, source-bound viewer clarification, scheduled topic boards, chat review, public-playback checks and monthly aggregate billing.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-11-29T17:03:18+09:00",
+  "updated_at_jst": "2026-12-02T08:24:57+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -51,7 +51,7 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b712843fbc16082d8cba8882f69ffedfb539b9eb59cdb5ef62f421563c89f2f8",
+      "sha256": "77c48267ce524265013f5757739becd40db6a97f7c43da6321a51749a1a63f41",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -228,14 +228,14 @@
       "path": "docs/studio-observations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "c45440cf31320856a590d88cf0c06fbe9a7e4017deb8f12fd8841be358982d84",
+      "sha256": "ae8e734b94f4ab15d29374abc20a9820610e817fdf4b48f15f1c6cb63bd0d153",
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
       "path": "docs/studio-operations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e5ca7ac426114a904c27f965713d6a33ca9b8ae385692b9cdaf96d6295544de8",
+      "sha256": "d2279b6bc297cbc001d08a3c29a1eea331d1722ff291e028070e027c00ea3e36",
       "note": "Portable user-service setup, audio controls, observability and measurements."
     },
     {
@@ -250,7 +250,7 @@
       "kind": "adapted",
       "source": "docs/twitch-live.md",
       "source_sha256": "b85315deeb71e1045b7e6a61bf299337356393e9f7ffb69a058afe8652f4bc3f",
-      "sha256": "2990a3b99671cedd9ca152821736bf5ce9f2ec2815522bb39c232b4dec2e6546",
+      "sha256": "b0b2b502db1eb2f2c187c993cee7891d563380feb2a735727cc4b8e9e5716cf1",
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
@@ -441,7 +441,7 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "3d54a35fb772826c93eb3584144251964ea1b87519a70c0ce668baa245c414b5",
+      "sha256": "96bf028e9de663a0cbacbefc089bca674ef3b953c7d8ff5fbf4592c54b261c28",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -637,6 +637,13 @@
       "sha256": "a6d9213191cb82e1d172ec29969c694caedd135622981b0c59dd2b5782ef784c"
     },
     {
+      "path": "publication/history/2026-11-29-studio-telemetry-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "note": "Exact copy of the previous public validation record.",
+      "sha256": "4fe121acc3f9ee438115e025dce646615d734d41944747cb1e9a9c807c13ede7"
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -655,7 +662,7 @@
       "path": "pyproject.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "3471332a768bf62446e15cb930a1211e0e0d9116d8f4a8339aa31c72d7fbd1ab",
+      "sha256": "c6f18309d0c87b5a17118b34e53dec332a323e8b4f3af29b553362779c2ee9bf",
       "note": "Explicit HTTP dependency for the optional live-studio extra."
     },
     {
@@ -832,9 +839,9 @@
       "path": "src/ravora/aivis_voice.py",
       "kind": "copied",
       "source": "src/ravora/aivis_voice.py",
-      "source_sha256": "ed09f08e676efac9df370dfa49fb186bafef0d36907c731efd6a61ead0cd0f7d",
-      "sha256": "ed09f08e676efac9df370dfa49fb186bafef0d36907c731efd6a61ead0cd0f7d",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "2b5d57f650302f4292fb77b7ceff87d86913052cc56d68eade0c818c58edf6b1",
+      "sha256": "2b5d57f650302f4292fb77b7ceff87d86913052cc56d68eade0c818c58edf6b1",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/budget_status.py",
@@ -871,9 +878,9 @@
       "path": "src/ravora/comments.py",
       "kind": "copied",
       "source": "src/ravora/comments.py",
-      "source_sha256": "da7b00c4331a158a210d5a509ad354756d987ca955849620bac5c30acf7f7f39",
-      "sha256": "da7b00c4331a158a210d5a509ad354756d987ca955849620bac5c30acf7f7f39",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "e893d4bf083d105c9a847364d1138092b302b4f8be1b99a5f28a197a81867b28",
+      "sha256": "e893d4bf083d105c9a847364d1138092b302b4f8be1b99a5f28a197a81867b28",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/context_prompt.py",
@@ -887,9 +894,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "ba97e1f8e8c4f4b9d56af7d8cf91f3b90f6139b59d7db9c6e994275226e6a6cf",
-      "sha256": "09ff4985d4637e218176b209ecbc08295a97e75600c9e6eaa8165aadef4d13e4",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "source_sha256": "0150a9e23c72462e277a55e04ffcf4364d77d3041ef13418323a6bd07474ee81",
+      "sha256": "4aad16333f508e82f931c110383e459b5754bf27d4ab77c2e6ee9b35137def01",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -975,17 +982,25 @@
       "path": "src/ravora/gemini_memory.py",
       "kind": "copied",
       "source": "src/ravora/gemini_memory.py",
-      "source_sha256": "c1b756aa4cf1a1007fabbae11575ca0712c177fc0d0f13a6d9b0c7f4b22591d9",
-      "sha256": "c1b756aa4cf1a1007fabbae11575ca0712c177fc0d0f13a6d9b0c7f4b22591d9",
-      "note": "Bilingual source-backed memory and public character interests."
+      "source_sha256": "2c2976693f20ac7d1db8927d06a528f8b40b5173c9f99833d0ac7ba4cab98716",
+      "sha256": "2c2976693f20ac7d1db8927d06a528f8b40b5173c9f99833d0ac7ba4cab98716",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+    },
+    {
+      "path": "src/ravora/host_text.py",
+      "kind": "copied",
+      "source": "src/ravora/host_text.py",
+      "source_sha256": "078a03913b2b61c24cf01a0e7430fe3d4b39ffb209f0667e8a3972d80aa75c59",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "078a03913b2b61c24cf01a0e7430fe3d4b39ffb209f0667e8a3972d80aa75c59"
     },
     {
       "path": "src/ravora/input_pipeline.py",
       "kind": "adapted",
       "source": "src/ravora/input_pipeline.py",
-      "source_sha256": "182bd15578cecb0c59318afae84f6ec81181e54bc46dff935f8bad316802fd6d",
-      "sha256": "99fad6008f080d51bdfece7df4079be35f1066668a22466a38800fb1caca66f4",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "578862e76940929ce8a3fa631545f6d8084e81c8b07a59aa31e29e006701ba71",
+      "sha256": "897b09eba9f50156c3e7072184fd2560e8b7812bb0a94757ac98b488296d3214",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/input_records.py",
@@ -1047,17 +1062,17 @@
       "path": "src/ravora/live_http.py",
       "kind": "adapted",
       "source": "src/ravora/live_http.py",
-      "sha256": "4c2b8e01b2187aa242a29f3c47d95073e2b0d2faf9474d1d2ce39dca9472ead2",
-      "source_sha256": "cd7369a4d8a57989d244304dfa66c77152f1def64f911568886bc7f583cdf284",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "sha256": "4d2979ba7f21329a2b18d71810f992af0871f63b1489e75a486e2b3c2bf40f7e",
+      "source_sha256": "b888b5cf490da2445f7ec2ecac16a374b9708baf37a51eed0ff1fdf7b81e446c",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/live_media.py",
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
       "source_sha256": "da5f3b5b9309ca4ab4a015e9d73368385bbf5153097ce61a8e475445f0cb69a0",
-      "sha256": "6bc5ce207f93478a00ec2b6133631f6f94f1ff7c7276e915ceed6e69ff8e8027",
-      "note": "Add optional topic text to the shared stage."
+      "sha256": "edc708f35607a0b4115445bb743b9ed785a26b00240644a733c6e2fde9e81049",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1079,17 +1094,17 @@
       "path": "src/ravora/live_overlay.py",
       "kind": "adapted",
       "source": "src/ravora/live_overlay.py",
-      "sha256": "ce14db0c5d73b1a11c7c5d65c83a71995a111ec2a9920591ef40e03b9730300b",
+      "sha256": "e94931e01a1e16058f673575e8fa2a2044353415254d01f24af2acf389d3ffc9",
       "source_sha256": "ab826c6267dd1789593352af553c5a92b9d0831c2af7462f55405e5d8535fca3",
-      "note": "Height-aware chat cards and scheduled topic banner, rendered with the public fonts."
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "9191c4a6c1c36bc9787ae34d9da2a8580e542baeda8c5518387f0fb1c7c72055",
-      "sha256": "add1c11e979e1b2a7030114d951cfa57be8fd2472d1f483f60a917887a54442a",
-      "note": "Carry the slot title and language to the program frame."
+      "source_sha256": "d359146ff3463d24486b403a89b37c60a51fc3cb14c37006f9bc3d0ea885f794",
+      "sha256": "fa646e34d4575c949f0d3a0f6b9927c71d70c6c092482996d0442d46aeda27f7",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -1111,17 +1126,17 @@
       "path": "src/ravora/live_transport.py",
       "kind": "copied",
       "source": "src/ravora/live_transport.py",
-      "source_sha256": "08166882f2b8cdf7dd096f873b869cf5c63ec323a645dbcf587dbe2feee56c03",
-      "sha256": "08166882f2b8cdf7dd096f873b869cf5c63ec323a645dbcf587dbe2feee56c03",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "b66672f1accd24199098495d501754f4717e6389f074276685941eb6e474c5d8",
+      "sha256": "b66672f1accd24199098495d501754f4717e6389f074276685941eb6e474c5d8",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/live_voice.py",
       "kind": "copied",
       "source": "src/ravora/live_voice.py",
-      "source_sha256": "dc24fa57bf41eb6daee9e6b4ee312e5af849e20e5f28d7dea09b2db0018b5c7e",
-      "sha256": "dc24fa57bf41eb6daee9e6b4ee312e5af849e20e5f28d7dea09b2db0018b5c7e",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "1ec02bb71e752c44b6f1a4bcd2cb87744ac81344a6889f70d9e37606396fae33",
+      "sha256": "1ec02bb71e752c44b6f1a4bcd2cb87744ac81344a6889f70d9e37606396fae33",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/local_stt.py",
@@ -1151,25 +1166,25 @@
       "path": "src/ravora/memory.py",
       "kind": "copied",
       "source": "src/ravora/memory.py",
-      "source_sha256": "b2d86abf8b10e8d4144cbc0b3eed581aae8930809c00e967840d1b306cb2844f",
-      "sha256": "b2d86abf8b10e8d4144cbc0b3eed581aae8930809c00e967840d1b306cb2844f",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "source_sha256": "88de9b2b3a621e260cb4ff093980715d3bb4db279858fbb65df151f85efb75cf",
+      "sha256": "88de9b2b3a621e260cb4ff093980715d3bb4db279858fbb65df151f85efb75cf",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/memory_extraction.py",
       "kind": "copied",
       "source": "src/ravora/memory_extraction.py",
-      "sha256": "6962defacd0cc62e23dbbb5d50fea34b76e49cf9e3cf31ed2b92ed57800a0393",
-      "source_sha256": "6962defacd0cc62e23dbbb5d50fea34b76e49cf9e3cf31ed2b92ed57800a0393",
-      "note": "Studio runtime or synthetic regression port from the development snapshot."
+      "sha256": "1c4228fa5bd6079f72535df98770b34874f74441165a543503c54bbaed3d24cc",
+      "source_sha256": "1c4228fa5bd6079f72535df98770b34874f74441165a543503c54bbaed3d24cc",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/memory_worker.py",
       "kind": "copied",
       "source": "src/ravora/memory_worker.py",
-      "source_sha256": "74f2c1324d21aa6471b6f11c34c5a84e072e39794f7543d955d73e65148f51ac",
-      "sha256": "74f2c1324d21aa6471b6f11c34c5a84e072e39794f7543d955d73e65148f51ac",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "601553a689e015c3c6395f7497417bb87d96346d57cf9bef0f84360cc26d6e65",
+      "sha256": "601553a689e015c3c6395f7497417bb87d96346d57cf9bef0f84360cc26d6e65",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/migrations/001_memory.sql",
@@ -1444,6 +1459,30 @@
       "note": "Packaged migration for source-linked preferences and their spoken reasons."
     },
     {
+      "path": "src/ravora/migrations/035_twitch_moderation.sql",
+      "kind": "copied",
+      "source": "migrations/035_twitch_moderation.sql",
+      "source_sha256": "bb18ab61bcbdceb3f6dc75c448fdf511f3a09442cc4031b6a2fa04a5eb146af3",
+      "note": "Packaged SQLite migration for moderation evidence or recording takes.",
+      "sha256": "bb18ab61bcbdceb3f6dc75c448fdf511f3a09442cc4031b6a2fa04a5eb146af3"
+    },
+    {
+      "path": "src/ravora/migrations/036_twitch_review_evidence.sql",
+      "kind": "copied",
+      "source": "migrations/036_twitch_review_evidence.sql",
+      "source_sha256": "92854140a5c731337d1da23dff15f4ef91ad8303e151a9eceb219ff68c06caa4",
+      "note": "Packaged SQLite migration for moderation evidence or recording takes.",
+      "sha256": "92854140a5c731337d1da23dff15f4ef91ad8303e151a9eceb219ff68c06caa4"
+    },
+    {
+      "path": "src/ravora/migrations/037_studio_takes.sql",
+      "kind": "copied",
+      "source": "migrations/037_studio_takes.sql",
+      "source_sha256": "4f6408b53582e663d4f8372253a838f83f0c8b215ad3b41208571cf9c32d924b",
+      "note": "Packaged SQLite migration for moderation evidence or recording takes.",
+      "sha256": "4f6408b53582e663d4f8372253a838f83f0c8b215ad3b41208571cf9c32d924b"
+    },
+    {
       "path": "src/ravora/observation_site.py",
       "kind": "adapted",
       "source": "observation-site/scripts/collect_ray_public.py",
@@ -1455,9 +1494,9 @@
       "path": "src/ravora/persona.py",
       "kind": "copied",
       "source": "src/ravora/persona.py",
-      "source_sha256": "e11c9976c38614444c831e7841b7619ddf1370795ac6aea0bf3825dba58c6bde",
-      "sha256": "e11c9976c38614444c831e7841b7619ddf1370795ac6aea0bf3825dba58c6bde",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "c10a0e1c676c6d58a1b76bba473165bc4aec6b72cceff366a8ef715423c82f43",
+      "sha256": "c10a0e1c676c6d58a1b76bba473165bc4aec6b72cceff366a8ef715423c82f43",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/personas/calm.txt",
@@ -1503,9 +1542,9 @@
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "a437ce72fe52fd17fded3b429d3b6eac67a4a919b08201cc7026c766156a0d61",
-      "sha256": "2bc0ab82f61bcd325f4f734f964b296b7e7b60ac34dc03e966b099bd37700754",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "source_sha256": "f7671c7a12362d299954dc8bd59e913df486c6f70b513efdcdbbfbb1e5b63b5d",
+      "sha256": "06f519758c03ae1eabdfa1f8d0cd8fcd1d9fb0705c7770e7e9eebead11104fba",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -1527,9 +1566,17 @@
       "path": "src/ravora/ray_character.py",
       "kind": "adapted",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "cd5cb71e1a4b41994fae401f57c50f041659f5149965deb227ca5efa5e182120",
-      "sha256": "27f166bb37dd9fd7b4d08dceed8f29e9743d9fc9dd1ba19776dfe397a38db589",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "source_sha256": "24c9ebd742e564fb6f27b5752ff55402660876fa3b872300849e62fd5e80406a",
+      "sha256": "6b1633f819c65f2cf127bd2f5d9f57dd7577610f042b20f7cdb3b5c2b8c1708a",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+    },
+    {
+      "path": "src/ravora/ray_cloud_billing.py",
+      "kind": "copied",
+      "source": "scripts/ray_cloud_billing.py",
+      "source_sha256": "43ff833c96dfd1cdf9f24c93fbc580438ceec6d99b7d50cca9c818d3de9613fa",
+      "note": "Optional monthly aggregate billing export with operator-supplied configuration.",
+      "sha256": "43ff833c96dfd1cdf9f24c93fbc580438ceec6d99b7d50cca9c818d3de9613fa"
     },
     {
       "path": "src/ravora/ray_memory.py",
@@ -1544,16 +1591,16 @@
       "kind": "adapted",
       "source": "observation-site/scripts/ray_page.py",
       "source_sha256": "12a1993dcc570de2a67aa2d901f48a276de37a1a4805d2ad90aed323603e0ad5",
-      "sha256": "d1647f7356fda3489960cfae97ad461bc32390b2869ec682123b03ff05299b02",
+      "sha256": "ec3a456c615d825eced04421339155f3da1ef6a4a326545e8177ea1a82cf6e24",
       "note": "Portable rendering of broadcast states, response coverage and independent audience samples."
     },
     {
       "path": "src/ravora/ray_personality.py",
       "kind": "copied",
       "source": "src/ravora/ray_personality.py",
-      "source_sha256": "6321c15fc22369ce5b4b0914115cf9995e87020bf2a0ee3a0f35b7da3da3087b",
-      "sha256": "6321c15fc22369ce5b4b0914115cf9995e87020bf2a0ee3a0f35b7da3da3087b",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "4568d585e66924102d899d99f6abc1abd0fab5ded808777a7953e22a26176b22",
+      "sha256": "4568d585e66924102d899d99f6abc1abd0fab5ded808777a7953e22a26176b22",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/ray_public.py",
@@ -1567,25 +1614,25 @@
       "path": "src/ravora/ray_public_cli.py",
       "kind": "adapted",
       "source": "scripts/ray_public_observation.py",
-      "source_sha256": "d964ec7e7988e041af8e77516731dd52851c107bb99ff512e02f7ce744355011",
-      "sha256": "1b87da78c03adde4382e45c1273d20a3fd34d37fabf7f3a4e3b6116374b152cf",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "ff7500efd600c34baf659391c9848040fa7370382501dd14db2ba7873258eb7b",
+      "sha256": "83efc14c88425a298a711cfd15e0e04b10515b44ec1de7084a84703237c7696f",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/ray_public_contract.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_public_contract.py",
       "source_sha256": "79cadbf293688d1ad2a59591f4513341bbc7e79a7247d928269be9e750b838a9",
-      "sha256": "79cadbf293688d1ad2a59591f4513341bbc7e79a7247d928269be9e750b838a9",
+      "sha256": "1f1efca62db2c1eb846094cdc2caf67476c0f466ff0060059bc24ccac666a6aa",
       "note": "Portable conversation studio, playback, observation or configuration."
     },
     {
       "path": "src/ravora/ray_self_disclosure.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_self_disclosure.py",
-      "source_sha256": "4f51ff95a04517164b5df0c4e6a0f7f57779ea980e777012cdb2ddcec9ac73f9",
-      "sha256": "4f51ff95a04517164b5df0c4e6a0f7f57779ea980e777012cdb2ddcec9ac73f9",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "5ed6e8f3e8f91d04475494f3293a40ce5f7aa5c0c276230e65437c40c6da04cb",
+      "sha256": "55077ec1887c423ca0499a47d05470132acff0b7b60367c951c1b7af69f3f4cf",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/relationship_demo.py",
@@ -1602,6 +1649,14 @@
       "note": "Portable conversation studio, playback, observation or configuration."
     },
     {
+      "path": "src/ravora/reply_extension.py",
+      "kind": "copied",
+      "source": "src/ravora/reply_extension.py",
+      "source_sha256": "f296fdb85591e9eacdebc7d90ba8e3454a26c5962e435ef24634163a31845aaf",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "f296fdb85591e9eacdebc7d90ba8e3454a26c5962e435ef24634163a31845aaf"
+    },
+    {
       "path": "src/ravora/safety.py",
       "sha256": "a23069c11aa2a77409f3398a56bf1951600feeaf2b5d491c85aad910610edc30",
       "note": "Retain the exact turn fence; host storage/runtime observation stays in the private runtime.",
@@ -1613,17 +1668,17 @@
       "path": "src/ravora/scheduled_budget.py",
       "kind": "copied",
       "source": "src/ravora/scheduled_budget.py",
-      "source_sha256": "90c5790f5f66a1502a4b803c99a7ef0dc62f980e3557376e47206b8c8ea92483",
-      "sha256": "90c5790f5f66a1502a4b803c99a7ef0dc62f980e3557376e47206b8c8ea92483",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "50d88f4837218d8c6ed66af6ab9be91df36fc3b282c12fa8271a3a78fb6ae813",
+      "sha256": "50d88f4837218d8c6ed66af6ab9be91df36fc3b282c12fa8271a3a78fb6ae813",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/semantic_memory.py",
       "kind": "copied",
       "source": "src/ravora/semantic_memory.py",
-      "source_sha256": "6f16309ba801a19c6917a7b828dd5c8c46ee5f8acf4baf7c009904170389ebd6",
-      "sha256": "6f16309ba801a19c6917a7b828dd5c8c46ee5f8acf4baf7c009904170389ebd6",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "c61b9eb4cef6289a071b8630fc6f6271b3c2d97ffe0d0c2d349a0abcb7dc527e",
+      "sha256": "c61b9eb4cef6289a071b8630fc6f6271b3c2d97ffe0d0c2d349a0abcb7dc527e",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/session_window.py",
@@ -1651,19 +1706,19 @@
     },
     {
       "path": "src/ravora/speech_priority.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/speech_priority.py",
-      "source_sha256": "0a19a5b4ec3913773c97a670f8c5837ff8f1785a52504f234a46907e35bb5ca6",
-      "sha256": "0a19a5b4ec3913773c97a670f8c5837ff8f1785a52504f234a46907e35bb5ca6",
-      "note": "Playout arbitration for viewer replies, operator speech and spontaneous turns."
+      "source_sha256": "61f81d345039c72278b22ce62f15a9d91d04efb8501dc77098dfc6c60a251cd2",
+      "sha256": "a09f0216097de6404dbfd0087021768692eec34edbcb90913b92a1d9483a7bbe",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/spoken_language.py",
       "kind": "adapted",
       "source": "src/ravora/spoken_language.py",
-      "source_sha256": "8750fef7bf05fbe91321e0327e91251840dcb607f0c87f6713690b337fd87d69",
-      "sha256": "cbf5b4be8acc20942b3e9b0715f1b59350d9a9b2f25864a618ad64a4d4623a87",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "0510ff1ead35d8d93bf0fd9d5da3cf95d4fd78f6cc0a4a79cbd98407e21c4c12",
+      "sha256": "8d89db65a4005afecec558004ace5d166731598f8cef0809c2dbc5b6edf099fd",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/spoken_taste.py",
@@ -1709,17 +1764,17 @@
       "path": "src/ravora/studio_observations.py",
       "kind": "adapted",
       "source": "src/ravora/studio_observations.py",
-      "source_sha256": "cbe0d5b68c71ff4df3fb42c2c177d6ec20796424910260f92eca1eab437983d2",
-      "sha256": "e2390ed54ada03bba6a9751d235572cc25fa89f4efaaf6fa765dfeb86eed78a4",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "42dcb0355bdced4c08bd9f4baf2b88ad238f3b5fa54a1d6dac1f0887c9d60eea",
+      "sha256": "1f06611c00b370c1c9d1e18a0eea353f0c8234eb4150c41470b38b75f455ea9f",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/studio_operator.py",
       "kind": "adapted",
       "source": "src/ravora/studio_operator.py",
-      "source_sha256": "33f04e3793f280984e727ca9b6377f053c3b9003647d3cd17fb3374f07b110cc",
-      "sha256": "e09eb3f775645b84196b3333ac9dbeb2114600203032c214b135439e54f21e7e",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "56f9f7e6b5f1e073ce05219a0b1c69c93f5a030067bf6702726183cb65f9b77d",
+      "sha256": "b23bffbea9b2fe9db4be9c53fe22f82bc91d00d07d53b38c74d7e5a2113e147b",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/studio_report.py",
@@ -1738,20 +1793,28 @@
       "note": "Public broadcast studio implementation."
     },
     {
+      "path": "src/ravora/studio_take.py",
+      "kind": "copied",
+      "source": "src/ravora/studio_take.py",
+      "source_sha256": "5182d8191577fc1b32ee4dcfd563cc63cdb60b5a1753058e2d75d66c27cc1982",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "5182d8191577fc1b32ee4dcfd563cc63cdb60b5a1753058e2d75d66c27cc1982"
+    },
+    {
       "path": "src/ravora/studio_telemetry.py",
       "source": "src/ravora/studio_telemetry.py",
-      "sha256": "b7551c74167f755e37752285ebdfdd4e217a20d67e128a45accda76c639ba00f",
-      "source_sha256": "92903b565fc1f47b57705f0633472e4f368a5067a2db6770e45f110a04f0b15b",
+      "sha256": "3cc9ace9e69104ca22d2b7f7ac0843f3e47b69c764068eca4b54c2c2838442b6",
+      "source_sha256": "01d935a783bc1072a55b6a07db56370fee467a5194ac9d0cdaa20b9c2e704d5a",
       "kind": "adapted",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/studio_text.py",
       "source": "src/ravora/studio_text.py",
-      "sha256": "959b17ead2ce39cf3a5ab179a6815c300e253657440b73e83a082f8e5a350cb6",
-      "source_sha256": "959b17ead2ce39cf3a5ab179a6815c300e253657440b73e83a082f8e5a350cb6",
+      "sha256": "cb3cecad5de2190f5ccf2982f4368d9d701f07916560ce4ef6784c54c2e1d986",
+      "source_sha256": "cb3cecad5de2190f5ccf2982f4368d9d701f07916560ce4ef6784c54c2e1d986",
       "kind": "copied",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/twitch_ack.py",
@@ -1765,17 +1828,25 @@
       "path": "src/ravora/twitch_audience.py",
       "kind": "adapted",
       "source": "src/ravora/twitch_audience.py",
-      "source_sha256": "ab4bcff4c25b27f62d517a249a6134f0603371d9798e9bb42c068c7671e95560",
-      "sha256": "05af9954cdde0649588bd3f946700845e5309c90238eeb55aed3ba199a9e7480",
-      "note": "Public broadcast studio implementation."
+      "source_sha256": "08d2477bfe5b969b28682c2056bdc4aafcdc1088010b71bda333899310bf03e4",
+      "sha256": "0b3c851dcead178dd5d1f674963b6ec261a87f7ccea68f81177a78e44384ef7b",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+    },
+    {
+      "path": "src/ravora/twitch_banter.py",
+      "kind": "copied",
+      "source": "src/ravora/twitch_banter.py",
+      "source_sha256": "d740ce52b7b3ea08a9f7f0f1d970d8dce7068cfcbda37aae284165cd36b4ca61",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "d740ce52b7b3ea08a9f7f0f1d970d8dce7068cfcbda37aae284165cd36b4ca61"
     },
     {
       "path": "src/ravora/twitch_chat.py",
       "kind": "adapted",
       "source": "src/ravora/twitch_chat.py",
-      "source_sha256": "70916345b4a74905837a0a7fd52e3ac3d35acde1f37fcd7a54bd751efc26f251",
-      "sha256": "f654c01fb05674f0c7817e55d259fca3565e92516cc36c3a86adb4260df467cf",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "bbc91d23a3ab8ced7d45732d668ebb10df36ccf4424c6ed13044aa2f3b6d3189",
+      "sha256": "b9ea9c600882e81f0509d20e2cd3501e861ab277124a786aa828f9fe18ff5857",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/twitch_identity.py",
@@ -1818,12 +1889,28 @@
       "note": "Portable conversation studio, playback, observation or configuration."
     },
     {
+      "path": "src/ravora/twitch_moderation.py",
+      "kind": "copied",
+      "source": "src/ravora/twitch_moderation.py",
+      "source_sha256": "8a03c56e2485be437f0c5db2586fbb0744df00cce4527aa3ac86fefe1d8cf0c6",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "8a03c56e2485be437f0c5db2586fbb0744df00cce4527aa3ac86fefe1d8cf0c6"
+    },
+    {
+      "path": "src/ravora/twitch_playback_recovery.py",
+      "kind": "adapted",
+      "source": "src/ravora/twitch_playback_recovery.py",
+      "source_sha256": "45f8c134124f12518db28142ee577f1eafb11c0d3b2c9af48d433180fea6193c",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "5ddf65a08b70672cf9c5223b6a0c4d1bd6a0583e1618cf15e772aff5159154e0"
+    },
+    {
       "path": "src/ravora/twitch_recall.py",
       "kind": "copied",
       "source": "src/ravora/twitch_recall.py",
-      "source_sha256": "0866de3d2b5811cf1844aeb87e363e3fec1cb4760879e022f08227c64292adcf",
-      "sha256": "0866de3d2b5811cf1844aeb87e363e3fec1cb4760879e022f08227c64292adcf",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "4499d8a313549151f356747521652953cd180c120ac48b0f2372700954ecb25e",
+      "sha256": "4499d8a313549151f356747521652953cd180c120ac48b0f2372700954ecb25e",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/twitch_schedule.py",
@@ -1843,25 +1930,33 @@
       "path": "src/ravora/twitch_schedule_api.py",
       "kind": "adapted",
       "source": "src/ravora/twitch_schedule_api.py",
-      "source_sha256": "4c5de570fb858b52cce9772a5a09d4cf30aab20daa28074d42dedd19f05bbf21",
-      "sha256": "afb4597dacf175cd49a1e0a317312e1a3e0b064d95cc53c2709f7f77198db72b",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "ee3ba0de3193ab43b0fd9a7b725acfd425da6ec2689d5ba5b331c345b69379fc",
+      "sha256": "0d1516ae70db0feedae5290b981b9b55853130c458b4c63ecc6f18e9383eef9e",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/twitch_schedule_cli.py",
       "kind": "adapted",
       "source": "scripts/twitch_schedule.py",
-      "source_sha256": "b7bdd855ee8290d936b53eeb44312aa2e37e0bf629a7982fa26425b4b4f809db",
-      "sha256": "e070b9fb0e2533d8f7b6001f49376b745384ed9b60310a8da906812048e4fccc",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "c64e711e99dd1677fe25d8c858419b4b2fb8d784f037b10edd59bed4561d985b",
+      "sha256": "cf29f86452248030f9701f4988fcb6f990041fe2980e1055d713e72c17c31d10",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+    },
+    {
+      "path": "src/ravora/twitch_viewer_role.py",
+      "kind": "adapted",
+      "source": "src/ravora/twitch_viewer_role.py",
+      "source_sha256": "b769311d02c636369bc1a654ddf7df71693bfe566c30ab45ae3d35ed0f4bf1e9",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "9b510f22c6ba08f7112b80c35b33c36d19fe43cb1a3a8c8fa08134ed32787452"
     },
     {
       "path": "src/ravora/twitch_voice.py",
       "kind": "copied",
       "source": "src/ravora/twitch_voice.py",
-      "source_sha256": "c9999c099cb886210666f1433050840f8ebedf7a13b528bd87fc8072caac24d2",
-      "sha256": "c9999c099cb886210666f1433050840f8ebedf7a13b528bd87fc8072caac24d2",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "f7fe08b9166da633551ad8cf00ff1ea17dfc5b0df35456975c4bcbe326ef024c",
+      "sha256": "f7fe08b9166da633551ad8cf00ff1ea17dfc5b0df35456975c4bcbe326ef024c",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/twitch_welcome.py",
@@ -1873,19 +1968,19 @@
     },
     {
       "path": "src/ravora/viewer_dialogue.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/viewer_dialogue.py",
       "source_sha256": "3fa080cb6b964dd589ffec0e3d352cdedb892961bc48c2fd8f0c0ddddd496cf4",
-      "sha256": "80102771363cc6623954eefe0c9ad32ab9537d600cdbec9aaf64693dfb44b952",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "sha256": "3fa080cb6b964dd589ffec0e3d352cdedb892961bc48c2fd8f0c0ddddd496cf4",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/viewer_recall.py",
       "kind": "copied",
       "source": "src/ravora/viewer_recall.py",
-      "source_sha256": "ad1ac09009d01724caf4ad9270be6e6a8ea069869b7334680020a47b0d253bc9",
-      "sha256": "ad1ac09009d01724caf4ad9270be6e6a8ea069869b7334680020a47b0d253bc9",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "69b8aea413f09b9987b4b14e15e3db2f4551659a4538da1fc987fb02f94e0a63",
+      "sha256": "69b8aea413f09b9987b4b14e15e3db2f4551659a4538da1fc987fb02f94e0a63",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/viewer_recognition.py",
@@ -1894,6 +1989,14 @@
       "source_sha256": "a308bb698bf788403becddabece0f6580dbbb6967a143ade07d777c9d504aa78",
       "sha256": "a308bb698bf788403becddabece0f6580dbbb6967a143ade07d777c9d504aa78",
       "note": "Portable conversation studio, playback, observation or configuration."
+    },
+    {
+      "path": "src/ravora/viewer_subject.py",
+      "kind": "copied",
+      "source": "src/ravora/viewer_subject.py",
+      "source_sha256": "d6bb6519d4b9a59c8294ccde41e2af0edfafec788e9bf8a2399fb39e00aef4a5",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "d6bb6519d4b9a59c8294ccde41e2af0edfafec788e9bf8a2399fb39e00aef4a5"
     },
     {
       "path": "src/ravora/voice_evaluation.py",
@@ -1945,27 +2048,27 @@
     },
     {
       "path": "src/ravora/web/developer/live-host.html",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "renderer/developer/live-host.html",
-      "sha256": "96cbc45f35f229289bbd077589e219ac074430b11f6d0a0425dcba82232cb061",
-      "source_sha256": "96cbc45f35f229289bbd077589e219ac074430b11f6d0a0425dcba82232cb061",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "sha256": "3f42fc681b61813641b16605b4ae04a7b7f1e73ede10d75dbdeb116102e88a20",
+      "source_sha256": "847b5dcb83e88930c76277865e5465f73ffce076d2393974b1b53c39d7342b97",
+      "note": "Studio console take controls and input timing."
     },
     {
       "path": "src/ravora/web/developer/live-host.js",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "renderer/developer/live-host.js",
-      "source_sha256": "6ea083825325a4338c8335bee56d0fa7cec45b29e2a388e7c58398ff57046168",
-      "sha256": "6ea083825325a4338c8335bee56d0fa7cec45b29e2a388e7c58398ff57046168",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "source_sha256": "b087c619769a641abe636e190aa80f88d2bdbd1f4d4770490eaff830c11c25a6",
+      "sha256": "edc41e117342eff171740ea6a5239d09c556f11e947d3524fffc99c5b9d8d857",
+      "note": "Studio console take controls and input timing."
     },
     {
       "path": "src/ravora/web/developer/live-metrics.css",
       "kind": "copied",
       "source": "renderer/developer/live-metrics.css",
-      "sha256": "f0c6c709eca519732a53352518302c190fb600f92a655b9953065ce80b97b3c0",
-      "source_sha256": "f0c6c709eca519732a53352518302c190fb600f92a655b9953065ce80b97b3c0",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "sha256": "aab146f71310b0b338d02d471c77f7f6a17dd584b56f8cd426408c29517365d6",
+      "source_sha256": "aab146f71310b0b338d02d471c77f7f6a17dd584b56f8cd426408c29517365d6",
+      "note": "Studio console take controls and input timing."
     },
     {
       "path": "src/ravora/web/developer/live-metrics.js",
@@ -2144,6 +2247,14 @@
       "note": ""
     },
     {
+      "path": "src/ravora/what_if_board.py",
+      "kind": "copied",
+      "source": "src/ravora/what_if_board.py",
+      "source_sha256": "fe93668cc224c9b26f3d5894f5001ddd5fb309a4c6728325da9dcb9b79d7b48d",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
+      "sha256": "fe93668cc224c9b26f3d5894f5001ddd5fb309a4c6728325da9dcb9b79d7b48d"
+    },
+    {
       "path": "src/ravora/youtube.py",
       "kind": "copied",
       "source": "src/ravora/youtube.py",
@@ -2171,9 +2282,9 @@
       "path": "src/ravora/youtube_live.py",
       "kind": "adapted",
       "source": "scripts/youtube_live.py",
-      "source_sha256": "5f0dcb83bd3093b980653b536f49159a7cbafd05faa0c9ee2992c4107cac4950",
-      "sha256": "7a8e832ea9da186b9d4120bb1171d8a898400bb78752f4facdbba2aa9388fe3d",
-      "note": "Supply the topic when starting a scheduled Twitch program."
+      "source_sha256": "6d3e0b4a5cfaa05b58778a2b579de2913f664fdacefcfde3f5c8770ff5723867",
+      "sha256": "858addee58d975fa888f3eca244d0babe62544104b1a024be1ab7d6e8629258b",
+      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
       "path": "src/ravora/youtube_proto/__init__.py",
@@ -2258,7 +2369,7 @@
       "path": "tests/test_case_study.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "06f24f7da5304a3f02a7239fcb484ff7625e850eac1f3c9bacd06af114a61b49",
+      "sha256": "63b3d9691e2c5d640af6464de93d244b567fe41bf8da4eddaf20039f0e1d2bc1",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -2336,9 +2447,9 @@
       "path": "tests/test_gemini_memory.py",
       "kind": "adapted",
       "source": "tests/test_gemini_memory.py",
-      "source_sha256": "6c32e591fba272ad036c0fb897b34d5f3b8ebee23e04c7d787aa26d3ba65fa54",
-      "sha256": "20b088444abdd80119166e04d6c6c6daa61734b8f3ec715a40b2c35ae3c0b4ed",
-      "note": "Synthetic coverage for bilingual extraction, recall and character interests."
+      "source_sha256": "358acd3a6fce7308a69a51663267dfc21070f8ee729ba393eef1445aaf9b509a",
+      "sha256": "3319c9323fb64c651bc9e8a431833de25445348575c4149ac2f0795ffd83f354",
+      "note": "Synthetic regression checks for the portable studio."
     },
     {
       "path": "tests/test_live_bgm.py",
@@ -2427,6 +2538,14 @@
       "note": "Offline studio regression using synthetic inputs."
     },
     {
+      "path": "tests/test_ray_cloud_billing.py",
+      "kind": "adapted",
+      "source": "tests/test_ray_cloud_billing.py",
+      "source_sha256": "70bb60eedc52856c3ebbd8b80fb259e6bea7fc6c199c5c7a9831744fb99d3386",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "65e6dbefdfca1780080d60b3bce89533bf95bd4be2aa2016f1dcdfc266d5391e"
+    },
+    {
       "path": "tests/test_ray_public.py",
       "kind": "adapted",
       "source": "tests/test_ray_public.py",
@@ -2470,9 +2589,9 @@
       "path": "tests/test_semantic_memory.py",
       "kind": "adapted",
       "source": "tests/test_semantic_memory.py",
-      "sha256": "0517571161a19be658aa0033d04230a05e2de9d14e10450b7384b30e109fc7aa",
-      "source_sha256": "e9040437fb049edf420e2836e22000c14c8fa386b4b28bc57a2e19a786ce36a2",
-      "note": "Semantic voice tests use the configured default deadline for on-time results and a short deadline for the late-result scenario."
+      "sha256": "25e845561eb9a4fdae67d376efe247cbe53a7528722cd5ea843aa719778b06d3",
+      "source_sha256": "ea78465dbb715478ca01ed0218a9437089e0d4e0c7f2a827c4432d01370400c3",
+      "note": "Synthetic regression checks for the portable studio."
     },
     {
       "path": "tests/test_session_recall.py",
@@ -2502,7 +2621,7 @@
       "kind": "adapted",
       "source": "tests/test_spoken_taste.py",
       "source_sha256": "3482b18a29c0bbbff4b16d32747c4d271d54b58a2a3bc07ab49434b4c6e3a6be",
-      "sha256": "4124fc0463da1167e8487ac7a58d12eec6d638751114704b0875303fe4bf46d7",
+      "sha256": "0a3299e95abe6da6bd68686ec6ffdff6c1a74d7e7f0e061beeb50e8817d07ec5",
       "note": "Synthetic playback, source removal, bilingual recall and validated release of a prepared audio phrase."
     },
     {
@@ -2537,12 +2656,20 @@
       "note": "Synthetic regression for the broadcast and observation pipeline."
     },
     {
+      "path": "tests/test_studio_takes.py",
+      "kind": "adapted",
+      "source": "tests/test_studio_takes.py",
+      "source_sha256": "434f8339d573e10c30cec610c619a9361747361166b19492b9080301974e4ba6",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "f2be47d7891e7f2c72d256680daeb5474a73bb1416e1e3fdd2ff417fb58670ea"
+    },
+    {
       "path": "tests/test_studio_telemetry.py",
       "source": "tests/test_studio_telemetry.py",
-      "sha256": "9ac34a02ae5b6ce5bc0a45f061c641398eac2ea2cf627850082f1d9be9705d67",
-      "source_sha256": "09f067eddc2e47fd14d78cae6ded9560411e82dc935bcb560c0bcbf7c708a44d",
+      "sha256": "4c78ccfc02945bd6c381ceebb04871b13ee9e52f45b9d360b6313144486df91b",
+      "source_sha256": "11934a04377e5facfcff31dbcffecdf94b29decb06f0449670b7d7ff3883aa2e",
       "kind": "adapted",
-      "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
+      "note": "Synthetic regression checks for the portable studio."
     },
     {
       "path": "tests/test_studio_text.py",
@@ -2559,6 +2686,14 @@
       "source_sha256": "32b2f7680a3484c734486c95bfd84be2ed9ec259afc450889b2ce558454d85d7",
       "sha256": "406c9b70cad68e3274d86958fb81e9255b89e66ac983f97fd8458a39f96ccedd",
       "note": "Synthetic scheduled playout and audience regressions with optional live media dependencies."
+    },
+    {
+      "path": "tests/test_twitch_banter.py",
+      "kind": "copied",
+      "source": "tests/test_twitch_banter.py",
+      "source_sha256": "8ac6cc8165065d8de0ba1a81f95b96c135357acfb0ed85c22efe615ad7ee7a23",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "8ac6cc8165065d8de0ba1a81f95b96c135357acfb0ed85c22efe615ad7ee7a23"
     },
     {
       "path": "tests/test_twitch_chat.py",
@@ -2588,17 +2723,49 @@
       "path": "tests/test_twitch_kokoro.py",
       "kind": "adapted",
       "source": "tests/test_twitch_kokoro.py",
-      "source_sha256": "9ee6ee9f2666c021ad81deda0767d005e48221339a24fb414dd6fb1dfbd2dea6",
-      "sha256": "d55bd28e65b417f9b61b53239bf53c248471bc2e2360dd9ed75f2c3de885356a",
-      "note": "Offline studio regression using synthetic inputs."
+      "source_sha256": "d1a43e2cfa3aed3d059b3553b7c7ff9d7e9f70ef646821443a3f5c8b13d59874",
+      "sha256": "6be0d782b630e8660b2e7ae655d0686164acc9c95d45dcd9a787b33e1607923c",
+      "note": "Synthetic regression checks for the portable studio."
+    },
+    {
+      "path": "tests/test_twitch_moderation.py",
+      "kind": "copied",
+      "source": "tests/test_twitch_moderation.py",
+      "source_sha256": "65becc95accb51c54205d03fd5ba2451d28e48b5854f250c0c6e951c3014a280",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "65becc95accb51c54205d03fd5ba2451d28e48b5854f250c0c6e951c3014a280"
+    },
+    {
+      "path": "tests/test_twitch_playback_recovery.py",
+      "kind": "adapted",
+      "source": "tests/test_twitch_playback_recovery.py",
+      "source_sha256": "9b802da4e8f83f303d7f7c7512a91796ccf012eeb26b821c61566a6b3da53fa2",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "409645ecf4bbbfda83b753b399e843b3a7ce3eb9fa71eec9b8ed3c16c0474833"
+    },
+    {
+      "path": "tests/test_twitch_playout.py",
+      "kind": "adapted",
+      "source": "tests/test_twitch_playout.py",
+      "source_sha256": "45d7b3ee875930c96e020814c0683295bb20cdeefff7c696eb0683e032c47bcb",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "c24aa3f1350807b63126af786458a2dd3c051f93d49bec886bdd9463cb2fe6dd"
+    },
+    {
+      "path": "tests/test_twitch_prestart.py",
+      "kind": "adapted",
+      "source": "tests/test_twitch_prestart.py",
+      "source_sha256": "bf4b1c7e694666718f683bfe551fbb739ab0994f492b68d175ac43dcc4b72573",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "e7df063806ff0e9116e61752aaa5ea7432eec7a4cddca1f25c07861cd2ce9252"
     },
     {
       "path": "tests/test_twitch_recall.py",
       "kind": "adapted",
       "source": "tests/test_twitch_recall.py",
-      "source_sha256": "24bb50071eeee546dce0282b369cf3d11b4844cd037bf1165836e2fd054bae58",
-      "sha256": "e759a4b7027096d84736574a844c4d836fa6db02c4e868b9c94206f3a6bde084",
-      "note": "Offline studio regression using synthetic inputs."
+      "source_sha256": "93ac42c5e7a62c0d2a3745507f319c0103da85a874d1dca265de4a3fc8c08eda",
+      "sha256": "12e054a3d2f8129e9162e19f0c392816444afe86883f8ee709c97ede7617e2ab",
+      "note": "Synthetic regression checks for the portable studio."
     },
     {
       "path": "tests/test_twitch_schedule.py",
@@ -2607,6 +2774,14 @@
       "source_sha256": "85d6746bf8d576573544157cedc14561aec9bd624aef9bad18ea431a5cd9f3ca",
       "sha256": "306d73ca857194851ed462de0bfe535017db61a1d6e6857c66c843dfac9d37f6",
       "note": "Offline studio regression using synthetic inputs."
+    },
+    {
+      "path": "tests/test_twitch_viewer_role.py",
+      "kind": "adapted",
+      "source": "tests/test_twitch_viewer_role.py",
+      "source_sha256": "d51dc6741454f44fea54e0bb18a6868c2ea0d87c4b6b154739f4176d0abc1d30",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "a469a4fc0cfa644871b60ccf20521f7f892490791b907b228eea386c5a7aad2b"
     },
     {
       "path": "tests/test_twitch_voice_routing.py",
@@ -2628,9 +2803,9 @@
       "path": "tests/test_viewer_dialogue.py",
       "kind": "copied",
       "source": "tests/test_viewer_dialogue.py",
-      "source_sha256": "3e8ada3c3ce849f25fe12c90d7d513cb018e2154420771b701a8609beff04d48",
-      "sha256": "3e8ada3c3ce849f25fe12c90d7d513cb018e2154420771b701a8609beff04d48",
-      "note": "Offline studio regression using synthetic inputs."
+      "source_sha256": "9aa8a4d247f396c9f474ac47f7955afa62908da2b4e8dfa10ecf1673821ac055",
+      "sha256": "9aa8a4d247f396c9f474ac47f7955afa62908da2b4e8dfa10ecf1673821ac055",
+      "note": "Synthetic regression checks for the portable studio."
     },
     {
       "path": "tests/test_viewer_recognition.py",
@@ -2639,6 +2814,14 @@
       "source_sha256": "389546dca0f5a377f28a9ca88115d83b9a5ee5b093059d68128bd78aa368c602",
       "sha256": "55640b24ebebdce161b189b60cee2fe21434b959701d4f2717d3f7a93647e57e",
       "note": "Offline studio regression using synthetic inputs."
+    },
+    {
+      "path": "tests/test_viewer_subject.py",
+      "kind": "copied",
+      "source": "tests/test_viewer_subject.py",
+      "source_sha256": "1b7966e47a6510845fdd7d0cedd03abc97a8e850961ceeba296457e229a57612",
+      "note": "Synthetic regression checks for the portable studio.",
+      "sha256": "1b7966e47a6510845fdd7d0cedd03abc97a8e850961ceeba296457e229a57612"
     },
     {
       "path": "tests/test_viewer_voice_latency.py",

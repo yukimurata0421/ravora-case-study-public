@@ -57,6 +57,7 @@ def live_events(program, turn):
 
 
 def snapshot(program):
+    clock_in = time.time()*1000
     inbox = program.pipeline.inbox
     meta = {**checkout_hardware(), 'release': getattr(program, '_turn_playout_release', None)}
     with Connection(inbox.store.path, readonly=True) as db:
@@ -64,11 +65,14 @@ def snapshot(program):
         db.execute('BEGIN')
         session = db.execute('SELECT started FROM studio_sessions WHERE session=?', (inbox.session,)).fetchone()
         meta['started'] = session[0] if session else None
-        row = db.execute("""SELECT i.receipt,i.source,i.status,i.received,i.turn_id,i.first_written,i.ready_at,
+        row = db.execute("""SELECT i.receipt,i.source,i.status,i.received,i.turn_id,i.first_written,i.ready_at,i.played_at, b.message_id,
+                        json_extract(t.metrics,'$.clock_started_at') AS origin,
+                        json_extract(t.metrics,'$.host_timing.budget_end') AS dispatch_at,
+                        json_extract(t.metrics,'$.host_recorded') AS recorded,
                         json_extract(t.metrics,'$.first_text_ms') AS llm_ms,
                         json_extract(t.metrics,'$.first_pcm_ms') AS pcm_ms,
                         json_extract(t.metrics,'$.first_audio_ready_ms') AS audio_ms
-                    FROM studio_inputs i LEFT JOIN conversation_turns t ON t.turn_id=i.turn_id
+                    FROM studio_inputs i LEFT JOIN comment_inbox b ON b.receipt=i.receipt LEFT JOIN conversation_turns t ON t.turn_id=i.turn_id
                     WHERE i.session=? AND i.source IN ('twitch','youtube','live-host')
                     ORDER BY i.received DESC,i.rowid DESC LIMIT 1""", (inbox.session,)).fetchone()
         primary = None
@@ -79,12 +83,20 @@ def snapshot(program):
                         ORDER BY a.created_at LIMIT 1""", (row['turn_id'],)).fetchone()
     data = {'observed': time.time(), 'meta': meta, 'turn': None}
     if row is None:
+        data['clock_ms'] = [clock_in, time.time()*1000]
         return data
     received = row['received']
     llm = elapsed(row['llm_ms']) if primary and primary['attempted'] else None
     pcm = elapsed(row['pcm_ms'])
     audio = elapsed(row['audio_ms'])
+    origin = row['origin']
+    dispatch_at = row['dispatch_at']
     for event in live_events(program, row['turn_id']):
+        if origin is None:
+            origin = event.get('clock_started_at')
+        if (dispatch_at is None and primary and primary['attempted'] and event['kind']=='call_dispatched'
+                and event.get('call_id')==primary['id'] and origin is not None):
+            dispatch_at = origin + event['elapsed_ms']/1000
         if (llm is None and primary and primary['attempted'] and event['kind'] == 'call_response_received'
                 and event.get('call_id') == primary['id']):
             llm = elapsed(event.get('elapsed_ms'))
@@ -99,5 +111,30 @@ def snapshot(program):
             'within_target': play_us <= 1_800_000 if play_us is not None else None}
     if turn['audio_ms'] is None and ready is not None:
         turn.update(audio_ms=elapsed((ready-received)*1000), audio_kind='buffer')
+    def since_receipt(stamp):
+        return elapsed((stamp-received)*1000) if stamp is not None else None
+
+    def generation_phase(ms):
+        return since_receipt(origin+ms/1000) if origin is not None and ms is not None else None
+
+    input_id = row['message_id'] or ''
+    typed = row['source']=='live-host' and re.fullmatch(r'text:[0-9a-f]{32}', input_id)
+    audio_elapsed = generation_phase(pcm if pcm is not None else audio)
+    turn.update(input_id=input_id[5:] if typed else None, recorded=bool(row['recorded']),
+                receipt_llm_ms=generation_phase(llm), receipt_dispatch_ms=since_receipt(dispatch_at),
+                receipt_audio_ms=audio_elapsed if audio_elapsed is not None else since_receipt(ready),
+                receipt_audio_kind=turn['audio_kind'] if audio_elapsed is not None else 'buffer',
+                receipt_played_ms=since_receipt(row['played_at']), client_ms=None,
+                client_error_ms=None, client_total_ms=None)
+    sample = getattr(program,'host_client_clocks',{}).get(row['receipt']) if typed else None
+    if sample:
+        sent, error = sample
+        transit = received*1000 - sent
+        if -error <= transit <= 60000:
+            turn['client_ms'] = round(max(0, transit), 3)
+            turn['client_error_ms'] = error
+            if play_us is not None:
+                turn['client_total_ms'] = round(turn['client_ms']+turn['play_ms'], 3)
+    data['clock_ms'] = [clock_in, time.time()*1000]
     data['turn'] = turn
     return data

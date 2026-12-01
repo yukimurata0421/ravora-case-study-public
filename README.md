@@ -51,6 +51,8 @@ Japanese voice first reached program audio and checked the entire reply waveform
 | Claim | Evidence | Check it yourself |
 | --- | --- | --- |
 | Cancelling a turn invalidates its generation. Late audio is rejected and the turn stays unplayed. | The [replay result](examples/replay-report.json) records the cancellation check. | `python3 scripts/demo.py replay` |
+| A new recording take starts a fresh co-host conversation in the same live session. | [Recording takes](docs/studio-operations.md#start-a-recording-take) | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_studio_takes.py` |
+| Ambiguous references prompt a clarification before Ray saves a viewer fact. | [Speaker and memory checks](tests/test_viewer_subject.py) | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_viewer_subject.py` |
 | A completed reply must receive a playback acknowledgement before it can be recalled. | [Retrieval tests](tests/test_conversation_context.py) exercise completed, unplayed, cancelled and deleted turns. | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_conversation_context.py -k failed_unplayed` |
 | Speech output starts before text generation finishes. | Offline replay with mock providers | `python3 scripts/demo.py replay` |
 | A provisional reaction can arrive before the input ends; generation uses only the final transcript. | Replay with low-stability transcript hypotheses | `python3 scripts/demo.py early-reaction` |
@@ -184,7 +186,7 @@ environment are excluded from this snapshot.
 
 The portable slice retains the schema, turn fencing, provider boundaries, mock
 streaming, up to one reservation per reaction stage, character and reply-length policies,
-sharing approvals, and retrieval provenance. Its thirty-four schema migrations preserve
+sharing approvals, and retrieval provenance. Its thirty-seven schema migrations preserve
 earlier reaction attempts and add source-bound contact accounting, dialogue routing,
 session and chat usage ledgers, broadcast timing, coverage and scheduled runs. The reference API adapters
 are available for inspection. The replay commands and console use mock providers

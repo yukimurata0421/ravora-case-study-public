@@ -74,6 +74,17 @@ class TwitchRecallTests(unittest.TestCase):
         with self.assertRaises(SettingsError):
             load_settings(path,environ={'RAVORA_TWITCH_RECALL_MODE':'unknown'})
 
+    def test_open_session_recall_uses_an_approved_fact_from_this_viewer(self):
+        from ravora.viewer_recall import candidates as session_candidates
+        question = '私のこと何か覚えてる？'
+        event = Comment('twitch','current','open','owner','Same name',question,time.time())
+        self.inbox.put(event)
+        self.inbox.bind(self.inbox.take()['receipt'],'open')
+        self.store.start('open','offline:'+event.viewer,question)
+        self.note('owner','This was only said after the question.')
+        notes = session_candidates(self.store,event.viewer,question,self.settings,'open')
+        self.assertEqual([row['memory_id'] for row in notes],[self.interview])
+
     def test_approved_legacy_note_with_same_display_name(self):
         metrics, notes = self.turn('Do you remember my job interview?')
         self.assertEqual([m['memory_id'] for m in notes],[self.interview])

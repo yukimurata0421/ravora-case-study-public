@@ -7,15 +7,16 @@ import time
 from ravora.conversation_context import sensitive
 from ravora.gemini_memory import source_block_reason
 from ravora.ray_character import topics_in
+from ravora.twitch_recall import asks_memory_advice
 from ravora.viewer_recognition import name_command
 
 _RECAP = re.compile(r'(?:今日|今回|さっき|ここまで).{0,10}(?:どんな話|何の話|何を話)|(?:会話|話題).{0,5}(?:まとめ|振り返)|\b(?:what (?:did we|have we|were we) (?:talk|chat)|recap our (?:chat|conversation))', re.I)
 _OTHER = re.compile(r'他の人|ほかの人|以外の人|\b(?:others|other people|someone else|other viewers?)\b', re.I)
 _SHIFT = re.compile(r'以外の話|以外に.{0,8}(?:話|興味)|別の話|違う話|話題を変え|\b(?:another (?:topic|subject)|other than|something else|change the subject)\b', re.I)
-_STORY = re.compile(r'面白い(?:話|小話)|おもしろい(?:話|小話)|\b(?:interesting story|fun fact|something interesting)\b', re.I)
+_STORY = re.compile(r'(?:面白い|おもしろい)(?:話|小話|こと(?:を)?考えて)|\b(?:interesting story|fun fact|something interesting)\b', re.I)
 _JOKE = re.compile(r'ギャグ|ダジャレ|駄洒落|冗談.{0,4}(?:言|いっ)|\b(?:tell|make|give).{0,12}\b(?:joke|pun)\b', re.I)
 _WISH = re.compile(r'(?:何|なに)(?:が|を)?(?:してみ|し)たい|将来の夢|\b(?:what (?:would you like|do you want) to do|your dream)\b', re.I)
-_STANCE = re.compile(r'(?:欲しい|ほしい|好き|きらい|嫌い|作りたい|やりたい|試したい|してみたい)[のかいなですますっけ。？?\s]*$|\b(?:would you (?:like|want|rather)|do you (?:like|want|prefer))\b', re.I)
+_STANCE = re.compile(r'(?:欲しい|ほしい|好き|すき|きらい|嫌い|作りたい|やりたい|試したい|してみたい)[のかいなですますっけ。？?\s]*$|\b(?:would you (?:like|want|rather)|do you (?:like|want|prefer))\b', re.I)
 # Bilingual stage material for requests without a specified subject.
 _BITS = {
     'joke': (
@@ -103,7 +104,26 @@ def capability_choices(mode, comment, recent, language):
 
 
 def grounded_choices(mode, comment, recent, labels, language):
+    if mode == 'memory_advice' and language == 'ja' and re.fullmatch(
+            r'(?:記憶力を(?:鍛|きた)える|覚える|暗記する)(?:コツ|方法)(?:は|って)?[？?]', comment.strip()):
+        return ('本を閉じて、覚えたことを一つ言ってみて。出てこない所だけ見直すの。',
+                '今日覚えたこと、明日もう一度クイズにしてみて。答えは後で確認ね。')
+    # Two short, named alternatives fit in one voiced phrase. Leave reasons,
+    # attributed preferences and open-ended alternatives to free generation.
+    if mode == 'stance' and language == 'ja' and asks_ray_preference(comment):
+        names = re.fullmatch(r'([ァ-ヶー一-龯A-Za-z]{1,16})と([ァ-ヶー一-龯A-Za-z]{1,16})[、, ]*'
+                             r'(?:どっち|どちら)(?:が)?(?:好き|すき)(?:ですか|なの)?[？?]', comment.strip())
+        if names and names[1] != names[2]:
+            return tuple(f'私は{name}派だよ！' for name in names.groups())
     prior_question = recent[-2][1] if len(recent)>=2 and recent[-2][0]=='user' else ''
+    own_memory = r'(?:あなた|レイ|君|きみ)(?:自身)?の記憶(?:のこと)?(?:について|を)?(?:教えて(?:よ|ほしい)?|聞かせて)?[。？！!?]*'
+    if language == 'ja' and re.fullmatch(own_memory, comment.strip()):
+        return ('今の会話は覚えてるよ。前に聞いた話も一部は思い出せるんだ。',
+                '話してくれたことを少しずつ覚えるよ。全部じゃないけどね。')
+    if (language == 'ja' and re.fullmatch(own_memory, prior_question.strip())
+            and re.fullmatch(r'(?:もっと|もう少し)?(?:教えて|聞かせて)(?:くれ|よ|ほしい|ください)?[。？！!?]*', comment.strip())):
+        return ('たとえば今、君が私の記憶について聞いてくれたのを覚えてるよ。',
+                'さっき、私の記憶のことを聞いたよね。今の会話からなら思い出せるよ。')
     if mode == 'day' and _SIMPLE_DAY.fullmatch(comment.strip().rstrip('?!？。！.')):
         topic = next((name for name, _ in labels if name in _TOPIC_NAMES), None)
         if language == 'ja':
@@ -175,6 +195,8 @@ def position_choices(text):
 _EXTRA = (('winter clothes', re.compile(r'冬服|冬物|コート|マフラー|\b(?:winter coat|winter clothes|winter jacket|scarf)\b', re.I)),)
 
 def kind(text):
+    if asks_memory_advice(text):
+        return 'memory_advice'
     if _OTHER.search(text):
         if re.search(r'(?:人|ひと).{0,8}(?:話|会話)|\b(?:talk|chat|discuss|tell|say)\w*\b',text,re.I):
             return 'other_conversation'
@@ -228,6 +250,9 @@ def session_topics(store, binding, turn):
     return tuple(counts.most_common(4)), len(rows)
 
 def direction(mode, topics, turn_count, requested=(), language='ja'):
+    if mode == 'memory_advice':
+        return ('Give one practical learning technique for the specific material in the question. '
+                'For example, recall a step without notes, then check it. Answer before any banter.')
     if mode=='other_conversation':
         return 'State what conversation evidence you can access. You cannot tell whether other conversations took place.'
     if mode=='day':

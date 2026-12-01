@@ -29,7 +29,7 @@ QUESTION='Could you suggest a next step for the project I mentioned?'
 
 def item(text=STORY,summary=SUMMARY,**changes):
     return {'summary':summary,'tags':['bread oven','weekend project','restoration'],
-            'evidence_quote':text,'confidence':.93,'sensitivity':'non_sensitive',**changes}
+            'report_subject':'viewer','evidence_quote':text,'confidence':.93,'sensitivity':'non_sensitive',**changes}
 
 
 def response(items=None,*,raw=None):

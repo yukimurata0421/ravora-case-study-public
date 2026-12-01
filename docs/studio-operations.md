@@ -107,6 +107,12 @@ printed by the offline studio. [Local recording setup](youtube-live.md#start-a-l
    to the host queue, bypassing speech recognition and the platform chat. The
    viewer chat panel shows messages received from the platform.
 
+## Start a recording take
+
+Use **Start a new take** beside the typed-comment field in the authenticated host console. The displayed take number advances when the server accepts the change. A pending host reply must finish first. The same button can retry an uncertain request without starting a second take.
+
+Within a take, Ray can use earlier played host turns and eligible notes whose sources all belong to that take. A new take leaves the stream running and preserves previous turns in the local database. Viewer comments continue on their own conversation path. [HTTP, migration and recall tests](../tests/test_studio_takes.py)
+
 ## Read live telemetry
 
 The card beside the preview follows the newest viewer or host input in the
@@ -127,6 +133,8 @@ end-to-end studio latency. Playback completion is a separate status. A Twitch
 or YouTube viewer can hear the reply later because of delivery and player
 buffering. Session start is shown in JST. Checkout revision, running release
 and host hardware show a dash when the process cannot supply them.
+
+For typed input, the console also estimates elapsed time from the browser submission to program speech using a measured clock offset. The server records its own receipt separately. A missing client clock sample leaves the browser interval unknown. Both measurements end at the program audio output.
 
 ## Read the console and verify delivery
 

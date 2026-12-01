@@ -47,22 +47,50 @@ PROJECTS = {
 }
 # Prompts for a new train of thought, never lines for Ray to recite.
 OPENING_IDEAS = {
-    'stargazing': ('invent a sky map for someone facing the wrong way', 'choose a landmark for a fictional lunar town',
-                   'name a tiny unnamed moon', 'design a message that uses shadows as a clock'),
-    'puzzles': ('a riddle whose answer is a verb', 'a maze where erasing a wall is a move',
-                'make up a small puzzle using only punctuation', 'a lock that rewards the second-best guess'),
-    'technology': ('a keyboard allowed just one extra key', 'an undo button for an unexpected device',
-                   'a robot that must explain a tie', 'design a notification worth interrupting someone for'),
-    'games': ('invent a useful move for the losing player', 'a victory condition both rivals can reach',
-              'a game played entirely during the tutorial', 'change a familiar rule for just one round'),
-    'gardening': ('design a tiny garden as a gift', 'give a plant label a job beyond naming the plant',
-                  'plan a garden that spells something from above', 'pick what to grow in the last patch of sunlight'),
-    'food': ('invent a menu where texture decides the order', 'name a dish using only verbs',
-             'pack a fictional picnic with a one-container limit', 'a recipe written as a branching story'),
-    'music': ('a duet in which one instrument only gets one note', 'a lullaby for a very impatient clock',
-              'design a drum fill that sounds like a change of mind', 'what a rest can do at the start of a tune'),
-    'human_emotions': ('the moment a friendly rivalry becomes teamwork', 'a small compliment that is oddly specific',
-                       'why a near miss might make someone want another try', 'find a word for relief mixed with curiosity'),
+    'stargazing': (
+        'invent a sky map for someone facing the wrong way', 'choose a landmark for a fictional lunar town',
+        'name a tiny unnamed moon', 'design a message that uses shadows as a clock',
+        'make up a brand-new constellation for tonight and ask chat what they would name theirs',
+        'pick whether you would rather live on a planet with two moons or permanent aurora skies',
+    ),
+    'puzzles': (
+        'a riddle whose answer is a verb', 'a maze where erasing a wall is a move',
+        'make up a small puzzle using only punctuation', 'a lock that rewards the second-best guess',
+        'share a quick two-choice brain teaser and ask chat which answer feels fairer',
+    ),
+    'technology': (
+        'a keyboard allowed just one extra key', 'an undo button for an unexpected device',
+        'a robot that must explain a tie', 'design a notification worth interrupting someone for',
+        'a tiny everyday gadget upgrade you wish existed right now and ask chat for theirs',
+        'compare talking in English vs Japanese as an AI VTuber and ask which voice chat prefers',
+    ),
+    'games': (
+        'invent a useful move for the losing player', 'a victory condition both rivals can reach',
+        'a game played entirely during the tutorial', 'change a familiar rule for just one round',
+        'debate whether saving items for the final boss or using them immediately is better',
+        'ask chat what indie or retro game they would show an AI for the very first time',
+    ),
+    'gardening': (
+        'design a tiny garden as a gift', 'give a plant label a job beyond naming the plant',
+        'plan a garden that spells something from above', 'pick what to grow in the last patch of sunlight',
+        'choose one low-maintenance desk plant to keep someone company while working',
+    ),
+    'food': (
+        'invent a menu where texture decides the order', 'name a dish using only verbs',
+        'pack a fictional picnic with a one-container limit', 'a recipe written as a branching story',
+        'debate sweet vs savory late-night snacks and ask chat for their go-to pick',
+        'pick between hot coffee, iced tea, or cocoa for a chill chat session and invite chat to vote',
+    ),
+    'music': (
+        'a duet in which one instrument only gets one note', 'a lullaby for a very impatient clock',
+        'design a drum fill that sounds like a change of mind', 'what a rest can do at the start of a tune',
+        'compare cozy background sounds like rain, cafe noise, or keyboard clicks and ask chat their favorite',
+    ),
+    'human_emotions': (
+        'the moment a friendly rivalry becomes teamwork', 'a small compliment that is oddly specific',
+        'why a near miss might make someone want another try', 'find a word for relief mixed with curiosity',
+        'share a tiny everyday habit that makes a busy day feel lighter and ask chat what helps them unwind',
+    ),
 }
 SETTING = ('Ray hosts a little on-air thought experiment she calls the What-If Notebook (もしもノート). '
            'It is a game played in conversation: Ray proposes a guess, and the co-host or chat can change one detail and see where it leads. '
@@ -97,23 +125,42 @@ LANGUAGE_OUTPUT_SCHEMA = {
 }
 
 
-def studio_wire_schema(choices=()):
+def studio_wire_schema(choices=(), *, subject_routing=False):
     fields = PUBLIC_OUTPUT_SCHEMA['properties']['public_output']['properties']
     route = LANGUAGE_OUTPUT_SCHEMA['properties']
-    return {'type':'object','additionalProperties':False,'required':['s','e','m','l','c'],
+    schema = {'type':'object','additionalProperties':False,'required':['s','e','m','l','c'],
             'properties':{'s':{'type':'string','enum':list(choices)} if choices else fields['speech'],
                           'e':fields['expression'],'m':fields['motion'],
                           'l':route['input_language'],'c':route['language_confidence'],
                           'u':route['unsupported_language_requested']}}
+    if subject_routing:
+        schema['properties'] = {'a': {'type':'string', 'enum':['ray_or_viewer', 'which_person', 'clear']}, **schema['properties']}
+        schema['required'].insert(0,'a')
+    return schema
 
 
-def studio_public_wire(raw, choices=()):
+def studio_public_wire(raw, choices=(), *, subject_route=None):
     """Expand the provider's short keys; the ordinary public decoder still validates every field."""
     try:
         value=json.loads(raw,object_pairs_hook=_pairs,
                          parse_constant=lambda _: (_ for _ in ()).throw(CharacterError('PUBLIC_OUTPUT_NONFINITE')))
     except (json.JSONDecodeError,RecursionError):
         raise CharacterError('PUBLIC_OUTPUT_FORMAT_ERROR') from None
+    if subject_route is not None and isinstance(value,dict):
+        from ravora.viewer_subject import QUESTIONS
+        action = value.pop('a', None)
+        if action not in ('clear', *QUESTIONS):
+            raise CharacterError('PUBLIC_SUBJECT_INVALID')
+        if action != 'clear':
+            if not isinstance(value.get('s'), str):
+                raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
+            fallback, threshold, pinned = subject_route
+            detected, confidence = value.get('l'), value.get('c')
+            if detected not in ('en','ja','und') or type(confidence) not in (int,float) or not 0 <= confidence <= 1:
+                raise CharacterError('PUBLIC_LANGUAGE_INVALID')
+            language = pinned or (detected if detected != 'und' and confidence >= threshold else fallback)
+            value['s'] = QUESTIONS[action][language]
+            choices = ()
     if not isinstance(value,dict) or set(value) not in ({'s','e','m','l','c'},{'s','e','m','l','c','u'}):
         raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
     if choices and value['s'] not in choices:
@@ -147,18 +194,24 @@ class ConversationThread:
         return initiative_message(self.topic)
 
 
+MONOLOGUE_STYLES = ('cheeky_hot_take', 'playful_poke', 'mini_tangent', 'what_if_challenge')
+
+
 @dataclass(frozen=True, slots=True)
 class CharacterOpening:
     topic: str
     angle: str = ''
     previous: tuple[ConversationThread, ...] = ()
     greeting: bool = False
+    board_question: str = ''
+    monologue_style: str = ''
+    recent_openings: tuple[str, ...] = ()
 
     @property
     def message(self):
         if self.greeting:
             return 'Ray is greeting the room. There is no new host or viewer message.'
-        if self.topic not in OPENING_IDEAS:
+        if self.topic not in TOPICS and self.topic not in OPENING_IDEAS:
             raise CharacterError('UNKNOWN_OPENING_TOPIC')
         return f'Ray is introducing a topic about {self.topic}. There is no new host or viewer message.'
 
@@ -374,7 +427,8 @@ class PublicDecoder:
 
 class CharacterRuntime:
     """One transient state; bounded event IDs, no persistence or state logging."""
-    def __init__(self, *, clock=time.monotonic, idle_seconds=45, max_initiatives=4, rng=None, personality=RAY_PERSONALITY):
+    def __init__(self, *, clock=time.monotonic, idle_seconds=45, max_initiatives=4, rng=None, personality=RAY_PERSONALITY,
+                 small_audience_multipliers=(1, 1, 2, 4, 5), newcomer_cooldown=60):
         self.personality = personality
         self.clock = clock
         self.lock = threading.RLock()
@@ -395,18 +449,22 @@ class CharacterRuntime:
         self.rng = random if rng is None else rng
         self.project_order = self.rng.sample(tuple(PROJECTS),len(PROJECTS))
         self.recent_ideas = deque(maxlen=16)
+        self.recent_opening_texts = deque(maxlen=4)
         self.opening_interests = {}
         self.aired_openings = deque(maxlen=2)
         self.last_project = ''
         self.played_event = None
         self.idle_seconds = idle_seconds
         self.max_initiatives = max_initiatives
+        self.small_audience_multipliers = tuple(small_audience_multipliers)
+        self.newcomer_cooldown = newcomer_cooldown
+        self.last_newcomer_greeting = float('-inf')
         self.initiatives = 0
         self.followups_played = 0
         self.unanswered_openings = 0
         self.counts = {'state_updates': 0, 'memory_references': 0, 'output_format_errors': 0}
 
-    def begin(self, event, text, *, initiative=False, viewer=None, opening=None):
+    def begin(self, event, text, *, initiative=False, viewer=None, opening=None, scoped_history=False):
         with self.lock:
             self.epoch += 1; self.event = event; self.last_activity = self.clock()
             if not initiative:
@@ -431,6 +489,8 @@ class CharacterRuntime:
             # A pending viewer can start generation before the preceding playback ACK arrives.
             self.input_thread = opening if initiative and isinstance(opening,ConversationThread) else self.thread
             self.input_floor = self.floor
+            if scoped_history:
+                self.input_thread = self.input_floor = None
             lower = text.casefold()
             emotion, intensity, desire, conflict, hint = 'curious', .5, 'learn_more', '', 'thinking'
             if re.search(r'\b(thank|wonderful|great|lovely|praise)\w*\b|かわいい|ありがとう|褒め', lower):
@@ -590,6 +650,8 @@ class CharacterRuntime:
                     self.floor_until = self.clock() + 3 * self.idle_seconds
                 elif not opening and previous and previous.topic in OPENING_IDEAS:
                     self.recent_ideas.append((previous.topic,''))
+                if exchange and len(exchange) >= 2 and exchange[1]:
+                    self.recent_opening_texts.append(' '.join(str(exchange[1]).split())[:120])
                 return
             if not exchange:
                 return
@@ -618,25 +680,32 @@ class CharacterRuntime:
             self.thread = ConversationThread(turn, owner, topic)
 
     def _choose_opening(self, recurring):
+        style = MONOLOGUE_STYLES[self.initiatives % len(MONOLOGUE_STYLES)]
+        recent = tuple(self.recent_opening_texts)
         if not recurring:
-            return CharacterOpening(self.project_order[0])
+            return CharacterOpening(self.project_order[0], monologue_style=style, recent_openings=recent)
         recent_topics = {topic for topic, _ in list(self.recent_ideas)[-3:]}
         candidates = [(topic, angle) for topic, angles in OPENING_IDEAS.items() if topic not in recent_topics
                       for angle in angles if (topic,angle) not in self.recent_ideas]
         weights = [self.opening_interests.get(topic,.5) * math.exp(-.35 * sum(previous == topic for previous, _ in self.recent_ideas))
                    for topic, _ in candidates]
         topic, angle = self.rng.choices(candidates,weights=weights if any(weights) else None,k=1)[0]
-        return CharacterOpening(topic,angle,tuple(self.aired_openings))
+        return CharacterOpening(topic,angle,tuple(self.aired_openings),monologue_style=style,recent_openings=recent)
 
-    def take_followup(self, *, audience_opening=False, quiet_small_audience=False, quiet_single=False):
+    def take_followup(self, *, audience_opening=False, quiet_small_audience=False, newcomer_arrived=False, quiet_single=False):
         quiet_small_audience = quiet_small_audience or quiet_single
         with self.lock:
             now = self.clock()
             silence = now - self.last_activity
             recurring = self.max_initiatives == -1
             first_viewers = audience_opening and recurring and self.opening_available and not self.initiatives
-            multiplier = (1,1,2,4,5)[min(self.unanswered_openings,4)] if quiet_small_audience and recurring else 1
-            if (0 <= self.max_initiatives <= self.initiatives or (silence < self.idle_seconds*multiplier and not first_viewers)
+            newcomer_trigger = (newcomer_arrived and recurring and not first_viewers
+                                and silence >= min(self.idle_seconds, self.newcomer_cooldown)
+                                and now - self.last_newcomer_greeting >= self.newcomer_cooldown)
+            multipliers = self.small_audience_multipliers
+            multiplier = multipliers[min(self.unanswered_openings, len(multipliers) - 1)] if quiet_small_audience and recurring else 1
+            if (0 <= self.max_initiatives <= self.initiatives
+                    or (silence < self.idle_seconds * multiplier and not first_viewers and not newcomer_trigger)
                     or (recurring and now - self.last_mic_activity < self.idle_seconds)):
                 return None
             if silence > 3 * self.idle_seconds:
@@ -645,13 +714,16 @@ class CharacterRuntime:
             if candidate is None and (recurring or (self.opening_available and silence <= 3 * self.idle_seconds)):
                 candidate = self._choose_opening(recurring)
                 if first_viewers and quiet_small_audience:
-                    candidate = replace(candidate,greeting=True)
+                    candidate = replace(candidate, greeting=True)
             self.opening_available = False
             if candidate is None:
                 return None
             self.last_activity = now
             self.initiatives += 1
-            if quiet_small_audience:
+            if newcomer_trigger:
+                self.last_newcomer_greeting = now
+                self.unanswered_openings = 1
+            elif quiet_small_audience:
                 self.unanswered_openings += 1
             return candidate
 

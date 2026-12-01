@@ -2,7 +2,7 @@
 from copy import copy
 from dataclasses import replace
 from functools import partial
-from ravora import ray_self_disclosure, session_window, spoken_taste, viewer_dialogue
+from ravora import studio_take, viewer_subject, ray_self_disclosure, session_window, spoken_taste, twitch_viewer_role, viewer_dialogue
 import datetime as dt
 import json
 import logging
@@ -105,7 +105,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         if status!='running':raise ProviderError('COMMENT_NO_LONGER_AVAILABLE')
         return developer_speaker
 
-    def history(self,viewer,count=4,*,turn_id=None):
+    def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False):
         if not count:return []
         owner=viewer.partition(':')[2]
         where="t.viewer=? AND t.played=1 AND t.status='completed'"
@@ -127,6 +127,10 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                     AND r.played_at>current.received_at)
                 AND prior.is_deleted=0 AND prior.raw_purged_at IS NULL AND prior.expires_at>?)'''
             args.extend((turn_id,time.time()))
+        if take:
+            where += ''' AND EXISTS(SELECT 1 FROM studio_take_inputs member
+                WHERE member.receipt=t.source_event_id AND member.session=? AND member.number=?)'''
+            args.extend(take)
         with self.connect() as db:
             rows=db.execute('SELECT t.comment,t.reply FROM conversation_turns t WHERE '+where+
                             ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id else count)).fetchall()
@@ -135,15 +139,16 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
             rows=[(q, '' if sensitive(a) else a) for q,a in rows if not sensitive(q) and not (viewer_chat and name_command(q)[0])]
             # Keep the latest exchange and reserve space for content-bearing input.
             # A run of backchannels should not evict the speaker's last real question.
-            rows=rows[:1]+[pair for pair in rows[1:] if not acknowledgment(pair[0])]
-            # Preserve who said what while avoiding repeated assistant lines as style examples.
-            seen = set()
-            unique = []
-            for question, reply in rows[:count]:
-                key = ' '.join(reply.casefold().split())
-                unique.append((question, '' if key in seen else reply))
-                seen.add(key)
-            rows = unique
+            if not verbatim:
+                rows=rows[:1]+[pair for pair in rows[1:] if not acknowledgment(pair[0])]
+                # Preserve who said what while avoiding repeated assistant lines as style examples.
+                seen = set()
+                unique = []
+                for question, reply in rows[:count]:
+                    key = ' '.join(reply.casefold().split())
+                    unique.append((question, '' if key in seen else reply))
+                    seen.add(key)
+                rows = unique
         return [(role,text) for comment,reply in reversed(rows[:count])
                 for role,text in [('user',comment),('model',reply)] if text]
 
@@ -205,10 +210,25 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
 
     def _played(self,turn_id,*,capture,scope='offline',memory_enabled=True,memory_ttl_days=30,memory_capacity=16,
                memory_policy=None,memory_model=None,memory_min_confidence=.7,relationship_enabled=True,developer_id=None,program_latency=None,
-               unspoken_hooks=None, remember_tastes=False):
+               unspoken_hooks=None, remember_tastes=False, completed_chunks=None, skipped_chunks=()):
         now=time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            if completed_chunks is not None:
+                # This transaction closes the turn, acknowledges only fully aired
+                # clips, and commits that exact text to SQLite and the session window.
+                if not db.execute("SELECT 1 FROM conversation_turns WHERE turn_id=? AND status='completed' AND played=0",(turn_id,)).fetchone():
+                    return False
+                for index, reason in dict(skipped_chunks).items():
+                    db.execute("UPDATE utterances SET status='cancelled' WHERE turn_id=? AND chunk_index=? AND playback_ack_at IS NULL",
+                               (turn_id,index))
+                rows=db.execute("SELECT chunk_index,text FROM utterances WHERE turn_id=? AND status='claimed' ORDER BY chunk_index",(turn_id,)).fetchall()
+                if {r[0] for r in rows} != completed_chunks:
+                    raise ValueError('INCOMPLETE_EXTENSION_PLAYBACK')
+                db.execute("UPDATE utterances SET status='playback_acknowledged',playback_ack_at=? WHERE turn_id=? AND status='claimed'",(now,turn_id))
+                heard=db.execute("SELECT text FROM utterances WHERE turn_id=? AND playback_ack_at IS NOT NULL ORDER BY chunk_index",(turn_id,)).fetchall()
+                db.execute("UPDATE conversation_turns SET reply=?,metrics=json_set(metrics,'$.extension.skipped',json(?)) WHERE turn_id=?",
+                           (' '.join(r[0] for r in heard),json.dumps(dict(skipped_chunks)),turn_id))
             row=db.execute("UPDATE conversation_turns SET played=1,state='COMPLETED',closed_at=COALESCE(closed_at,?) WHERE id=? AND status='completed' AND played=0 RETURNING source_event_id,viewer,comment,reply",(now,turn_id)).fetchone()
             if row:
                 if row[0] and asked_listener_in_japanese(row[3]) and db.execute('PRAGMA user_version').fetchone()[0]>=24:
@@ -394,6 +414,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         now=time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            confirmation = job.get('confirmation_context')
+            if confirmation and self.confirmation_context(db,job,now) != confirmation:
+                return False
             row=db.execute("""UPDATE memory_jobs SET request_state='dispatched',request_attempted=1
                 WHERE turn_id=? AND api_call_id=? AND status='running' AND claim_token=? AND lease_until>?
                   AND request_attempted=0 AND EXISTS(SELECT 1 FROM source_events s JOIN conversation_turns t
@@ -426,22 +449,25 @@ class SpeechController:
             store.window = session_window.SessionWindow()
         self.program_pcm = None
         self.initiative_audio_limit = None
+        self.initiative_max_sentences = 1
         self.language_voices = None
         self.reply_playable = None
         self.memory_worker=MemoryWorker(store,settings,extractor=memory_extractor)
         self.character=CharacterRuntime(idle_seconds=settings.character_idle_seconds,max_initiatives=settings.character_max_initiatives) if settings.character_enabled else None
 
     def run(self,comment,viewer,turn_id,emit,cancel,*,followup=None):
-        start=self.clock();deadline=start+self.s.turn_timeout
+        start=self.clock();wall_start=time.time();deadline=start+self.s.turn_timeout
         initiative=viewer.startswith('ray-initiative:')
         brief = initiative and self.initiative_audio_limit is not None
+        live_host = viewer == viewer_key('live-host','host')
+        take = studio_take.for_turn(self.store, turn_id) if live_host else None
         character_epoch = None
         if self.character:
             with self.character.lock:
                 if cancel.is_set():
                     return {}
-                character_epoch = self.character.begin(turn_id,comment,initiative=initiative,viewer=viewer,opening=followup)
-        metrics={'mode':self.s.mode,'first_text_ms':None,'first_sentence_ms':None,'first_audio_ready_ms':None,'reaction_ms':None,'chunks':0,'characters':0,'provider_requests':0}
+                character_epoch = self.character.begin(turn_id,comment,initiative=initiative,viewer=viewer,opening=followup, scoped_history=bool(take))
+        metrics={'clock_started_at':wall_start,'mode':self.s.mode,'first_text_ms':None,'first_sentence_ms':None,'first_audio_ready_ms':None,'reaction_ms':None,'chunks':0,'characters':0,'provider_requests':0}
         speech = self.speech
         voices = self.language_voices if self.character and isinstance(self.text, GeminiText) and not initiative else None
         fallback = self.s.language[:2]
@@ -449,18 +475,40 @@ class SpeechController:
         reply=[];sentences=queue.Queue(maxsize=2);producer_error=[];worker_stop=threading.Event();aux=[];metrics_lock=threading.Lock()
         def current():return not cancel.is_set() and not worker_stop.is_set() and self.clock()<deadline
         def publish(kind,**data):
-            if current():emit({'kind':kind,'elapsed_ms':round((self.clock()-start)*1000,2),**data})
+            if current():emit({'kind':kind,'clock_started_at':wall_start,'elapsed_ms':round((self.clock()-start)*1000,2),**data})
         def put(value):
             while current():
                 try:sentences.put(value,timeout=.05);return
                 except queue.Full:pass
-        live_host = viewer == viewer_key('live-host','host')
+        twitch_viewer = viewer.startswith('twitch:')
+        reserved_name = getattr(self.text, "reserved_operator_name", "")
+        claimed_role = twitch_viewer and twitch_viewer_role.claims_role(comment, reserved_name)
+
+        def role_safe_text(text, language):
+            if twitch_viewer and twitch_viewer_role.unsafe_speech(text, claimed=claimed_role, operator_name=reserved_name):
+                if claimed_role:
+                    answer = twitch_viewer_role.without_greeting_address(text, reserved_name)
+                    if answer and answer != text and not twitch_viewer_role.unsafe_speech(answer, claimed=True, operator_name=reserved_name):
+                        metrics['twitch_viewer_role_guard'] = 'address_removed'
+                        return answer
+                metrics['twitch_viewer_role_guard'] = 'neutral_reply'
+                return twitch_viewer_role.neutral_greeting(language)
+            return text
+
         memory_viewer=self.s.mode+':'+viewer
         session_mode = bool(self.s.twitch_recall_mode=='session' and getattr(self.store,'window',None) and
                             self.s.memory_enabled and viewer.startswith('twitch:'))
         binding = {}
         developer_speaker=self.store.start(turn_id,memory_viewer,comment,developer_id=self.s.developer_id,
                                            window_binding=binding if session_mode else None)
+        typed_host = False
+        if live_host and voices and getattr(voices.get('ja'), 'streams_program_pcm', False):
+            # The STT console namespaces its text submissions as text:<input id>.
+            # Microphone turns have the same host identity but use a bare input id.
+            with self.store.connect() as db:
+                origin = db.execute('SELECT message_id FROM comment_inbox WHERE turn_id=? AND source=?',
+                                    (turn_id, 'live-host')).fetchone()
+            typed_host = bool(origin and re.fullmatch(r'text:[0-9a-f]{32}', origin[0]))
         ram_rows = ()
         def read_window(*, touch=False):
             if not binding:
@@ -471,13 +519,25 @@ class SpeechController:
             ram_rows = read_window(touch=True)
             metrics['session_window'] = dict(hit=bool(ram_rows), input_pairs=len(ram_rows),revision=binding.get('revision'))
         if self.character:self.memory_worker.wake()
+        history_count = self.s.memory_turns
+        if take:
+            # Keep the opening premise available throughout a short studio recording.
+            history_count = max(10, history_count) if history_count and self.s.memory_enabled else 0
         def prior(count):
             if session_mode:
                 return session_window.messages(ram_rows,count)
+            if take:
+                return self.store.history(memory_viewer,count,turn_id=turn_id,take=take,verbatim=True)
             return self.store.history(memory_viewer,count,turn_id=turn_id)
-        history=prior(self.s.memory_turns)
+        operator_name = getattr(self.text, 'studio_operator_name', '') if live_host else ''
+        cooldown = False
+        if operator_name:
+            last_two = self.store.history(memory_viewer, 2, turn_id=turn_id, take=take, verbatim=True)
+            cooldown = studio_take.address_on_cooldown(operator_name, comment, last_two)
+        history=prior(history_count)
         recent_for_route = history if self.s.memory_turns >= 4 or not self.character else prior(4)
-        recent_for_route = recent_for_route + self.store.opening_history(self.character,character_epoch,self.s.mode)
+        if not take:
+            recent_for_route = recent_for_route + self.store.opening_history(self.character,character_epoch,self.s.mode)
         route = self.character.route(character_epoch, comment, recent_for_route,
                                      initiative=initiative) if self.character else DialogueRoute()
         audience = viewer.startswith('audience:')
@@ -485,7 +545,7 @@ class SpeechController:
         memory_wait=self.clock()
         viewer_recall = (self.s.twitch_recall_mode if viewer.startswith('twitch:') and self.s.memory_enabled else 'off')
         use_viewer_recall = viewer_recall != 'off'
-        semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off' and not use_viewer_recall
+        semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off' and not use_viewer_recall and not take
         if semantic_enabled:self.memory_worker.wake()
         # A live reply uses committed memories while the remote extraction runs in the background.
         if rag and not (use_viewer_recall or semantic_enabled or self.memory_worker.live_extraction) and not self.memory_worker.wait_for(viewer,cancel=cancel):
@@ -504,7 +564,13 @@ class SpeechController:
             if session_mode and rag and viewer_recall_search.COMPARISON.search(comment) and (
                     not ram_rows or viewer_recall_search.has_named_topics(comment)):
                 from ravora.gemini_memory import source_block_reason
-                eligible = eligible or (not viewer_dialogue.asks_ray_preference(comment) and not source_block_reason(comment))
+                # A comparison can refer to the two people in this very exchange.
+                # Explicit recall still requires its normal verified sources.
+                recent_pairs = session_window.validated(self.store,binding.get('key'),ram_rows)
+                immediate_subject = viewer_subject.clarification_for(comment,session_window.messages(recent_pairs,self.s.memory_turns))
+                eligible = eligible or ((not immediate_subject or viewer_recall_search.OLDER.search(comment))
+                                        and not twitch_recall.asks_memory_advice(comment)
+                                        and not viewer_dialogue.asks_ray_preference(comment) and not source_block_reason(comment))
             if session_mode and ram_rows and viewer_recall_search.recent_reference(comment):
                 eligible = False
             candidates = lookup(self.store, viewer, comment, self.s, turn_id) if eligible else []
@@ -513,7 +579,7 @@ class SpeechController:
                 outcome='pending' if candidates else 'empty' if eligible else 'skipped', prompt_items=0)
             memories = []
         else:
-            memories,_=self.store.conversation_memories(viewer,comment,self.s) if rag else ([], 'dialogue_gate')
+            memories,_=self.store.conversation_memories(viewer,comment,self.s) if rag and not take else ([], 'dialogue_gate')
             candidates=self.store.episode_candidates(viewer,comment,scope=self.s.mode,
                 limit=self.s.semantic_candidate_limit,max_chars=self.s.semantic_max_chars) if semantic_enabled else []
         wait_for_selection = bool(candidates) and (viewer_recall == 'jev' if use_viewer_recall else self.s.semantic_memory_mode=='jev')
@@ -544,6 +610,9 @@ class SpeechController:
                 notes = self.store.prior_viewer_notes(notes,viewer,self.s.mode,turn_id)
             if rag and metrics['knowledge_rag'] != 'explicit_recall' and developer_speaker and isinstance(self.text,GeminiText):
                 notes+=self.store.developer_banter_memory(viewer,self.s)
+            if take:
+                notes = studio_take.within_take(self.store, take, notes, turn_id)
+                method = 'studio_take'
             if isinstance(self.text,GeminiText):
                 self.text.set_retrieval_strategy(method,reaction=generation_decision.get('reaction'))
             elif hasattr(self.text,'set_retrieval_strategy'):self.text.set_retrieval_strategy(method)
@@ -558,13 +627,13 @@ class SpeechController:
             if semantic_enabled:
                 self.store.record_semantic_retrieval(turn_id,comment,candidates,generation_decision.get('value'),used=generation_decision.get('value') is not None)
             context=self.store.recall_context(viewer,comment,scope=self.s.mode,developer_id=self.s.developer_id,
-                limit=self.s.context_max_items,max_chars=self.s.context_max_chars,turn_id=turn_id) if not session_mode and rag and self.s.memory_enabled and self.s.context_enabled else []
+                limit=self.s.context_max_items,max_chars=self.s.context_max_chars,turn_id=turn_id) if not take and not session_mode and rag and self.s.memory_enabled and self.s.context_enabled else []
             pace_questions=self.s.language=='ja-JP' and not initiative
             if session_mode:
                 began = time.perf_counter()
                 ram_rows = session_window.validated(self.store,binding.get('key'),read_window())
                 metrics['session_window'].update(sent_pairs=len(ram_rows), validate_ms=round((time.perf_counter()-began)*1000,3))
-            recent=prior(self.s.memory_turns)
+            recent=prior(history_count)
             generation_decision['recent'] = recent
             if pace_questions:
                 cadence_history=recent if self.s.memory_turns>=JAPANESE_QUESTION_WINDOW else prior(JAPANESE_QUESTION_WINDOW)
@@ -573,7 +642,10 @@ class SpeechController:
             generation_history,context=speech_background(self.s,comment,bool(candidates) and not use_viewer_recall,generation_decision.get('value'),
                 recent,context,selected=notes)
             own_detail = viewer_details_supplied(generation_history,context,notes)
-            if followup is not None:
+            if take:
+                generation_history = recent
+                metrics['studio_take'] = {'number':take[1], 'history_replies':sum(r == 'model' for r, _ in recent)}
+            elif followup is not None:
                 generation_history = self.store.followup_history(followup,self.s.mode)
                 context = []
             else:
@@ -582,7 +654,7 @@ class SpeechController:
             if context_supported:self.text.set_context(context)
             self.store.record_context_retrievals(turn_id,context,call_id=key,prepared=context_supported)
             begin=time.monotonic()
-            background=self.store.relationship_context(viewer,scope=self.s.mode,turn_id=turn_id) if not audience and self.s.memory_enabled and self.s.relationship_enabled else None
+            background=self.store.relationship_context(viewer,scope=self.s.mode,turn_id=turn_id) if not take and not audience and self.s.memory_enabled and self.s.relationship_enabled else None
             if background is not None:
                 background['viewer_details_supplied'] = own_detail
             relationship_supported=hasattr(self.text,'set_relationship')
@@ -594,11 +666,11 @@ class SpeechController:
             metrics['memory_ids']=[m['memory_id'] for m in notes];metrics['memory_context_prepared']=supported
             metrics['memory_strategy']=method
             character_begin=time.monotonic()
-            memories=self.memory_worker.character_memories(viewer,route,comment) if self.character and not audience else ()
+            memories=self.memory_worker.character_memories(viewer,route,comment) if self.character and not audience and not take else ()
             if not current():raise ProviderError('TURN_CANCELLED')
             if repair:
                 return  # Sources have been revalidated. Keep the plan and hook already claimed by this turn.
-            hook=claim_hook(self.store,self.s.mode,viewer,turn_id,comment,route.unspoken_hooks) if route.dialogue_policy=='SHIFT_TO_HOOK' else ''
+            hook=claim_hook(self.store,self.s.mode,viewer,turn_id,comment,route.unspoken_hooks) if not take and route.dialogue_policy=='SHIFT_TO_HOOK' else ''
             plan=self.character.plan(comment,memories,background,initiative=initiative,epoch=character_epoch,
                                      host_speaking=live_host or developer_speaker,hook=hook) if self.character else None
             dialogue_mode = ''
@@ -609,11 +681,41 @@ class SpeechController:
                 dialogue_mode = 'self_disclosure' if disclosure else viewer_dialogue.kind(comment)
                 if not dialogue_mode and viewer_dialogue.asks_choice_reason(comment, recent):
                     dialogue_mode = 'choice_reason'
+                if twitch_viewer and not claimed_role and not eligible:
+                    ask = viewer_subject.clarification_for(comment, recent)
+                    confirmation = viewer_subject.confirmation_answer(comment, recent) if not ask else None
+                    subject_lines = (viewer_subject.QUESTIONS[ask] if ask else
+                                     confirmation or viewer_subject.viewer_selection(comment,recent))
+                    if confirmation:
+                        if viewer_subject.self_confirmation(comment):
+                            subject = 'viewer'
+                        elif viewer_subject.ray_confirmation(comment):
+                            subject = 'ray'
+                        else:
+                            subject = 'other'
+                        generation_decision['confirmed_subject'] = subject
+                    if subject_lines:
+                        target = clear_reply_language(comment) or ('ja' if re.search(r'[ぁ-龯]',comment) else 'en')
+                        disclosure, dialogue_mode = '', ''
+                        public_lines = (subject_lines[target],)
+                        generation_decision['public_line'] = public_lines[0]
+                        generation_decision['public_language'] = target
                 if not public_lines:
                     public_lines = viewer_dialogue.capability_choices(dialogue_mode, comment, recent, self.s.language[:2])
                 if dialogue_mode in ('day','shift','story','joke','wish','recap') and ram_rows and self.s.memory_turns:
                     topic_evidence = viewer_dialogue.session_topics(self.store, binding, turn_id)
                     labels, exchange_count = topic_evidence
+            if typed_host and plan and self.s.language.startswith('ja'):
+                from ravora import host_text
+                anchor = host_text.anchored_history(comment, recent)
+                line = host_text.character_answer(comment, recent)
+                if line:
+                    generation_decision['public_line'] = host_text.first_sentence(line) if host_text.single_sentence(comment) else line
+                if anchor:
+                    generation_history = anchor
+                    generation_decision['host_anchor'] = anchor
+                generation_decision['host_direction'] = host_text.direction(comment, anchor)
+                metrics['host_answer'] = dict(authored=bool(line), anchor_pairs=len(anchor)//2)
             if (plan and self.s.memory_enabled and viewer.startswith(('twitch:','youtube:')) and not disclosure
                     and not (session_mode and eligible)):
                 taste = spoken_taste.recall(self.store,self.s.mode,comment,recent)
@@ -682,7 +784,11 @@ class SpeechController:
             adapter = speech if voice is None else voice
             if not current():self.store.call_state(key,'cancelled_before_send');return False
             if provider=='gemini':
+                if typed_host:
+                    metrics.setdefault('host_timing', {})['context_start'] = time.time()
                 prepare_context(key,repair=repair)
+                if typed_host:
+                    metrics['host_timing']['context_end'] = time.time()
                 if not repair and 'public_line' in generation_decision:
                     self.store.call_state(key, 'held', code='AUTHORED_PUBLIC_REPLY')
                     publish('call_held',call_id=key,provider=provider,code='AUTHORED_PUBLIC_REPLY')
@@ -712,6 +818,110 @@ class SpeechController:
             self.store.call_usage(key,getattr(adapter,'usage',{}))
             self.store.call_state(key,state,code=code);publish('call_failed',call_id=key,provider=provider,code=code,state=state)
             return code
+
+        extension = getattr(self, 'extension_turn', None) if self.s.api_enabled and voices and not claimed_role else None
+        if twitch_viewer:
+            from ravora.twitch_banter import mode_for
+            viewer_tone = mode_for(comment)
+            metrics['twitch_delivery_mode'] = viewer_tone
+            if viewer_tone in ('stop','plain','care','name'):
+                extension = None
+        original_pieces = []
+
+        def finish_with_extension():
+            from . import reply_extension
+            if not extension or producer_error or not original_pieces or not current():
+                return
+            original = ' '.join(original_pieces)
+            if viewer_subject.asked_subject(original):
+                return
+            subject = generation_decision.get('confirmed_subject')
+            language = metrics.get('tts_route', {}).get('language', fallback)
+            report = metrics['extension'] = {'original':original, 'base_chunks':len(original_pieces),
+                                             'decision':None, 'outcome':'waiting_for_audio'}
+            extension.base_count = len(original_pieces)
+            # The confirmation is already queued. Start the optional text while
+            # its TTS renders. The media floor still admits only on-time audio.
+            while not subject and current() and not extension.audible.wait(.05):
+                if extension.skip_reason():
+                    report['outcome'] = 'new_input'
+                    return
+            if not current() or extension.skip_reason():
+                report['outcome'] = 'cancelled'
+                return
+            recent = generation_decision.get('recent', history)[-2 if subject else -6:]
+            if (ram_rows and session_window.validated(self.store,binding['key'],ram_rows)!=ram_rows
+                    or self.reply_playable and not self.reply_playable()
+                    or sensitive(comment) or sensitive(original)):
+                report['outcome'] = 'source_unavailable'
+                return
+            ctx = dict(language=language, viewer_comment=comment, original=original,
+                       history=[(role,line) for role,line in recent if not sensitive(line)])
+            if subject:
+                if len(ctx['history']) != 2:
+                    report['outcome'] = 'source_unavailable'
+                    return
+                ctx['resolved_subject'] = subject
+            purpose = 'subject_confirmation_extension' if subject else 'public_reply_extension'
+            key = prepared('gemini','generate',{'purpose':purpose,'base_chunks':len(original_pieces)})
+            sent = False
+            def book(size, limit):
+                nonlocal sent
+                if not current() or extension.skip_reason():
+                    raise ProviderError('TURN_CANCELLED')
+                if self.s.monthly_reply_llm_usd:
+                    self.store.dispatch_budgeted_reply(key,size,limit,1,self.s.monthly_reply_llm_usd)
+                else:
+                    self.store.call_state(key,'dispatched',attempted=True)
+                sent = True
+                report['dispatch_after_onset_ms'] = (round((time.monotonic()-extension.at)*1000,2)
+                                                     if extension.at is not None else None)
+                with metrics_lock:
+                    metrics['provider_requests'] += 1
+            try:
+                chunks = reply_extension.review(self.text,self.store,key,self.s,ctx,book,
+                                                twitch_viewer=twitch_viewer)
+                # Record the verdict even if the media deadline closed the turn
+                # before the HTTP response. It may never reserve or revive audio.
+                with self.store.connect() as db:
+                    db.execute("UPDATE provider_calls SET summary=json_set(summary,'$.editor_decision',?) WHERE id=?",
+                               ('null' if chunks is None else 'json',key))
+                self.store.call_state(key,'accepted')
+                report['decision'] = 'null' if chunks is None else 'json'
+                if chunks is None:
+                    report['outcome'] = 'complete'
+                    return
+                report['proposed'] = chunks
+                if not current() or extension.skip_reason() or self.reply_playable and not self.reply_playable():
+                    report['outcome'] = 'source_changed'
+                    return
+                if subject and session_window.validated(self.store,binding['key'],ram_rows) != ram_rows:
+                    report['outcome'] = 'source_changed'
+                    return
+                room = self.s.max_chunks - len(original_pieces)
+                lines = reply_extension.validated(chunks,original,language,self.s.max_reply_chars-len(original),
+                                                  min(1, room) if subject else room, confirmation=bool(subject))
+                if subject:
+                    lines = [line for line in lines
+                             if not viewer_subject.asked_subject(line.speech)
+                             and len(SentenceBuffer(limit=len(line.speech)).feed(line.speech,final=True)) == 1]
+                if twitch_viewer:
+                    from ravora.twitch_banter import echoed_heckle_reply
+                    lines = [line for line in lines if echoed_heckle_reply(comment, line.speech, language) == line.speech]
+                if cooldown:
+                    lines = [replace(line, speech=studio_take.without_address(line.speech, operator_name)) for line in lines]
+                if twitch_viewer and twitch_viewer_role.unsafe_speech(
+                        ' '.join(line.speech for line in lines), claimed=False):
+                    lines = []
+                    metrics['twitch_viewer_role_guard'] = 'dropped_extension'
+                report['outcome'] = 'reserved' if lines else 'validation_hold'
+                for line in lines:
+                    publish('character_action',**line.action())
+                    put(line)
+            except Exception as exc:
+                code = str(exc) if isinstance(exc,(ProviderError, CharacterError)) else type(exc).__name__
+                self.store.call_state(key,'outcome_unknown' if sent and ('CONNECTION' in code or 'TIMEOUT' in code) else 'failed' if sent else 'held',code=code)
+                report.update(outcome='error',code=code)
 
         def generate():
             nonlocal speech, lead_render
@@ -759,19 +969,42 @@ class SpeechController:
                 key=prepared('gemini','generate',{'comment_characters':len(comment),'history_turns':len(history)//2})
                 if not dispatch(key,'gemini'):return
                 speaker={'developer_speaker':developer_speaker} if isinstance(self.text,GeminiText) else {}
+                if twitch_viewer and isinstance(self.text, GeminiText):
+                    speaker['unverified_twitch_viewer'] = True
                 if isinstance(self.text,GeminiText) and 'japanese_turn' in generation_decision:
                     speaker['japanese_turn']=generation_decision['japanese_turn']
                 if brief and isinstance(self.text,GeminiText):
                     speaker['brief_opening'] = True
+                    if isinstance(followup,CharacterOpening):
+                        if followup.board_question:
+                            speaker['what_if_topic'] = followup.board_question
+                        if followup.monologue_style:
+                            speaker['monologue_style'] = followup.monologue_style
+                        if followup.recent_openings:
+                            speaker['recent_openings'] = followup.recent_openings
                     if getattr(followup,'greeting',False):
                         speaker['greet_room'] = True
                 if isinstance(self.text,GeminiText) and live_host:
                     speaker['live_host']=True
+                    if cooldown:
+                        speaker['omit_host_address'] = True
+                if typed_host:
+                    speaker['short_host'] = True
+                    self.text.prompt += (
+                        '\nFor a Japanese reply to the co-host, sentence one is your answer in 6–12 characters '
+                        'including its final punctuation. For a yes/no question, immediately state your position. '
+                        'The host submitted text; you received no audio for this message. '
+                        'Do not echo the question. ' + generation_decision.get('host_direction', '')
+                    )
                 if self.s.mode=='cloud' and self.s.monthly_reply_llm_usd:
                     if not isinstance(self.text,GeminiText):raise ProviderError('REPLY_LLM_BUDGET_MODEL_NOT_PRICED')
                     def before_send(size,output,attempts):
                         if not current():raise ProviderError('TURN_CANCELLED')
+                        if typed_host:
+                            metrics['host_timing']['budget_start'] = time.time()
                         self.store.dispatch_budgeted_reply(key,size,output,attempts,self.s.monthly_reply_llm_usd)
+                        if typed_host:
+                            metrics['host_timing']['budget_end'] = time.time()
                         with metrics_lock:metrics['provider_requests']+=1
                         publish('call_dispatched',call_id=key,provider='gemini')
                     speaker['before_send']=before_send
@@ -795,7 +1028,7 @@ class SpeechController:
                     if not isinstance(sentence,PublicOutput):
                         line = checked_memory_output(sentence, fallback)
                         if line is not None:
-                            put(line)
+                            put(role_safe_text(line, fallback))
                         return
                     metrics.setdefault('public_output_ready_ms',round((self.clock()-start)*1000,2))
                     if voices:
@@ -803,6 +1036,9 @@ class SpeechController:
                         use_model = detected in voices and confidence >= threshold
                         language = pinned_language or (detected if use_model else fallback)
                         speech = voices[language]
+                        if typed_host and language == 'ja' and hasattr(speech, 'viewer_reply'):
+                            speech = copy(speech)
+                            speech.viewer_reply = True
                         metrics['tts_route'] = {'input_language': detected, 'confidence': confidence,
                                                 'threshold': threshold, 'fallback_language': fallback,
                                                 'language': language, 'voice': speech.voice,
@@ -812,6 +1048,15 @@ class SpeechController:
                         sentence = checked_memory_output(sentence, target)
                         if sentence is None:
                             return
+                    if twitch_viewer and not claimed_role:
+                        from ravora.twitch_banter import echoed_heckle_reply
+                        wording = echoed_heckle_reply(comment, sentence.speech, target)
+                        if wording != sentence.speech:
+                            if re.search(r'(?:^|[。！？!?]\s*)それ[、,\s]*もう', sentence.speech):
+                                metrics['twitch_template_removed'] = True
+                            else:
+                                metrics['twitch_heckle_echo_replaced'] = True
+                            sentence = replace(sentence, speech=wording)
                     if voices or (initiative and getattr(speech, 'local', False)):
                         if voices and decoder.unsupported_language_requested:
                             pending = ('available', target)
@@ -821,7 +1066,11 @@ class SpeechController:
                         if not readable(sentence.speech, target):
                             pending = ('repair', target)
                             return
+                    if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
+                        emit_speech(sentence)
+                        return
                     if (voices and decoder.structured and not initiative and not (session_mode and eligible)
+                            and (not twitch_viewer or viewer_tone == 'chat')
                             and viewer.startswith(('twitch:','youtube:')) and not isinstance(speech,RecordedReply)):
                         question = viewer_dialogue.reciprocal_question(comment,sentence.speech,target,generation_decision['recent'])
                         if question:
@@ -830,6 +1079,10 @@ class SpeechController:
                             if len(wording)<=self.s.max_reply_chars:
                                 sentence = PublicOutput(wording,sentence.expression,sentence.motion)
                                 metrics['reciprocal_question_added'] = True
+                    if typed_host and target == 'ja':
+                        from ravora import host_text
+                        if host_text.single_sentence(comment):
+                            sentence = PublicOutput(host_text.first_sentence(sentence.speech), sentence.expression, sentence.motion)
                     emit_speech(sentence)
 
                 def normalize_name(sentence, target):
@@ -841,6 +1094,10 @@ class SpeechController:
 
                 def checked_memory_output(sentence, language):
                     nonlocal speech
+                    if 'host_anchor' in generation_decision:
+                        from ravora import host_text
+                        if host_text.anchored_history(comment, prior(history_count)) != generation_decision['host_anchor']:
+                            raise ProviderError('HOST_CONTEXT_SOURCE_REVOKED')
                     if taste and spoken_taste.recall(self.store,self.s.mode,comment,generation_decision['recent']) != taste:
                         raise ProviderError('CHARACTER_MEMORY_SOURCE_REVOKED')
                     if session_mode and ram_rows:
@@ -885,10 +1142,18 @@ class SpeechController:
 
                 def emit_speech(sentence):
                     nonlocal characters
+                    language = metrics.get('tts_route', {}).get('language', fallback)
+                    safe = role_safe_text(sentence.speech, language)
+                    if safe != sentence.speech:
+                        sentence = PublicOutput(safe)
+                    if cooldown:
+                        sentence = replace(sentence, speech=studio_take.without_address(sentence.speech, operator_name))
+                    if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
+                        metrics['subject_clarification'] = True
                     characters+=len(sentence.speech)
                     if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
                     pieces = [sentence.speech]
-                    if (viewer.startswith('twitch:') and self.program_pcm and self.s.max_chunks >= 2
+                    if ((typed_host or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
                             and not isinstance(speech, RecordedReply)
                             and metrics.get('tts_route', {}).get('language') == 'ja'):
                         # The producer has validated the full reply. The consumer numbers and
@@ -896,14 +1161,14 @@ class SpeechController:
                         parts = japanese_reply_parts(sentence.speech)
                         if generation_decision.get('choice_lead'):
                             parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
-                        if not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
+                        if typed_host or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
                             pieces = parts
                     if initiative and self.program_pcm and decoder.structured:
                         # The complete structured response has passed validation. Each media
                         # segment can now finish independently, including a streaming prefix.
                         pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
                         pieces = pieces[:self.s.max_chunks]
-                    if brief:
+                    if brief and self.initiative_max_sentences == 1:
                         # Only one validated, whole sentence is ever submitted to TTS for an opening.
                         # This leaves all further provider capacity for the next human turn.
                         if metrics.get('initiative_line_selected'):
@@ -917,7 +1182,45 @@ class SpeechController:
                             metrics['initiative_hold'] = 'INITIATIVE_TEXT_TOO_LONG'
                             return
                         metrics['initiative_line_selected'] = True
+                    elif brief:
+                        # Mini-talk mode: up to N short, sentence-interruptible segments.
+                        # Long comma-chained clauses are split at natural punctuation so Kanon/Kokoro
+                        # segments reliably stay under the per-segment interruptibility budget.
+                        max_segs = max(1, int(getattr(self, 'initiative_max_sentences', 3)))
+                        selected = int(metrics.get('initiative_lines_selected', 0))
+                        if selected >= max_segs:
+                            return
+                        raw_pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
+                        pieces = []
+                        for line in raw_pieces:
+                            if len(pieces) + selected >= max_segs:
+                                break
+                            japanese = self.s.language.startswith('ja') or bool(re.search(r'[ぁ-ヿ一-鿿]', line))
+                            if (len(line) > 55 if japanese else len(line.split()) > 22 or len(line) > 150):
+                                if not pieces and selected == 0:
+                                    metrics['initiative_hold'] = 'INITIATIVE_TEXT_TOO_LONG'
+                                    return
+                                break
+                            sub = [line]
+                            if japanese and len(line) > 26:
+                                m = re.search(r'[、…]', line[8:-6])
+                                if m:
+                                    cut = 8 + m.end()
+                                    sub = [line[:cut].strip(), line[cut:].strip()]
+                            elif not japanese and len(line.split()) > 12:
+                                m = re.search(r'(?:,\s+|\s+[—–]\s+|;\s+)', line[16:-12])
+                                if m:
+                                    cut = 16 + m.end()
+                                    sub = [line[:cut].strip(), line[cut:].strip()]
+                            for part in sub:
+                                if part and len(pieces) + selected < max_segs:
+                                    pieces.append(part)
+                        if not pieces:
+                            return
+                        metrics['initiative_lines_selected'] = selected + len(pieces)
+                        metrics['initiative_line_selected'] = True
                     for piece in pieces:
+                        original_pieces.append(piece)
                         publish('character_action',**sentence.action())
                         put(PublicOutput(piece,sentence.expression,sentence.motion))
                 if 'public_line' in generation_decision:
@@ -925,20 +1228,28 @@ class SpeechController:
                         return
                     # Any validation failure below belongs to this local turn; Gemini stayed held.
                     key = None
-                    language = self.s.language[:2]
+                    language = generation_decision.get('public_language', self.s.language[:2])
                     speech = voices[language]
                     line = generation_decision['public_line']
                     output = PublicOutput.validate(dict(speech=line,expression=plan.expression,motion=plan.motion),
                                                    limit=self.s.max_reply_chars)
                     checked = checked_memory_output(output, language)
+                    if typed_host and checked is not None and checked.speech == line:
+                        from ravora import host_text
+                        speech = host_text.recorded(speech, line)
+                        metrics['host_recorded'] = isinstance(speech, RecordedReply)
                     if checked is not None and current():
                         metrics['tts_route'] = dict(input_language=language,confidence=None,threshold=threshold,
                                                     fallback_language=fallback,language=language,voice=speech.voice,
                                                     decision='authored_public_reply')
                         metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000, 2)
+                        if generation_decision.get('confirmed_subject'):
+                            metrics['subject_confirmation'] = {'acknowledgment': checked.speech}
                         emit_speech(checked)
                     return
                 lead = generation_decision.get('known_lead')
+                if lead and twitch_viewer and twitch_viewer_role.unsafe_speech(lead, claimed=claimed_role, operator_name=reserved_name):
+                    lead = None
                 if lead and current():
                     from concurrent.futures import Future
                     from tempfile import TemporaryDirectory
@@ -1043,7 +1354,24 @@ class SpeechController:
                 try:code=failed(key,'gemini',exc) if key else (str(exc) if isinstance(exc,ProviderError) else 'CONVERSATION_STORAGE_FAILED')
                 except Exception:code='CONVERSATION_STORAGE_FAILED'
                 producer_error.append(code)
-            finally:put(None)
+            finally:
+                try:
+                    if extension and current() and original_pieces and not producer_error:
+                        def review_optional():
+                            try:
+                                finish_with_extension()
+                            except Exception as exc:
+                                metrics.setdefault('extension', {}).update(outcome='error',code=type(exc).__name__)
+                        reviewer=threading.Thread(target=review_optional,daemon=True)
+                        reviewer.start()
+                        while current() and reviewer.is_alive() and not extension.skip_reason():
+                            reviewer.join(.015)
+                        if reviewer.is_alive() and extension.skip_reason():
+                            metrics.setdefault('extension', {})['outcome'] = extension.skip_reason()
+                except Exception as exc:
+                    metrics.setdefault('extension', {}).update(outcome='error',code=type(exc).__name__)
+                finally:
+                    put(None)
         def react():
             key=None
             try:
@@ -1103,6 +1431,12 @@ class SpeechController:
                     sentence=sentence.speech
                 index=metrics['chunks'];name=f'{turn_id}-{index}.wav';path=self.output/name
                 publish('sentence',index=index,text=sentence)
+                supplemental = bool(extension and extension.base_count and index >= extension.base_count)
+                if supplemental and extension.skip_reason():
+                    metrics['extension']['outcome'] = extension.skip_reason()
+                    break
+                if supplemental and isinstance(speech,RecordedReply):
+                    speech = voices[metrics['tts_route']['language']]
                 used_voice = speech
                 rendered = None
                 cached_failure = None
@@ -1140,24 +1474,54 @@ class SpeechController:
                             path.write_bytes(wav)
                             if 'on_pcm' in options:options['on_pcm'](pcm)
                             metrics['parallel_lead_used'] = True
+                        elif supplemental and getattr(speech,'local',False):
+                            from concurrent.futures import Future
+                            from tempfile import TemporaryDirectory
+                            pending_audio = Future()
+                            # Only publish the result on the media worker. A late
+                            # renderer writes into its own directory, never the turn.
+                            def render_optional(future,voice,line):
+                                try:
+                                    with TemporaryDirectory(dir=self.output) as directory:
+                                        target = Path(directory)/'tail.wav'
+                                        stamp = voice.create(line,target)
+                                        result = stamp,target.read_bytes()
+                                    future.set_result(result)
+                                except Exception as exc:
+                                    future.set_exception(exc)
+                            threading.Thread(target=render_optional,args=(pending_audio,speech,sentence),daemon=True).start()
+                            result = extension.await_optional(pending_audio,current)
+                            if result is None:
+                                reason = extension.skip_reason() or 'cancelled'
+                                self.store.call_state(key,'discarded_after_cancel',code=reason)
+                                metrics['extension']['outcome'] = reason
+                                break
+                            timing,wav = result
+                            path.write_bytes(wav)
                         else:
                             timing = speech.create(sentence, path, **options)
                     except ProviderError as exc:
                         backup = getattr(speech, 'fallback_voice', None)
-                        if (str(exc) != 'LOCAL_TTS_HTTP_503' or backup is None or index != 0
-                                or metrics.get('first_pcm_ms') is not None or not current()
-                                or self.reply_playable is None or not self.reply_playable()):
+                        if (str(exc) not in ('LOCAL_TTS_HTTP_503', 'LOCAL_TTS_CONNECTION_FAILED')
+                                or backup is None or metrics.get('first_pcm_ms') is not None and index == 0
+                                or not current() or self.reply_playable is not None and not self.reply_playable()):
                             raise
                         if not cached_failure:failed(key, 'tts', exc)
                         used_voice = backup
+                        local_backup = getattr(backup, 'local', False)
+                        purpose = 'local_cpu_fallback' if local_backup else 'cloud_tts_fallback'
                         key = prepared('tts', 'synthesize', {'characters':len(sentence), 'chunk':index,
-                                                            'purpose':'local_cpu_fallback'},voice=backup)
-                        metrics['tts_failover'] = {'reason':str(exc), 'outcome':'attempted'}
-                        if not dispatch(key, 'tts',voice=backup):
-                            break
-                        # No PCM has been released. Use the same voice in a separate local worker.
+                                       'purpose':purpose}, voice=backup)
+                        metrics['tts_failover'] = {'reason':str(exc), 'outcome':'attempted', 'voice':backup.voice}
                         try:
-                            timing = backup.create(sentence, path, **options)
+                            if not local_backup:
+                                if self.s.mode != 'cloud' or not self.s.api_enabled:
+                                    raise ProviderError('API_DISABLED')
+                                reservation = self.store.reserve(len(sentence), self.s.monthly_tts_chars)
+                            if not dispatch(key, 'tts', voice=backup):
+                                break
+                            backup_options = options if getattr(backup,'streams_program_pcm',False) else {}
+                            timing = backup.create(sentence, path, **backup_options)
                         except Exception:
                             metrics['tts_failover']['outcome'] = 'failed'
                             raise
@@ -1170,14 +1534,19 @@ class SpeechController:
                     if not rendered:accepted(key,'tts')
                 except Exception as exc:
                     if rendered or key is None:raise
-                    raise ProviderError(failed(key,'tts',exc,voice=used_voice)) from None
+                    failure = failed(key,'tts',exc,voice=used_voice)
+                    if supplemental:
+                        metrics['extension'].update(outcome='tts_failed',code=failure)
+                        break
+                    raise ProviderError(failure) from None
                 if not current():break
                 if brief:
-                    # Validate the exact WAV before publishing any prefix, subtitle or audio.
+                    # Validate each mini-talk segment WAV before publishing.
                     with wave.open(str(path),'rb') as wav:
                         seconds = wav.getnframes()/wav.getframerate()
                     if seconds > self.initiative_audio_limit:
-                        metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
+                        if index == 0:
+                            metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
                         break
                     duration = seconds
                 self.store.record_utterance(turn_id,index,sentence,path,duration)
@@ -1185,7 +1554,7 @@ class SpeechController:
                 publish('audio',index=index,text=sentence,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
             if cancel.is_set():status='cancelled'
             elif self.clock()>=deadline:raise ProviderError('TURN_DEADLINE')
-            elif brief and metrics.get('initiative_hold') and (not reply or metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG'):
+            elif brief and metrics.get('initiative_hold') and (not reply or (metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG' and metrics['first_audio_ready_ms'] is None)):
                 status,code='held',metrics['initiative_hold']
             elif not reply:raise ProviderError('EMPTY_GENERATED_REPLY')
         except Exception as exc:status='failed';code=str(exc) if isinstance(exc,ProviderError) else 'SPEECH_PIPELINE_FAILED'
@@ -1242,6 +1611,12 @@ class ConversationBridge:
             self.viewer=viewer
             self.playout_state = self.playout_hooks = None
             self.cancel_event=threading.Event();self.events=[];self.claims=set();self.finished=False
+            revision = getattr(self.controller, 'extension_revision', None)
+            if revision and viewer.startswith('twitch:'):
+                from .reply_extension import ExtensionTurn
+                self.controller.extension_turn = ExtensionTurn(revision)
+            else:
+                self.controller.extension_turn = None
             self.token=self.fence.begin(uuid.uuid4().hex);token=dict(self.token)
             if on_begin:on_begin(token)
             def emit(value):
@@ -1282,15 +1657,20 @@ class ConversationBridge:
     def mark_played(self,token,*,program_latency=None):
         with self.lock:
             audio_count=sum(e['kind']=='audio' for e in self.events)
-            if not self.fence.current(token) or not self.finished or len(self.claims)!=audio_count or not any(e['kind']=='complete' for e in self.events):return False
+            extension = getattr(self.controller, 'extension_turn', None)
+            skipped = extension.skipped if extension else set()
+            if not self.fence.current(token) or not self.finished or len(self.claims)+len(skipped)!=audio_count or not any(e['kind']=='complete' for e in self.events):return False
             s=self.controller.s
             character = self.controller.character
+            if extension and len(extension.completed) + len(skipped) != audio_count:
+                return False
             hooks = self.playout_hooks if self.playout_state else (character.hooks_for(token['turn_id']) if character else None)
             accepted=self.controller.store.played(token['turn_id'],scope=s.mode,memory_enabled=s.memory_enabled,
                 memory_ttl_days=s.memory_ttl_days,memory_capacity=s.memory_queue_size,
                 memory_policy=self.controller.memory_worker.policy,memory_model=self.controller.memory_worker.model,
                 memory_min_confidence=s.memory_min_confidence,relationship_enabled=s.memory_enabled and s.relationship_enabled,developer_id=s.developer_id,
                 program_latency=program_latency,remember_tastes=bool(character),
+                completed_chunks=extension.completed if extension else None, skipped_chunks=skipped,
                 unspoken_hooks=hooks)
             audience = self.viewer.startswith('audience:')
             if accepted and not audience and s.memory_enabled and self.controller.store.memory_pending(self.viewer,s.mode):

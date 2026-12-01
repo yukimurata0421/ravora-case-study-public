@@ -3,6 +3,7 @@ import threading
 import time
 import queue
 
+from ravora import viewer_subject
 from ravora.memory_extraction import LocalPreferenceExtractor,POLICY
 from ravora.gemini_memory import GeminiMemoryExtractor,GeminiExtraction,GEMINI_POLICY,source_block_reason
 from ravora.providers import ProviderError
@@ -147,6 +148,11 @@ class MemoryWorker:
 
     def _remote(self,job):
         blocked=source_block_reason(job['text'])
+        if viewer_subject.asked_subject(job['reply']):
+            blocked='SUBJECT_UNRESOLVED'
+        elif viewer_subject.single_order(job['text']) or (
+                viewer_subject.self_confirmation(job['text']) and not job.get('confirmation_context')):
+            blocked='NO_REUSABLE_MEMORY'
         if blocked:
             self.store.complete_memory_job(job,GeminiExtraction(reason=blocked));return
         if job['policy']==EPISODE_POLICY:

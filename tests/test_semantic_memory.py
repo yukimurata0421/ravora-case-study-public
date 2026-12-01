@@ -31,7 +31,7 @@ INTERVIEW='I have a hiring interview next week.'
 
 
 def candidate(text=INTERVIEW, **changes):
-    return EpisodeCandidate(**{'evidence_quote':text,'subject_quote':'hiring interview',
+    return EpisodeCandidate(**{'report_subject':'viewer','evidence_quote':text,'subject_quote':'hiring interview',
         'event_state':'waiting','state_quote':'next week','time_quote':'next week',
         'tags':('job interview','recruitment'),'sensitivity':'non_sensitive',
         'previous_memory_id':'','relation':'new',**changes})

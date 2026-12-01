@@ -4,6 +4,7 @@ from pathlib import Path
 import re
 import time
 
+from ravora import studio_take
 from ravora.context_prompt import context_text
 from ravora.developer_identity import viewer_key
 from ravora.memory_extraction import historical_reference, session_recap
@@ -56,6 +57,7 @@ def past_exchanges(inbox, cutoff, query, history, settings):
 
 
 def bind_turn(text, inbox, receipt, name):
+    text.studio_operator_name = name
     upstream = text.stream
 
     @wraps(upstream)
@@ -69,9 +71,9 @@ def bind_turn(text, inbox, receipt, name):
         try:
             text.prompt = (prompt + DEVELOPER_SPEAKER + '\nYour developer and on-air co-host uses the name '
                            + name + '. This is their confirmed name even if an earlier answer was mistaken. '
-                           'Use it naturally when asked. Recall only supported on-air facts and exchanges.')
+                           'Give the name when asked. Usually address them simply as you; avoid habitual name tags. Recall only supported on-air facts and exchanges.')
             recall = RECALL.search(query) or historical_reference(query) or session_recap(query)
-            if recall and text.s.memory_enabled:
+            if recall and text.s.memory_enabled and not studio_take.for_turn(inbox.store, turn):
                 extra = past_exchanges(inbox, cutoff, query, history, text.s) if text.s.context_enabled else []
                 if extra:
                     selected = list(extra)
@@ -99,6 +101,9 @@ def configure(program, voice):
     name = voice.get('operator_name', '')
     if name and (not isinstance(name, str) or not re.fullmatch(r'[\w-]{1,32}', name)):
         raise ValueError('INVALID_STUDIO_OPERATOR_NAME')
+    for _, text, _ in (program.reply_profiles or {}).values():
+        if hasattr(text, 'prompt'):
+            text.reserved_operator_name = name
     if not program.reply_profiles:
         return
     original = getattr(program._profile, 'studio_original_profile', program._profile)

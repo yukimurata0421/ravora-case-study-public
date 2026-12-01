@@ -19,9 +19,10 @@ from ravora.live_handsfree import LiveHandsfree
 from ravora.live_overlay import ChatLine, caption_layout
 from ravora.local_stt import LocalSTT
 from ravora.providers import ProviderError
-from ravora.ray_character import EXPRESSIONS, MOTIONS
+from ravora.ray_character import CharacterOpening, EXPRESSIONS, MOTIONS
 from ravora.stt import AudioPacket
 from ravora.twitch_voice import profile_live_turn, refresh_english_voice
+from ravora.what_if_board import WhatIfBoard, dynamic_header
 
 
 _CHAT_DECORATIONS = re.compile(r'https?://\S+|www\.\S+|(?<!\w)@[\w.-]+|:[\w+-]+:', re.IGNORECASE)
@@ -60,7 +61,7 @@ class LiveProgram:
     def __init__(self, pipeline, audio_directory, *, host_language=None, reply_profiles=None,
                  onset_dbfs=None, silence_ms=800, host_trim_db=0.0, host_mic_cleanup=True,
                  ray_reverb_mix=DEFAULT_RAY_REVERB_MIX, bgm=None, prefetch=False, initiative_language=None,
-                 interrupt_initiatives=False, prompt_title=''):
+                 interrupt_initiatives=False, what_if_board=None, reply_extension=False, prompt_title=''):
         self.pipeline = pipeline
         self.bridge = pipeline.bridge
         self.audio_directory = audio_directory
@@ -73,6 +74,9 @@ class LiveProgram:
         self.reply_profiles = reply_profiles or {}
         self.initiative_language = initiative_language or 'en'
         self.prompt_title = prompt_title
+        self.what_if_board = what_if_board
+        if what_if_board is not None:
+            pipeline.opening_prompt = lambda: what_if_board.snapshot(self.initiative_language)
         self.slot_draining = False
         self.drain_host = False
         self.interrupt_initiatives = interrupt_initiatives
@@ -80,9 +84,10 @@ class LiveProgram:
         self.policy_generation = 0
         if interrupt_initiatives:
             from ravora.speech_priority import SpeechPriority
-            self.speech_policy = SpeechPriority()
+            self.speech_policy = SpeechPriority(board=what_if_board is not None)
             tail = self.reverb.tail_samples / RATE if self.reverb.mix else 0
             self.bridge.controller.initiative_audio_limit = self.speech_policy.max_seconds - tail
+            self.bridge.controller.initiative_max_sentences = self.speech_policy.max_initiative_sentences
         self.host_stt_counts = Counter()
         self.ingress = threading.Lock()
         self.stopped = threading.Event()
@@ -99,6 +104,8 @@ class LiveProgram:
         self.finished_audio_turn = None
         self.lock = threading.RLock()
         self.bridge.controller.program_pcm = self._receive_pcm
+        if reply_extension:
+            self.bridge.controller.extension_revision = lambda: self.pipeline.inbox.display_revision
         self.prefix = None
         self.monitor_origin = 0
         self.host_recognition = None
@@ -111,6 +118,7 @@ class LiveProgram:
         self.prefetched_comment = None
         self.viewer_receipt = None
         self.frame_signal = self.last_signal = self.last_audible_turn = None
+        self.on_air_opening = None
         self.stage = Stage()
         self.chat_status = {'status': {'youtube': 'waiting_for_live', 'twitch': 'connecting',
                                        'developer': 'host_only'}.get(pipeline.s.comment_source, 'fixture')}
@@ -133,6 +141,7 @@ class LiveProgram:
         self.last_error = None
         self.twitch_intake = None
         self.next_check = 0
+        self._last_inbox_revision = -1
         self.initiative_waiting = False
         self.initiative_revision = 0
         self.token = self.clip = None
@@ -297,6 +306,11 @@ class LiveProgram:
                 return
         if self.pending_host and time.monotonic() >= self.pending_host[2]:
             self.pending_host = None
+        inbox_rev = self.pipeline.inbox.display_revision
+        if inbox_rev != getattr(self, "_last_inbox_revision", -1):
+            # P1 latency: wake immediately when a new comment arrives instead of waiting out the 120ms tick.
+            self._last_inbox_revision = inbox_rev
+            self.next_check = 0
         if time.monotonic() < self.next_check:
             return
         self.next_check = time.monotonic() + .12
@@ -388,7 +402,7 @@ class LiveProgram:
         import importlib
         from ravora import speech_priority
         with self.lock:
-            replacement = importlib.reload(speech_priority).SpeechPriority()
+            replacement = importlib.reload(speech_priority).SpeechPriority(board=getattr(self, 'what_if_board', None) is not None)
             refresh_english_voice(self)
             if self.observations and replacement.version != self.speech_policy.version:
                 self.observations.speech_policy(self.frame,replacement.version)
@@ -529,10 +543,22 @@ class LiveProgram:
                 caption_font = self.last_spoken_font
             elif not stage.speaker and not self.token and previous:
                 caption_font = self.previous_font
+            extra = {'prompt_title': self.prompt_title, 'language': self.initiative_language or 'en'}
+            if getattr(self, "what_if_board", None) is not None:
+                display_lang = self.initiative_language or self.conversation_language or self.pipeline.s.language[:2]
+                board = self.what_if_board.snapshot(display_lang)
+                extra = {
+                    'language': display_lang,
+                    'header_subtitle': dynamic_header(display_lang),
+                    'prompt_title': board['title'],
+                    'prompt_body': board['prompt'],
+                    'prompt_starters': board['starters'],
+                    'what_if_entries': board['entries'],
+                }
             return replace(stage, chat=self.chat, selected=selected, previous=previous, caption_font=caption_font,
-                           prompt_title=self.prompt_title, language=self.initiative_language,
                            host_caption=self.host_caption, replying=bool(self.last_spoken),
-                           thinking=bool(self.token and not stage.speaker and not self.last_spoken)), mixed
+                           thinking=bool(self.token and not stage.speaker and not self.last_spoken),
+                           **extra), mixed
 
     def _prepare_ray_audio(self, name, *, final):
         start = self.clip.position
@@ -598,12 +624,20 @@ class LiveProgram:
         if self.token is None:
             return Stage(), SILENCE
         if self.clip and self.clip.done:
+            extension = getattr(self.bridge.controller, 'extension_turn', None)
+            if extension is not None and extension.current_chunk is not None:
+                extension.completed.add(extension.current_chunk)
+                extension.current_chunk = None
             self.clip = self.monitor = None
+        extension = getattr(self.bridge.controller, 'extension_turn', None)
+        if extension is not None:
+            extension.update_clock(self.frame*SAMPLES,self.last_signal[0] if self.last_signal else None,RATE)
         if self.reply_failed and self.clip is None:
             self._end()
             return Stage(), SILENCE
         waiting_for_ack = self.generated and not (self.clip or self.audio or self.prefix)
-        if self.initiative_waiting or (self._interruptible_initiative() and not waiting_for_ack):
+        if self.initiative_waiting or (self._interruptible_initiative() and
+                (not waiting_for_ack or self.speech_policy and self.speech_policy.fading_turn == self.token['turn_id'])):
             inbox = self.pipeline.inbox
             revision = (inbox.display_revision,self.host_recognition)
             changed = self.initiative_revision != revision
@@ -635,13 +669,32 @@ class LiveProgram:
                 return Stage(expression=self.reaction, motion='none'), SILENCE
             event = self.audio.popleft()
             index, text = event['index'], event['text']
+            extension = getattr(self.bridge.controller, 'extension_turn', None)
+            name = f"{self.token['turn_id']}-{index}.wav"
+            data = (self.audio_directory / name).read_bytes()
+            prefix = self.prefix if index == 0 else None
+            clip = Clip('Ray', text, data, mouth_plan=event.get('mouth_plan',()),
+                        word_starts=event.get('word_starts',()),
+                        layout=prefix.layout if prefix and prefix.text == text else None)
+            if extension and extension.base_count and index >= extension.base_count:
+                # A WAV may be ready but still start with a long silent pad. Keep
+                # a 30 ms pickup and test the first audible sample on the program clock.
+                samples = np.frombuffer(clip.pcm,dtype='<i2').astype(np.int32)
+                voiced = np.flatnonzero(np.abs(samples) >= 33)
+                if not voiced.size:
+                    extension.skipped[index] = 'silent'
+                    if index == extension.base_count:
+                        extension.first_b_allowed = False
+                    return Stage(), SILENCE
+                if index == extension.base_count:
+                    clip.position = 2 * max(0,int(voiced[0])-RATE*30//1000)
+                if not extension.admit(index,self.frame*SAMPLES,int(voiced[0])-clip.position//2,
+                                       self.last_signal[0] if self.last_signal else None,RATE):
+                    return Stage(), SILENCE
             if self.bridge.claim(self.token, index):
-                name = f"{self.token['turn_id']}-{index}.wav"
-                data = (self.audio_directory / name).read_bytes()
-                prefix = self.prefix if index == 0 else None
-                self.clip = Clip('Ray', text, data, mouth_plan=event.get('mouth_plan',()),
-                                 word_starts=event.get('word_starts',()),
-                                 layout=prefix.layout if prefix and prefix.text == text else None)
+                if extension:
+                    extension.current_chunk = index
+                self.clip = clip
                 if prefix:
                     self.clip.position = prefix.consumed
                     self.prefix = None
@@ -676,6 +729,10 @@ class LiveProgram:
             played = self.pipeline.played(self.token, program_latency=self.latency)
             if played:
                 self.completed += 1
+                if getattr(self, "what_if_board", None) is not None and self.selected and self.selected in self.chat_ids:
+                    idx = self.chat_ids.index(self.selected)
+                    line = self.chat[idx]
+                    self.what_if_board.record_viewer_idea(line.name, line.text)
             else:
                 self.pipeline.cancel()
                 self.failed += 1
@@ -707,12 +764,23 @@ class LiveProgram:
 
     def encoded(self, stage):
         with self.lock:
+            if stage.speaker == 'Host':
+                self.on_air_opening = None
             if self.prefix and self.clip and stage.speaker == 'Ray':
                 self.latency['prefix_frames'] += 1
             if self.frame_signal and self.token:
                 first, end = self.frame_signal
                 stamp = time.time()
+                opening = self.pipeline.active_followup
+                if isinstance(opening, CharacterOpening) and not opening.greeting and stage.caption:
+                    # Only the currently aired caption page can supply a public topic.
+                    self.on_air_opening = (time.monotonic(), stage.caption[:180])
+                else:
+                    self.on_air_opening = None
                 if self.last_signal is None:
+                    extension = getattr(self.bridge.controller, 'extension_turn', None)
+                    if extension is not None:
+                        extension.first_signal()
                     now = time.monotonic()
                     self.latency['turn_to_program_signal_ms'] = round(1000*(now-self.turn_started), 2)
                     if self.stt_final is not None:

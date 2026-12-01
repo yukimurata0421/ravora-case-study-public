@@ -1,4 +1,7 @@
 """Twitch channel evidence and metadata for the scheduled Ray broadcaster."""
+from contextlib import contextmanager
+import fcntl
+import os
 import re
 import time
 from urllib.parse import urlencode
@@ -57,8 +60,13 @@ def authorize_channel(path, scopes, *, announce=print):
                         or not re.fullmatch(r'[0-9]{1,32}', str(identity.get('user_id','')))):
                     raise TwitchError('TWITCH_SCHEDULE_AUTHORIZATION_MISMATCH')
                 path.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
-                save_private(path, {'client_id':client,'user_id':identity['user_id'],
-                             'access_token':access,'refresh_token':refresh})
+                grant = {'client_id':client,'user_id':identity['user_id'],
+                         'access_token':access,'refresh_token':refresh}
+                if path.name == 'schedule-oauth.json':
+                    with metadata_lock(path):
+                        save_private(path, grant)
+                else:
+                    save_private(path, grant)
                 return
             reason = values.get('message') or values.get('error')
             if reason == 'slow_down':
@@ -68,8 +76,32 @@ def authorize_channel(path, scopes, *, announce=print):
     raise TwitchError('TWITCH_DEVICE_AUTHORIZATION_EXPIRED')
 
 
+class MetadataAuthorization:
+    """Refresh at most once per preflight, including a 401 during the offline wait."""
+    def __init__(self, directory, http):
+        self.directory = directory
+        self.http = http
+        self.oauth = metadata_grant(directory, http)
+        self.renewed = False
+
+    def request(self, send, endpoint, **options):
+        response = send(HELIX + endpoint, headers=headers(self.oauth), **options)
+        if response.status_code == 401 and not self.renewed:
+            self.renewed = True
+            self.oauth = metadata_grant(self.directory, self.http, rejected=self.oauth)
+            response = send(HELIX + endpoint, headers=headers(self.oauth), **options)
+        return response
+
+
+def helix_request(send, auth, endpoint, **options):
+    options.update(timeout=6, allow_redirects=False)
+    if isinstance(auth, MetadataAuthorization):
+        return auth.request(send, endpoint, **options)
+    return send(HELIX + endpoint, headers=auth, **options)
+
+
 def query(http, headers, endpoint, params):
-    response = http.get(HELIX+endpoint, params=params, headers=headers, timeout=6, allow_redirects=False)
+    response = helix_request(http.get, headers, endpoint, params=params)
     if response.status_code != 200:
         raise TwitchError(f'TWITCH_HELIX_HTTP_{response.status_code}')
     try:
@@ -85,18 +117,37 @@ def headers(oauth):
     return {'Client-Id':oauth.client_id, 'Authorization':'Bearer '+oauth.access}
 
 
-def metadata_grant(directory, http):
-    return channel_grant(directory/'schedule-oauth.json', http, (METADATA_SCOPE,))
+@contextmanager
+def metadata_lock(path):
+    # The refresh token can be single-use. Keep a stable lock across atomic file replacement.
+    fd = os.open(path.with_suffix('.lock'), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
 
 
-def channel_grant(path, http, scopes):
+def metadata_grant(directory, http, *, rejected=None):
+    path = directory/'schedule-oauth.json'
+    if not path.is_file():
+        raise TwitchError('TWITCH_CHANNEL_AUTHORIZATION_REQUIRED')
+    with metadata_lock(path):
+        return channel_grant(path, http, (METADATA_SCOPE,), rejected=rejected)
+
+
+def channel_grant(path, http, scopes, *, rejected=None):
     if not path.is_file():
         raise TwitchError('TWITCH_CHANNEL_AUTHORIZATION_REQUIRED')
     grant = read_private(path)
     oauth = TwitchOAuth(cli_config_path(), path, http, channel_grant=grant)
     if grant.get('client_id') != oauth.client_id or not grant.get('user_id'):
         raise TwitchError('TWITCH_SCHEDULE_AUTHORIZATION_MISMATCH')
-    identity = oauth.validate(scope=scopes[0])
+    if rejected is not None and (oauth.user_id, oauth.client_id) != (rejected.user_id, rejected.client_id):
+        raise TwitchError('TWITCH_SCHEDULE_AUTHORIZATION_MISMATCH')
+    if rejected is not None and oauth.access == rejected.access:
+        oauth._refresh()
+    identity = oauth.validate(scope=scopes[0], refresh_on_401=rejected is None)
     if identity.get('login') != channel_login() or not set(scopes).issubset(identity.get('scopes', [])):
         raise TwitchError('TWITCH_SCHEDULE_AUTHORIZATION_MISMATCH')
     return oauth
@@ -158,6 +209,16 @@ def transient_read(exc):
     }
 
 
+def retryable_start(code):
+    return transient_read(TwitchError(code)) or code in {
+        'TWITCH_NETWORK_UNAVAILABLE', 'TWITCH_HELIX_HTTP_401', 'TWITCH_METADATA_HTTP_401',
+        'TWITCH_CHAT_VALIDATE_HTTP_401',
+        'TWITCH_METADATA_HTTP_429', 'RAY_PUBLISHER_ALREADY_RUNNING',
+        'TWITCH_CHANNEL_ALREADY_LIVE', 'TWITCH_SLOT_EXPIRED', 'TWITCH_OFFLINE_UNCONFIRMED',
+        'TWITCH_HELIX_INVALID_DATA',
+    }
+
+
 def recovery_channel(directory, language, previous, until, stop):
     # Long outages can affect Helix too. Only repeat the read-only preflight.
     while not stop.is_set() and time.time() < until:
@@ -175,12 +236,12 @@ def prepare_channel(directory, language, *, update, previous=None, until=0, inde
     """Verify the channel, optionally match the chat grant, and reconcile the metadata update."""
     with requests.Session() as http:
         http.trust_env = False
-        meta = metadata_grant(directory,http)
+        auth = MetadataAuthorization(directory, http)
+        meta = auth.oauth
         if not independent_chat:
             chat = TwitchOAuth(cli_config_path(), directory/'oauth.json', http)
             if chat.validate().get('login') != channel_login() or chat.user_id != meta.user_id:
                 raise TwitchError('TWITCH_CHAT_ACCOUNT_MISMATCH')
-        auth = headers(meta)
         offline(http,auth,meta.user_id,previous,until,stop)
         category = category_id(http,auth)
         current = channel_data(http,auth,meta.user_id)
@@ -194,16 +255,25 @@ def prepare_channel(directory, language, *, update, previous=None, until=0, inde
                 if len(tags)>=10:
                     raise TwitchError('TWITCH_TAG_SLOTS_FULL')
                 body['tags'] = [*tags,'VTuber']
+            write_unknown = True
             try:
-                response = http.patch(HELIX+'channels',params={'broadcaster_id':meta.user_id},headers=auth,
-                                      json=body,timeout=6,allow_redirects=False)
+                response = helix_request(http.patch,auth,'channels',params={'broadcaster_id':meta.user_id},
+                                         json=body)
                 if response.status_code not in (204,) and response.status_code < 500:
                     raise TwitchError(f'TWITCH_METADATA_HTTP_{response.status_code}')
+                write_unknown = response.status_code != 204
             except requests.RequestException:
                 pass  # Outcome may be unknown. Reconcile with GET, without another PATCH.
             for delay in (0, 1, 2):
                 time.sleep(delay)
-                current = channel_data(http,auth,meta.user_id)
+                try:
+                    current = channel_data(http,auth,meta.user_id)
+                except (requests.RequestException, TwitchError) as exc:
+                    if not write_unknown:
+                        raise
+                    if transient_read(exc):
+                        continue
+                    raise TwitchError('TWITCH_CHANNEL_UPDATE_UNCONFIRMED') from exc
                 if matches(current):
                     break
             else:

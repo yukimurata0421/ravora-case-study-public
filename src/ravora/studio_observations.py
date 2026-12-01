@@ -104,6 +104,7 @@ class StudioObservations:
             latest, _ = self._audience
             if observed >= latest or conflict:
                 self._audience = (max(observed, latest), known_viewers)
+        return known_viewers is not None
 
     def _save_chat(self):
         if self.chat_since is not None and self.chat_last > self.chat_since:

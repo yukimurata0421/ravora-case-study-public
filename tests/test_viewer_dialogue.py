@@ -32,6 +32,12 @@ class ViewerDialogueTests(unittest.TestCase):
         self.assertEqual(plan.topic,'music')
 
     def test_constrained_stance_only_for_simple_preference_questions(self):
+        self.assertEqual(kind('陶芸の手順を覚えていくコツは？'),'memory_advice')
+        self.assertTrue(grounded_choices('memory_advice','記憶力を鍛えるコツは？',(),(),'ja'))
+        self.assertEqual(grounded_choices('stance','コーヒーと紅茶どっちが好き？',(),(),'ja'),
+                         ('私はコーヒー派だよ！','私は紅茶派だよ！'))
+        for question in ('私はコーヒーと紅茶どっちが好き？', 'コーヒーと紅茶どっちが好き？理由も教えて'):
+            self.assertEqual(grounded_choices('stance',question,(),(),'ja'), ())
         self.assertIn('欲しいよ。',position_choices('冬服はほしい？'))
         self.assertIn('うん、やってみたい。',position_choices('パズルを自分で作りたい？'))
         self.assertIn('I do like it.',position_choices('Do you like chess?'))

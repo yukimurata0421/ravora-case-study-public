@@ -52,6 +52,7 @@ class KanonSpeech:
 
         self.viewer_reply = False
         self.warm_render_ratio = None
+        self.fallback_voice = None
         tail = os.environ.get('RAVORA_KANON_TAIL_SOCKET')
         self.tail_socket = (tail if tail and Path(tail).is_absolute()
                             and Path(tail).resolve() != Path(self.socket_path).resolve() else None)

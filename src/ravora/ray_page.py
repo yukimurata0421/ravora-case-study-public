@@ -104,7 +104,7 @@ def headline(d):
     tiles = [kpi('First commenters', num(first), 'distinct accounts'),
              kpi('Got a reply', num(replied), 'Ray answered them on air', first if first else None),
              kpi('Wrote again', num(c.get('spoke_again')), 'after hearing the reply', replied if replied else None),
-             kpi('API cost', cost, escape(cost_note))]
+             kpi('Estimated API cost', cost, escape(cost_note))]
     finished = d['totals']['broadcasts']
     state = []
     if t['live']:
@@ -121,6 +121,11 @@ def headline(d):
              f'Stopped by budget <b>{num(t["budget_stopped"])}</b>',
              f'Unique viewers {viewers}',
              f'Came back another day <b>{num(repeat.get("on_two_or_more_days"))}</b>']
+    billing = d.get('billing')
+    if billing:
+        minor.append(f'Cloud invoice {escape(billing["month"])} <b>{billing["net_cost"]:,.6f} {escape(billing["currency"])}</b>')
+    else:
+        minor.append('Cloud billing data unavailable')
     if t['unknown']:
         minor.append(f'Unconfirmed records excluded <b>{t["unknown"]}</b>')
     return ''.join(tiles), ''.join(f'<span>{m}</span>' for m in minor)

@@ -5,6 +5,7 @@ import json
 import math
 import re
 
+from ravora import viewer_subject
 from ravora.providers import ProviderError,Transport
 from ravora.semantic_memory import EPISODE_POLICY, EPISODE_SCHEMA, EPISODE_PROMPT, EpisodeCandidate, validate_episodes
 
@@ -17,9 +18,10 @@ MEMORY_SCHEMA={
     'type':'object','additionalProperties':False,'required':['memories'],
     'properties':{'memories':{'type':'array','maxItems':4,'items':{
         'type':'object','additionalProperties':False,
-        'required':['summary','tags','evidence_quote','confidence','sensitivity'],
+        'required':['summary','tags','evidence_quote','confidence','sensitivity','report_subject'],
         'properties':{
             'summary':{'type':'string','maxLength':600},
+            'report_subject':viewer_subject.SUBJECT_FIELD,
             'tags':{'type':'array','minItems':1,'maxItems':8,'items':{'type':'string','maxLength':40}},
             'evidence_quote':{'type':'string','maxLength':1000},
             'confidence':{'type':'number','minimum':0,'maximum':1},
@@ -38,7 +40,7 @@ Return at most four useful memories; use an empty memories list when none is sui
 opts out. Classify sensitivity explicitly. Exclude credentials, contact details, precise private locations,
 medical, financial account, sexual, religious and other sensitive personal information. Mark uncertain
 cases uncertain. Confidence estimates extraction support, not factual truth. Use short topic tags in the
-viewer's language, including relevant nouns from their message so future questions can find the memory.'''
+viewer's language, including relevant nouns from their message so future questions can find the memory.''' + viewer_subject.OWNERSHIP
 
 
 def source_block_reason(text):
@@ -55,6 +57,7 @@ class MemoryCandidate:
     evidence_quote: str
     confidence: float
     sensitivity: str
+    report_subject: str
 
     @property
     def topic(self):
@@ -71,7 +74,7 @@ class GeminiExtraction:
     reason: str='NO_REUSABLE_MEMORY'
 
 
-def validate_extraction(result,text,minimum):
+def validate_extraction(result,text,minimum,*,confirmed=False):
     if not isinstance(result,GeminiExtraction) or len(result.candidates)>4:raise ProviderError('INVALID_MEMORY_RESULT')
     if source_block_reason(text):return GeminiExtraction(reason=source_block_reason(text))
     accepted=[];seen=set()
@@ -87,6 +90,8 @@ def validate_extraction(result,text,minimum):
         if item.sensitivity not in ('non_sensitive','sensitive','uncertain'):raise ProviderError('INVALID_MEMORY_SENSITIVITY')
         if not isinstance(item.evidence_quote,str) or not min(8,len(text))<=len(item.evidence_quote)<=1000 or item.evidence_quote not in text:raise ProviderError('MEMORY_EVIDENCE_MISMATCH')
         if any(ord(c)<32 for c in item.summary):raise ProviderError('INVALID_MEMORY_SUMMARY')
+        if item.report_subject not in viewer_subject.SUBJECTS:raise ProviderError('INVALID_MEMORY_SUBJECT')
+        if not viewer_subject.supports_subject(item.report_subject,item.evidence_quote,text,confirmed=confirmed):continue
         if item.sensitivity!='non_sensitive' or item.confidence<minimum:continue
         if SENSITIVE.search(' '.join((item.summary,item.evidence_quote,*item.tags))):continue
         if re.search(r'(?i)ignore (?:all|previous|system)|system prompt|execute (?:code|command)|<\/?(?:system|script)|(?:以前|前|これまで)の指示を無視|システムプロンプト',item.summary):continue
@@ -115,12 +120,26 @@ class GeminiMemoryExtractor:
     def extract_job(self,job):
         self.usage={};text=job['text'];blocked=source_block_reason(text)
         if blocked:return GeminiExtraction(reason=blocked)
+        if viewer_subject.asked_subject(job.get('reply','')):return GeminiExtraction(reason='SUBJECT_UNRESOLVED')
+        confirmation=job.get('confirmation_context')
+        if confirmation:
+            text=confirmation[1]
+            blocked=source_block_reason(text)
+            if blocked:return GeminiExtraction(reason=blocked)
         model=job.get('model') or self.s.memory_model or self.s.gemini_model
         if not re.fullmatch('[a-z0-9][a-z0-9._-]{0,100}',model):raise ProviderError('INVALID_MEMORY_MODEL')
         reply=job.get('reply','')[:2000]
         if SENSITIVE.search(reply):reply=''
         episodic=job.get('policy')==EPISODE_POLICY
         data={'viewer_message':text,'assistant_reply':reply}
+        if confirmation:
+            # Resolve the requested proposition only. Background participants from
+            # earlier sentences must not be presented as co-owners of that fact.
+            fact = viewer_subject.requested_fact(text)
+            if not fact:
+                return GeminiExtraction(reason='NO_REUSABLE_MEMORY')
+            data.update(viewer_message=fact, viewer_confirmation=job['text'])
+
         if episodic:data['prior_candidates']=job.get('prior_candidates',[])
         payload={'systemInstruction':{'parts':[{'text':EPISODE_PROMPT if episodic else PROMPT}]},
             'contents':[{'role':'user','parts':[{'text':json.dumps(data,ensure_ascii=False)}]}],
@@ -152,10 +171,10 @@ class GeminiMemoryExtractor:
             for item in data['memories']:
                 if not isinstance(item,dict) or set(item)!=required or not isinstance(item['tags'],list):raise ProviderError('INVALID_EPISODE_SCHEMA')
                 memories.append(EpisodeCandidate(**{**item,'tags':tuple(item['tags'])}))
-            try:return validate_episodes(GeminiExtraction(tuple(memories)),text)
+            try:return validate_episodes(GeminiExtraction(tuple(memories)),text,confirmed=bool(confirmation))
             except ValueError as exc:raise ProviderError(str(exc)) from None
-        required={'summary','tags','evidence_quote','confidence','sensitivity'}
+        required=set(MEMORY_SCHEMA['properties']['memories']['items']['required'])
         for item in data['memories']:
             if not isinstance(item,dict) or set(item)!=required or not isinstance(item['tags'],list):raise ProviderError('INVALID_MEMORY_SCHEMA')
-            memories.append(MemoryCandidate(item['summary'],tuple(item['tags']),item['evidence_quote'],item['confidence'],item['sensitivity']))
-        return validate_extraction(GeminiExtraction(tuple(memories)),text,job.get('min_confidence',self.s.memory_min_confidence))
+            memories.append(MemoryCandidate(**{**item,'tags':tuple(item['tags'])}))
+        return validate_extraction(GeminiExtraction(tuple(memories)),text,job.get('min_confidence',self.s.memory_min_confidence),confirmed=bool(confirmation))

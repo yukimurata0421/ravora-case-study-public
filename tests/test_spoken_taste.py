@@ -195,7 +195,8 @@ class PlaybackTests(unittest.TestCase):
                 schema = payload['generationConfig']['responseJsonSchema']
                 self.assertIn(lead, schema['properties']['s']['enum'])
                 speech = lead + '君はどっちが好き？' if valid else 'An unlisted reply.'
-                wire = dict(s=speech, e='joy', m='none', l='ja', c=1)
+                self.assertIn('a', schema['required'])
+                wire = dict(a='clear', s=speech, e='joy', m='none', l='ja', c=1)
                 reply = {'candidates': [{'content': {'parts': [{'text': json.dumps(wire)}]}, 'finishReason': 'STOP'}]}
                 return io.BytesIO(('data: ' + json.dumps(reply) + '\n\n').encode())
 

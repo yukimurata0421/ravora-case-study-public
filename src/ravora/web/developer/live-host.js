@@ -3,6 +3,51 @@ import { startMetrics } from './live-metrics.js';
 const secret = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
 const headers = {Authorization: 'Bearer ' + secret};
+// Map the browser's monotonic clock to the studio clock using timestamped telemetry round trips.
+let clockSamples = [];
+const unsyncedSends = new Map();
+function sampleClock(pair, sent, arrived) {
+  if (!Array.isArray(pair) || pair.length !== 2 || !pair.every(Number.isFinite)) return;
+  const [received, replied] = pair;
+  const low = replied - arrived, high = received - sent;
+  if (replied < received || high < low - 1 || high - low > 4000) return;
+  const offset = (low + high) / 2;
+  const error = Math.max(0, high - low) / 2 + 1;
+  clockSamples = clockSamples.filter(s => arrived - s.at < 30000);
+  if (clockSamples.some(s => Math.abs(s.offset - offset) > s.error + error + 3)) {
+    clockSamples = [];
+    unsyncedSends.clear();
+  }
+  clockSamples.push({at: arrived, offset, error});
+  if (clockSamples.length > 16) clockSamples.shift();
+}
+function bestClock(at) {
+  return clockSamples.filter(s => Math.abs(at - s.at) < 30000)
+    .reduce((best, s) => !best || s.error < best.error ? s : best, null);
+}
+function sendClockHeaders(input) {
+  if (input.attempted) {
+    unsyncedSends.delete(input.id);
+    return {};
+  }
+  input.attempted = true;
+  const sent = performance.now(), clock = bestClock(sent);
+  if (clock) return {'X-Ray-Client-Clock': (sent + clock.offset).toFixed(3) + ',' + (clock.error + 1).toFixed(3)};
+  unsyncedSends.set(input.id, sent);
+  if (unsyncedSends.size > 16) unsyncedSends.delete(unsyncedSends.keys().next().value);
+  return {};
+}
+function clientTiming(turn) {
+  if (Number.isFinite(turn?.client_ms)) return [turn.client_ms, turn.client_error_ms];
+  const sent = unsyncedSends.get(turn?.input_id);
+  if (!Number.isFinite(sent)) return null;
+  const clock = bestClock(sent);
+  if (!clock) return null;
+  const transit = turn.received * 1000 - sent - clock.offset;
+  if (transit < -clock.error - 1 || transit > 60000) return null;
+  return [Math.max(0, transit), clock.error + 1];
+}
+
 function startTurnTelemetry(headers) {
   const panel = document.querySelector('#turn-telemetry');
   if (!panel) return;
@@ -17,6 +62,7 @@ function startTurnTelemetry(headers) {
     cancelled: 'キャンセル', removed: '削除済み'};
   function line(id, value, label) {
     const row = $(id);
+    if (!row) return;
     row.classList.toggle('observed', value !== null);
     row.querySelector('output').textContent = value ?? '—';
     if (label) row.querySelector('span').textContent = label;
@@ -29,25 +75,35 @@ function startTurnTelemetry(headers) {
     const sources = {twitch: 'Twitch', youtube: 'YouTube', 'live-host': 'ホスト'};
     $('turn-source').textContent = turn ? '直近の' + (sources[turn.source] || '入力') + ' · ' + (phases[turn.status] || '取得済み') : '入力待ち';
     line('step-received', turn ? clock.format(turn.received * 1000) : null);
-    line('step-model', Number.isFinite(turn?.llm_ms) ? seconds(turn.llm_ms) : null);
-    if (turn?.authored && !Number.isFinite(turn.llm_ms)) $('step-model').querySelector('output').textContent = '定型応答';
-    line('step-audio', Number.isFinite(turn?.audio_ms) ? seconds(turn.audio_ms) : null,
-      turn?.audio_kind === 'buffer' ? '先頭バッファ準備' : '最初の音声チャンク');
+    const fixed = turn?.recorded ? '花音・事前音声' : turn?.authored ? '定型応答' : null;
+    line('step-dispatch', Number.isFinite(turn?.receipt_dispatch_ms) ? seconds(turn.receipt_dispatch_ms) : fixed);
+    line('step-model', Number.isFinite(turn?.receipt_llm_ms) ? seconds(turn.receipt_llm_ms) : fixed);
+    line('step-audio', Number.isFinite(turn?.receipt_audio_ms) ? seconds(turn.receipt_audio_ms) : null,
+      turn?.receipt_audio_kind === 'buffer' ? '先頭バッファ準備' : '最初の音声チャンク');
+    line('step-finished', Number.isFinite(turn?.receipt_played_ms) ? seconds(turn.receipt_played_ms) : null);
     const played = Number.isFinite(turn?.play_ms);
     line('step-play', played ? seconds(turn.play_ms) : null);
     $('turn-timer').textContent = played ? (turn.play_ms / 1000).toFixed(3) : '—';
     $('turn-timer').dataset.unit = played ? '秒' : '';
     panel.dataset.result = played ? (turn.within_target ? 'pass' : 'late') : 'pending';
     $('turn-target').firstChild.textContent = played ? (turn.within_target ? '達成 · ' : '超過 · ') : '目標 ';
-    const waiting = turn && !played && ['queued','claimed','processing','generated'].includes(turn.status);
-    $('turn-note').textContent = !turn ? 'この枠のコメントを待っています。' : waiting ? '番組音声の初声を計測中。' :
-      (turn.audio_kind === 'buffer' ? 'LLMは生成開始から、バッファ・初声は受付から。' : 'LLM・合成は生成開始から、初声は受付から。');
+    const timing = clientTiming(turn);
+    const estimate = ms => '約 ' + seconds(ms) + ' (±' + Math.ceil(timing[1]) + ' ms)';
+    if ($('client-transit')) $('client-transit').textContent = timing ? estimate(timing[0]) : '未計測';
+    if ($('client-total')) $('client-total').textContent = timing && played ? estimate(timing[0] + turn.play_ms) : '—';
+    $('turn-note').textContent = turn
+      ? '各段階と1.8秒判定はスタジオ受付が起点。合計には、時計差を補正した文字コメントの片道推定を加算します。'
+      : 'この枠のコメントを待っています。';
+
   }
   async function refresh() {
     try {
+      const sent = performance.now();
       const response = await fetch('/v1/host/telemetry', {headers, cache: 'no-store', signal: AbortSignal.timeout(4000)});
       if (!response.ok) throw new Error();
-      render(await response.json());
+      const data = await response.json();
+      sampleClock(data.clock_ms, sent, performance.now());
+      render(data);
     } catch {
       render({meta: {}, turn: null});
       $('turn-source').textContent = '未接続';
@@ -71,8 +127,52 @@ const commentPhases = {
   held: '返答は保留されました。', removed: 'コメントは削除されました。'
 };
 let commentConnected = false, postingComment = false, pendingComment, watchedComment;
+const takeButton = document.getElementById('start-take');
+const takeStatus = document.getElementById('take-status');
+let takeState, pendingTake, changingTake = false;
 function commentControls() {
-  if (commentSend) commentSend.disabled = !commentConnected || postingComment || !commentInput.value.trim();
+  if (takeButton) takeButton.disabled = !commentConnected || postingComment || changingTake;
+  if (commentSend) commentSend.disabled = !commentConnected || postingComment || changingTake || Boolean(pendingTake) || !commentInput.value.trim();
+}
+function showTake(data) {
+  takeState = data;
+  takeStatus.textContent = data.number ? 'テイク ' + data.number : '通常の会話';
+}
+async function readTake() {
+  const res = await fetch('/v1/host/take', {headers, cache: 'no-store', signal: AbortSignal.timeout(4000)});
+  if (!res.ok) throw new Error();
+  return res.json();
+}
+if (takeButton) {
+  readTake().then(data => { if (!changingTake && !takeState) showTake(data); }).catch(() => {});
+  takeButton.addEventListener('click', async () => {
+    if (changingTake || postingComment) return;
+    changingTake = true;
+    commentControls();
+    try {
+      if (!takeState) showTake(await readTake());
+      pendingTake ??= {id: crypto.randomUUID().replaceAll('-', ''), previous: takeState.number, session: takeState.session};
+      const {id, previous, session} = pendingTake;
+      const response = await fetch('/v1/host/take', {method: 'POST',
+        headers: {...headers, 'Content-Type': 'application/json', 'X-Input-ID': id},
+        body: JSON.stringify({session, previous}), signal: AbortSignal.timeout(5000)});
+      const result = await response.json();
+      if (response.ok) {
+        pendingTake = null;
+        showTake(result);
+      } else if (response.status < 500) {
+        pendingTake = null;
+        showTake(await readTake());
+        takeStatus.textContent += result.error === 'HOST_COMMENT_BUSY' ? ' · 前の返答が終わってから開始してください。'
+          : result.error === 'TAKE_CHANGED' ? ' · 別の操作で切り替わりました。' : ' · 開始できませんでした。';
+      } else throw new Error();
+    } catch {
+      takeStatus.textContent = 'テイクを確認できません。もう一度押して確認してください。';
+    } finally {
+      changingTake = false;
+      commentControls();
+    }
+  });
 }
 function showCommentPhase(result) {
   commentStatus.textContent = commentPhases[result.status] || 'コメントの状態を確認できませんでした。';
@@ -100,7 +200,7 @@ commentInput?.addEventListener('keydown', event => {
 commentForm?.addEventListener('submit', async event => {
   event.preventDefault();
   const text = commentInput.value.trim();
-  if (!text || !commentConnected || postingComment) return;
+  if (!text || !commentConnected || postingComment || changingTake || pendingTake) return;
   if (!pendingComment || pendingComment.text !== text)
     pendingComment = {text, id: crypto.randomUUID().replaceAll('-', '')};
   const {id} = pendingComment;
@@ -111,7 +211,7 @@ commentForm?.addEventListener('submit', async event => {
   commentStatus.textContent = '送信中…';
   try {
     const response = await fetch('/v1/host/comment', {method: 'POST',
-      headers: {...headers, 'Content-Type': 'application/json', 'X-Input-ID': id},
+      headers: {...headers, 'Content-Type': 'application/json', 'X-Input-ID': id, ...sendClockHeaders(pendingComment)},
       body: JSON.stringify({text}), signal: AbortSignal.timeout(5000)});
     const result = await response.json();
     if (!response.ok) {

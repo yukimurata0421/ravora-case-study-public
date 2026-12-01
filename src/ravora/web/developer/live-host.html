@@ -11,14 +11,20 @@
 <p id="screen-status" role="status">配信画面を接続中…</p></section>
 <section id="turn-telemetry" class="telemetry" aria-labelledby="telemetry-heading">
 <header class="telemetry-head"><h2 id="telemetry-heading" lang="en">Live telemetry</h2><span id="turn-source">入力待ち</span></header>
-<ol class="turn-stages">
-<li id="step-received"><span>コメント受付</span><output>—</output></li>
+<ol class="turn-stages" aria-label="スタジオ受付からの経過時間">
+<li id="step-received"><span>スタジオ受付 <small>JST</small></span><output>—</output></li>
+<li id="step-dispatch"><span>Gemini 送信準備完了</span><output>—</output></li>
 <li id="step-model"><span>LLM 初回応答</span><output>—</output></li>
 <li id="step-audio"><span>最初の音声チャンク</span><output>—</output></li>
 <li id="step-play"><span>番組音声で発声</span><output>—</output></li>
+<li id="step-finished"><span>再生完了</span><output>—</output></li>
 </ol>
-<div class="turn-result"><span>コメント取得 <span class="nowrap">→ 初声</span></span>
+<div class="turn-result"><span>スタジオ受付 <span class="nowrap">→ 初声</span></span>
 <strong id="turn-timer">—</strong><small id="turn-target">目標 <span class="nowrap">1.800 秒</span></small></div>
+<dl class="client-latency" aria-label="ブラウザーの文字コメントの送信時間">
+<div><dt>ブラウザー送信 → スタジオ受付</dt><dd id="client-transit">—</dd></div>
+<div><dt>ブラウザー送信 → 初声 <small>合計</small></dt><dd id="client-total">—</dd></div>
+</dl>
 <p id="turn-note" role="status">計測データを待っています。</p>
 </section>
 </div>
@@ -32,6 +38,8 @@
 <label for="host-comment">Rayにコメントを送る</label>
 <div class="actions"><input id="host-comment" type="text" maxlength="1000" placeholder="コメントを入力…" autocomplete="off" required>
 <button id="host-comment-send" type="submit" disabled>コメントを送信</button></div>
+<div class="actions"><button id="start-take" type="button" disabled>新しいテイクを開始</button>
+<output id="take-status" aria-live="polite"></output></div>
 <p id="host-comment-status" role="status" aria-live="polite"></p>
 </form>
 <div class="voice-panel"><div class="voice-title"><h2>マイク・返答モニター</h2>

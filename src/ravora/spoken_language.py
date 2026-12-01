@@ -167,20 +167,25 @@ def fixed_reply(reason, language, original_voice):
         text = FIXED[reason][language]
     voice = original_voice.voice
     if getattr(original_voice, 'local', False) and re.fullmatch(r'[A-Za-z0-9_-]+', voice):
-        try:
-            path = _recording_path(reason, language, voice, text)
-            if path.stat().st_size <= 480_044:
-                data = path.read_bytes()
-                with wave.open(io.BytesIO(data)) as f:
-                    frames = f.getnframes()
-                    if ((f.getframerate(), f.getnchannels(), f.getsampwidth()) == (24000, 1, 2)
-                            and 0 < frames <= 240000):
-                        pcm = array.array('h', f.readframes(frames))
-                        if len(pcm) == frames and max(map(abs, pcm)) > 64:
-                            return text, RecordedReply(voice, text, data, frames / 24000)
-        except (OSError, EOFError, wave.Error):
-            pass
+        return text, read_recording(original_voice, text, _recording_path(reason, language, voice, text))
     return text, original_voice
+
+
+def read_recording(original_voice, text, path):
+    try:
+        if path.stat().st_size <= 480_044:
+            data = path.read_bytes()
+            with wave.open(io.BytesIO(data)) as f:
+                frames = f.getnframes()
+                if ((f.getframerate(), f.getnchannels(), f.getsampwidth()) == (24000, 1, 2)
+                        and 0 < frames <= 240000):
+                    pcm = array.array('h', f.readframes(frames))
+                    if len(pcm) == frames and max(map(abs, pcm)) > 64:
+                        return RecordedReply(original_voice.voice, text, data, frames / 24000)
+    except (OSError, EOFError, wave.Error):
+        pass
+    return original_voice
+
 
 def prepare_recorded_replies(language, voice):
     """Create missing clips outside playout and replace each complete WAV atomically."""

@@ -88,6 +88,7 @@ class CommentInbox:
             db.execute('BEGIN IMMEDIATE')
             version = db.execute('PRAGMA user_version').fetchone()[0]
             self.speaker_rotation = version >= 24
+            self.twitch_moderation = None
             self.viewer_names = version >= 28 and relationships_enabled
             store.purge_expired(db,clock())
             # Data minimization for this prototype: keep at most one day of comments.
@@ -99,9 +100,12 @@ class CommentInbox:
         now=self.clock();status='queued';reason=None
         received = now if received_at is None else received_at
         candidate = None
+        suppressed = None
         if db.execute('SELECT 1 FROM source_events WHERE id=?',(comment.receipt,)).fetchone():
             if self.viewer_names and comment.source in VIEWER_PLATFORMS:
-                viewer_recognition.fill_missing_name(db,comment,self.scope,now)
+                prior = db.execute('SELECT reason FROM comment_inbox WHERE receipt=?', (comment.receipt,)).fetchone()
+                if not (prior and (prior[0] or '').startswith('twitch_')):
+                    viewer_recognition.fill_missing_name(db,comment,self.scope,now)
             return 'duplicate'
         if comment.source in VIEWER_PLATFORMS and not comment.author_id.strip():
             raise ValueError('INVALID_COMMENT_FIELD')
@@ -109,6 +113,9 @@ class CommentInbox:
         if comment.published_at>received+30:status,reason='dropped','future_timestamp'
         elif now-min(received,comment.published_at)>=self.ttl:status,reason='expired','comment_too_old'
         elif warm_start is not None and comment.published_at<warm_start:status,reason='dropped','startup_history'
+        elif (comment.source=='twitch' and self.twitch_moderation
+              and (suppressed := self.twitch_moderation(db,self.session,comment,received))):
+            status,reason='dropped',suppressed
         elif self.speaker_rotation and comment.source in VIEWER_CHAT_SOURCES:
             status,reason,candidate = chat_selection.admission(db,self,comment,received)
         elif db.execute("SELECT COUNT(*) FROM comment_inbox WHERE session=? AND status='queued'",(self.session,)).fetchone()[0]>=self.capacity + (comment.source=='live-host'):status,reason='dropped','queue_full'
@@ -120,7 +127,7 @@ class CommentInbox:
                 db.execute("""INSERT INTO chat_candidates(receipt,waiting_since,ticket,reply_parent)
                     VALUES(?,?,?,?)""",(comment.receipt,candidate.waiting_since,candidate.ticket,comment.reply_parent))
             self.store.record_source(db,comment,received)
-            if self.relationships_enabled and comment.source in VIEWER_PLATFORMS:
+            if not suppressed and self.relationships_enabled and comment.source in VIEWER_PLATFORMS:
                 self.store.record_relationship_comment(db,comment,now,scope=self.scope,reason=reason,evidence=relationship_evidence)
                 if self.viewer_names:
                     viewer_recognition.observe(db,comment,self.session,self.scope)
@@ -130,10 +137,10 @@ class CommentInbox:
         db.execute("""UPDATE comment_inbox SET status='expired',reason='queue_expired'
             WHERE session=? AND status IN ('queued','claimed') AND expires<=?""",(self.session,now))
 
-    def put(self,comment,*,relationship_evidence=None):
+    def put(self,comment,*,relationship_evidence=None,received_at=None):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            status=self._put(db,comment,relationship_evidence=relationship_evidence)
+            status=self._put(db,comment,relationship_evidence=relationship_evidence,received_at=received_at)
             changed = db.total_changes>0
         if comment.source in VIEWER_CHAT_SOURCES and changed:
             self.display_revision+=1

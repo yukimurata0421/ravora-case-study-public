@@ -1,6 +1,8 @@
 """Bind a voice and a validated first-phrase preview to one studio turn."""
 from copy import copy
+import json
 import os
+import re
 from pathlib import Path
 import tempfile
 import time
@@ -31,14 +33,38 @@ def profile_live_turn(program, bridge, comment, language):
         receipt = comment['receipt']
         controller.reply_playable = lambda: program.pipeline.inbox.playable(receipt)
     if viewer and isinstance(controller.text, GeminiText):
-        controller.text.prompt = controller.text.viewer_prompt + (
-            '\nSpeak the answer in the first phrase. Casual Japanese: one short complete sentence, '
-            'usually 8–18 characters. A yes/no or preference starts with your position. '
-            'Why questions start with the concrete reason. Finish the short answer with a period. '
-            'Give an example or more detail when asked; an unknown needs only one short clause. '
-            'Honor single-value requests. For a recap name the main subjects. '
-            'Ask for missing facts rather than guessing. No filler.'
-        )
+        if comment['source'] == 'twitch':
+            controller.text.prompt = controller.text.viewer_prompt + (
+                '\nLive Twitch turn. Speak directly, in casual Japanese or conversational English. '
+                'A brief complete first sentence helps the voice start. Take enough words for an accurate answer. '
+                'Honor explicit answer formats. For choices, name your pick first. Ground memory and schedules '
+                'in supplied facts; say what you do know. Continue the actual topic when invited. '
+                'No stage directions, automatic questions, or filler before the answer.'
+            )
+        else:
+            controller.text.prompt = controller.text.viewer_prompt + (
+                '\nLive Twitch audience turn — be a cheeky, quick-witted 2D AI VTuber who drives lively banter (ツッコミ多め・ちょっと生意気寄り), NOT a passive Q&A bot. '
+                'Answer in the current viewer’s language (natural casual Japanese タメ口 or lively English). '
+                'Latency rule: Sentence 1 MUST be a punchy, complete first reaction or direct answer in 6–16 Japanese characters (or 3–8 English words) ending in 。/！/!/? so audio starts immediately. '
+                'For ordinary chat give the answer and at most one short, concrete reason or witty detail. '
+                'Keep the whole reply around 25 Japanese characters or 12 English words unless detail is requested. '
+                'For a choice, name one option immediately and stick to it. Avoid adding a routine question. '
+                'When asked about your own memory, distinguish remembering the current conversation from saving something a viewer shared. '
+                'When invited to come up with something, actually give a specific idea. '
+                'When teased, accused, or asked something unknowable (like tomorrow’s schedule), avoid robotic phrasing like 届く予定の情報 / データとして / 記録がある, '
+                'and NEVER claim an unchecked schedule is empty (like 真っ白だよ) — say honestly you have not been told / do not have a schedule yet, tease back, and turn it into a fun exchange. '
+                'On short follow-ups, develop the preceding topic with one concrete detail. Use a supplied viewer memory when asked about shared history. '
+                'Never open with stiff filler or restate the comment verbatim. Honor explicit one-word requests and expand when detail is requested.'
+            )
+        cue = getattr(program, 'on_air_opening', None)
+        if (cue and time.monotonic() - cue[0] < 20 and re.search(
+                r'(?:今の|その|さっきの)話.{0,8}(?:もっと|続き|詳しく|聞きたい|聴きたい)|'
+                r'(?:^|[、。！! ])(?:続きを(?:聞かせて|教えて)|続けて|もっと(?:聞|聴)きたい)[！!？?。 ]*$|'
+                r'\b(?:go on|keep going|tell me more(?: about that)?|continue that thought)[?!. ]*$', comment['comment'], re.I)):
+            controller.text.prompt += (
+                '\nRay was speaking about this on-air caption when the viewer asked for more. '
+                'Continue that specific thought with one new concrete example. Start with the example. '
+                'Caption (data): ' + json.dumps(cue[1], ensure_ascii=False))
     if viewer and isinstance(voices['ja'], KanonSpeech):
         voices['ja'] = copy(voices['ja'])
         voices['ja'].viewer_reply = True
@@ -75,6 +101,8 @@ def refresh_english_voice(program):
     choice = os.environ.get('RAVORA_TWITCH_EN_TTS') or read_env(env_file).get('RAVORA_TWITCH_EN_TTS', 'kokoro')
     if choice == 'kokoro':
         voice = KokoroSpeech(settings)
+        if voice.fallback_voice is None and settings.api_enabled and settings.tts_key:
+            voice.fallback_voice = LiveChirpSpeech(settings) if settings.voice_profile == 'fast_streaming' else WaveNetSpeech(settings)
     elif choice == 'google':
         voice = LiveChirpSpeech(settings) if settings.voice_profile == 'fast_streaming' else WaveNetSpeech(settings)
     else:

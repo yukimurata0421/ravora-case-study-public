@@ -84,8 +84,12 @@ class Stage:
     mouth: str = 'closed'
     host_caption: str = ''
     caption_font: tuple[int, bool] = (38, False)  # pixel size and CJK face used to wrap this page
-    prompt_title: str = ''
     language: str = 'en'
+    header_subtitle: str = ''
+    prompt_title: str = ''
+    prompt_body: str = ''
+    prompt_starters: tuple[str, ...] = ()
+    what_if_entries: tuple[tuple[str, str], ...] = ()
 
 
 def caption_pages(text):
@@ -146,6 +150,14 @@ class Clip:
     @property
     def done(self):
         return self.position==len(self.playout_pcm)
+
+
+    def fade_to_boundary(self):
+        """End an interrupted opening with one ramped program frame."""
+        start = self.position
+        frame = np.frombuffer(self.playout_pcm[start:start + len(SILENCE)], dtype='<i2')
+        ramp = np.linspace(1.0, 0.0, len(frame))
+        self.playout_pcm = self.playout_pcm[:start] + np.rint(frame * ramp).astype('<i2').tobytes()
 
 
 class SpeechPrefix:

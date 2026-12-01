@@ -26,7 +26,10 @@ class Personality:
                 return 'Try one playful variation on the premise.'
             return 'Give the room an easy way into the premise.'
         if intent == 'answer' and re.search(r'[?？]|^(?:what|who|how|why|when|where)\b|教えて|説明して', text, re.I):
-            return ''
+            if re.search(r'一言で|だけ答え|\b(?:one word|just the (?:name|answer|word|color))\b', text, re.I):
+                return ''
+            return ('Answer briskly first, then keep the banter going with a playful comeback or cheeky toss-back '
+                    'instead of stopping at a dry Q&A line.')
         if desire == 'correct_the_mistake':
             if self.openness_to_correction >= self.independence:
                 return 'Consider the correction and acknowledge the specific mistake if it checks out.'

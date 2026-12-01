@@ -18,13 +18,18 @@ def live_reply_profiles(settings, *, twitch=False):
         localized = settings
         if (fast and settings.language != locale) or settings.language[:2] != code:
             localized = replace(settings, language=locale, voice=default_wavenet_voice(locale)).validate()
-        speech = LiveChirpSpeech(localized) if fast else WaveNetSpeech(localized)
+        cloud_speech = LiveChirpSpeech(localized) if fast else WaveNetSpeech(localized)
+        speech = cloud_speech
         if twitch and code == 'ja' and settings.twitch_ja_tts == 'aivis':
             from ravora.aivis_voice import KanonSpeech
             speech = KanonSpeech(localized)
+            if settings.api_enabled and settings.tts_key:
+                speech.fallback_voice = cloud_speech
         if twitch and code == 'en' and settings.twitch_en_tts == 'kokoro':
             from ravora.kokoro_voice import KokoroSpeech
             speech = KokoroSpeech(localized)
+            if speech.fallback_voice is None and settings.api_enabled and settings.tts_key:
+                speech.fallback_voice = cloud_speech
         profiles[code] = localized, GeminiText(localized,stream), speech
     return profiles
 

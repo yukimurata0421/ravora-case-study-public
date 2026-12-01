@@ -84,18 +84,43 @@ def collect(slots, dbfile, stamp):
 
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command',choices=('plan','check','authorize','authorize-pin','authorize-irc','run','sample'))
+    parser.add_argument('command',choices=('plan','check','authorize','authorize-pin','authorize-irc','run','sample',
+                                           'moderation-list','moderation-show','moderation-approve','moderation-dismiss','moderation-unblock'))
+    parser.add_argument('--incident', help='Incident ID shown by moderation-list')
     parser.add_argument('--hour',type=int,choices=tuple(ARMS.values()))
     args=parser.parse_args(argv)
     previous_mask = os.umask(0o077)
     try:
-        return run_command(args)
+        return run_command(args, parser)
     finally:
         os.umask(previous_mask)
 
 
-def run_command(args):
+def run_command(args, parser):
     now=time.time()
+    if args.command.startswith('moderation-'):
+        import re
+        import sqlite3
+        from ravora.twitch_moderation import inspect_review, list_reviews, resolve
+        action = args.command.removeprefix('moderation-')
+        if action != 'list' and not re.fullmatch(r'[0-9a-f]{64}', args.incident or ''):
+            parser.error('moderation decision requires --incident with an exact ID')
+        with Database.existing(DB, readonly=action in ('list','show')).connect() as db:
+            if action=='list':
+                db.row_factory = sqlite3.Row
+                print(json.dumps([dict(row) for row in list_reviews(db)], ensure_ascii=False, indent=2))
+            elif action=='show':
+                details = inspect_review(db, args.incident, now)
+                if details is None:
+                    parser.error('unknown moderation incident')
+                print(json.dumps(details, ensure_ascii=False, indent=2))
+            elif not resolve(db, args.incident, action=action):
+                if action == 'approve':
+                    parser.error('approval requires a reviewed spam verdict and intact, unexpired evidence')
+                parser.error('incident is not eligible for this moderation decision')
+            else:
+                print('moderation_'+action)
+        return
     if args.command=='plan':
         day=datetime.fromtimestamp(now,JST).date()
         for delta in range(7):

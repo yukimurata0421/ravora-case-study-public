@@ -85,8 +85,11 @@ matches leave the reply unmeasured. [Player capture procedure](twitch-live-opera
 
 ## Publish observations from a separate host
 
-The exporter writes `ravora.ray_public_observation.v9`. The site accepts versions v4 through v9 and checks each against its own schema and slot calendar.
-It rejects unexpected fields before rendering. A successful collection writes
+The exporter writes v9 by default. With a current monthly invoice snapshot it writes `ravora.ray_public_observation.v10`. The collector accepts v4 through v10. The page shows the provider's net cost and currency separately from estimated API usage. Missing or stale billing data appears as unavailable.
+
+To use an existing billing export, run `ravora-cloud-billing --config PATH --snapshot PATH` with an operator-owned JSON configuration containing the export table, project, location and a service ID map. The command invokes the local `bq` CLI with a 100 MiB query cap. Pass the resulting file to `ravora-ray-export --billing-snapshot PATH`. The published summary contains the invoice month, currency, net cost, service labels and freshness timestamps. [Fictional configuration and billing tests](../tests/test_ray_cloud_billing.py)
+
+The collector rejects unexpected fields before rendering. A successful collection writes
 `ray-observation.json`, `ray/index.html` and the two referenced assets. The initial HTML
 contains the measurements. An open tab checks for a newer snapshot every 30 seconds
 and also checks on returning to the tab. The last provider confirmation expires after
@@ -178,9 +181,7 @@ The market timer samples at five-minute intervals. Installing the Python package
 Scheduled shows prepare one waiting comment while the preceding reply plays. A manual
 studio launch enables this with `--prefetch`. The playout order stays serial. Deletion,
 expiry or interruption can discard a prepared reply before it reaches the program.
-With the scheduled `short-turn-v1` policy, Ray's own openings use one short sentence.
-The studio checks the synthesized WAV and reverb tail against a three-second ceiling
-before playout. An incoming comment can begin preparation while that line plays.
+Scheduled topic-board shows use `turn-playout-v1`. Ray can open with up to three short segments. Each synthesized segment and its reverb tail must fit within six seconds. A waiting viewer can take the floor at a sentence boundary. Studios using the single-sentence policy retain the three-second limit.
 A comment that arrives during preparation can take the floor while an already dispatched
 opening request finishes. Its provider call stays in the ledger. The operator's enabled
 microphone takes priority on detected speech.

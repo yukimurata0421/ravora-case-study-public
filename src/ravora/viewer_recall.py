@@ -1,6 +1,7 @@
 """Rank approved viewer reports for a single fact or a two-topic comparison."""
 import re
 import unicodedata
+from ravora.twitch_recall import asks_any_shared_memory
 from ravora.memory_extraction import ALIASES, dialogue_terms
 
 CJK = re.compile(r'[一-龯々]{2,}|[ァ-ヺー]{2,}')
@@ -53,6 +54,9 @@ def clarification_question(comment, language):
 
 def candidates(store, viewer, query, settings, turn, *, multiple=False):
     query = normalize(query)
+    if asks_any_shared_memory(query):
+        rows = store.search_memory(viewer, '', scope=settings.mode, before_turn=turn, limit=3)
+        return [{k: row[k] for k in ('memory_id', 'summary', 'claim_kind')} for row in rows[:1]]
     runs = CJK.findall(query)
     # Bigrams allow an approved tag to match inside a longer compound. FTS tokens stay quoted by search_memory.
     parts = [run[i:i+2] for run in runs for i in range(len(run)-1)]

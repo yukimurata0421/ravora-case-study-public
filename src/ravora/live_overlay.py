@@ -190,22 +190,89 @@ class Overlay:
             self.backgrounds['neutral'] = backdrop()
         self._chat_key = self._panel_key = None
 
-    def _header(self, draw):
+    def _header(self, draw, stage=None):
         ink(draw,(64,58),'R A Y',44,bold=True)
         label = 'LIVE' if self.live else 'PREVIEW'
         end = 241 if self.live else 282
         draw.rounded_rectangle((180,63,end+14,95),radius=16,fill='#C8443A' if self.live else '#994942')
         draw.ellipse((192,75,200,83),fill='white')
         ink(draw,(207,72),label,15,'white',True)
-        ink(draw,(end+34,69),'Late-night chat · ask me anything',20,MUTED)
+        subtitle = getattr(stage, 'header_subtitle', '') if stage is not None else ''
+        if not subtitle:
+            subtitle = 'Late-night chat · ask me anything'
+        max_width = max(120, AVATAR_X - (end + 52))
+        subtitle = ellipsize(subtitle, typeface(subtitle, 20), max_width)
+        ink(draw,(end+34,69),subtitle,20,MUTED)
         ink(draw,(64,150),'C H A T',14,DIM,True)
 
+    def _what_if_card(self, stage):
+        """Render the interactive What-If Notebook / first-time viewer CTA card."""
+        title = getattr(stage, 'prompt_title', '')
+        body = getattr(stage, 'prompt_body', '')
+        starters = getattr(stage, 'prompt_starters', ())
+        entries = getattr(stage, 'what_if_entries', ())
+        lang = getattr(stage, 'language', 'en')
+        ja = str(lang).startswith('ja')
+        if not title:
+            from ravora.what_if_board import select_prompt
+            p = select_prompt(0)
+            title = p.title_ja if ja else p.title_en
+            body = p.prompt_ja if ja else p.prompt_en
+            starters = p.starters_ja if ja else p.starters_en
+        layer = Image.new('RGBA', (562, 601))
+        draw = ImageDraw.Draw(layer)
+        card_h = 335 if entries else 290
+        draw.rounded_rectangle((0, 0, 559, card_h), radius=18,
+                               fill=(28, 22, 19, 226), outline=(244, 183, 106, 130), width=2)
+        badge_label = 'もしもノート · 今日のお題' if ja else 'WHAT-IF NOTEBOOK · TODAY'
+        badge(draw, 22, 18, badge_label, AMBER, '#1A120C', 13)
+        y = 60
+        title_font = typeface(title, 22, bold=True)
+        for row in lines(title, title_font, 514, limit=2):
+            draw.text((22, y), row, font=title_font, fill=CREAM, anchor='lt')
+            y += 30
+        y += 6
+        if body:
+            body_font = typeface(body, 17)
+            for row in lines(body, body_font, 514, limit=2):
+                draw.text((22, y), row, font=body_font, fill=MUTED, anchor='lt')
+                y += 24
+        y += 10
+        if entries:
+            sec_label = '視聴者のアイデア:' if ja else 'CHAT IDEAS:'
+            ink(draw, (22, y), sec_label, 14, BLUE, True)
+            y += 24
+            for author, idea in entries[-3:]:
+                tag = ellipsize(f'{author}: {idea}', typeface(f'{author}: {idea}', 16), 514)
+                ink(draw, (26, y), tag, 16, CREAM)
+                y += 24
+        elif starters:
+            hint_label = 'チャットで一言だけでもOK（声で即お返事！）' if ja else 'Drop a message in chat — Ray replies out loud!'
+            ink(draw, (22, y), hint_label, 15, BLUE, True)
+            y += 28
+            cx = 22
+            for chip in starters[:3]:
+                chip_font = typeface(chip, 15, True)
+                w = round(chip_font.getlength(chip)) + 24
+                if cx + w > 538:
+                    cx = 22
+                    y += 36
+                draw.rounded_rectangle((cx, y, cx + w, y + 30), radius=14,
+                                       fill=(48, 39, 34, 235), outline=(147, 193, 238, 120), width=1)
+                draw.text((cx + 12, y + 6), chip, font=chip_font, fill=CREAM, anchor='lt')
+                cx += w + 10
+        footer = '日/英バイリンガル · 2D AI VTuber' if ja else 'EN / JP Bilingual · 2D AI VTuber'
+        ink(draw, (22, card_h - 32), footer, 14, DIM, True)
+        return layer
+
     def _chat(self, stage):
+        if not stage.chat and stage.prompt_body:
+            return self._what_if_card(stage)
         layer = Image.new('RGBA',(562,601))
         y = 0
-        if stage.prompt_title:
+        if getattr(stage, 'prompt_title', ''):
             title = stage.prompt_title
-            ja = stage.language.startswith('ja')
+            ja = str(getattr(stage, 'language', 'en')).startswith('ja')
             banner = Image.new('RGBA', (561, 64))
             bd = ImageDraw.Draw(banner)
             bd.rounded_rectangle((0, 0, 559, 63), radius=14,
@@ -336,10 +403,12 @@ class Overlay:
         return panel
 
     def compose(self, stage, portrait=None):
-        chat_key=(stage.expression,stage.chat,stage.selected,stage.replying,stage.prompt_title,stage.language)
+        chat_key=(stage.expression,stage.chat,stage.selected,stage.replying,
+                  stage.language,stage.header_subtitle,stage.prompt_title,stage.prompt_body,
+                  stage.prompt_starters,stage.what_if_entries)
         if chat_key!=self._chat_key:
             self._base=self.backgrounds.get(stage.expression,self.backgrounds['neutral']).copy()
-            self._header(ImageDraw.Draw(self._base))
+            self._header(ImageDraw.Draw(self._base), stage)
             cards=self._chat(stage)
             self._base.paste(cards,(64,181),cards)
             self._chat_key=chat_key

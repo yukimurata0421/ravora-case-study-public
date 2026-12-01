@@ -31,7 +31,8 @@ from ravora.youtube_auth import authorize, ChannelAPI, publisher_lock, YouTubeEr
 ROOT = Path.cwd()
 
 
-def run(args, *, scheduled=None):
+def run(args, *, scheduled=None, operator_stop=None):
+    prestart_retry = getattr(args, "prestart_retry", False)
     directory = ROOT / 'state/youtube'
     if args.authorize_youtube:
         authorize(directory)
@@ -162,6 +163,8 @@ def run(args, *, scheduled=None):
     stop = threading.Event()
     def request_stop(*_):
         stop.set()
+        if operator_stop is not None:
+            operator_stop.set()
     for sig in (signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, request_stop)
     signal.signal(signal.SIGHUP, signal.SIG_IGN if args.seconds is None else request_stop)
@@ -191,10 +194,10 @@ def run(args, *, scheduled=None):
             stack.enter_context(publisher_lock(directory))
         if scheduled:
             from ravora.twitch_schedule_api import prepare_channel
-            if not twitch or slot_at(time.time(), launching=True) != scheduled:
+            if not twitch or slot_at(time.time(), launching=not prestart_retry) != scheduled:
                 raise SettingsError('TWITCH_SLOT_EXPIRED')
             prepare_channel(ROOT/'state/twitch', scheduled.language, update=True, independent_chat=True, previous=previous_id,
-                            until=scheduled.start+START_GRACE)
+                            until=min(scheduled.end, time.time()+15) if prestart_retry else scheduled.start+START_GRACE, stop=stop)
         if managed:
             api, channel = ChannelAPI.connect(directory)
             stack.callback(api.http.close)
@@ -228,11 +231,13 @@ def run(args, *, scheduled=None):
         silence = voice.get('end_silence_ms', 800)
         if type(silence) is not int or not 300 <= silence <= 2500:
             raise SettingsError('INVALID_END_SILENCE_MS')
+        from ravora.what_if_board import WhatIfBoard, select_prompt
+        board = WhatIfBoard(select_prompt(now=scheduled.start)) if twitch and scheduled else None
         program = LiveProgram(pipeline, audio, host_language=language, reply_profiles=profiles,
                               onset_dbfs=onset, silence_ms=silence, host_trim_db=host_trim_db,
                               host_mic_cleanup=host_mic_cleanup, ray_reverb_mix=ray_reverb_mix, bgm=bgm, prefetch=args.prefetch,
                               initiative_language=scheduled.language if scheduled else None, interrupt_initiatives=bool(scheduled),
-                              prompt_title=scheduled.prompt_title if twitch and scheduled else '')
+                              what_if_board=board, reply_extension=bool(twitch and scheduled))
         program.voice_env_file = args.env
         stack.callback(program.close)
         from ravora.studio_operator import configure
@@ -288,11 +293,17 @@ def run(args, *, scheduled=None):
         # Open the selected encoder before a managed broadcast is created or bound.
         if scheduled:
             # Recheck just before opening the RTMPS destination after avatar setup.
-            if slot_at(time.time(), launching=True) != scheduled:
+            if slot_at(time.time(), launching=not prestart_retry) != scheduled:
                 raise SettingsError('TWITCH_SLOT_EXPIRED')
             channel = prepare_channel(ROOT/'state/twitch',scheduled.language,update=False,independent_chat=True)
             if not channel['matches_slot']:
                 raise SettingsError('TWITCH_CHANNEL_UPDATE_UNCONFIRMED')
+        if scheduled:
+            from ravora.twitch_schedule import slot_held
+            with store.connect() as db:
+                if stop.is_set() or slot_at(time.time()) != scheduled or slot_held(db, scheduled):
+                    raise SettingsError('TWITCH_SLOT_RESTART_CANCELLED')
+        args.publish_attempted = True
         try:
             writer = ProgramWriter(url if publishing else run_dir / 'program.flv', scene,
                                    publish=publishing, video_encoder=video_encoder)
@@ -363,14 +374,39 @@ def run(args, *, scheduled=None):
                 from ravora.twitch_welcome import ScheduledWelcome
                 welcome = ScheduledWelcome(store, ROOT/'state/twitch', scheduled, pipeline.inbox.session, stop)
 
+            recovery = None
+            if scheduled:
+                from ravora.twitch_playback_recovery import (
+                    FIRST_RETRY_SECONDS, MAX_RETRY_SECONDS, RECHECK_SECONDS, PlaybackRecovery,
+                )
+                from ravora.twitch_schedule import slot_held
+
+                def eligible(stream):
+                    if stop.is_set() or time.time() + 75 >= scheduled.end:
+                        return False
+                    with store.connect() as db:
+                        return not slot_held(db, scheduled) and db.execute("""
+                            SELECT 1 FROM twitch_schedule_runs r JOIN studio_sessions s USING(session)
+                            WHERE r.scheduled_start=? AND r.session=? AND r.result='claimed'
+                              AND s.stopped IS NULL AND s.identity_conflict=0 AND s.stream_id=?
+                              AND s.binding_source='twitch_helix'""",
+                            (scheduled.start, pipeline.inbox.session, stream)).fetchone() is not None
+
+                recovery = PlaybackRecovery(writer.transport, channel['user_id'], eligible)
+                print(f'TWITCH_PLAYBACK_RECOVERY_ENABLED recheck_seconds={RECHECK_SECONDS} '
+                      f'first_retry_seconds={FIRST_RETRY_SECONDS} max_retry_seconds={MAX_RETRY_SECONDS}', flush=True)
+
             def record_audience(observed, status, stream_id=None, viewers=None, started=None):
                 if scheduled and status=='live' and previous_id and stream_id==previous_id:
                     reused_stream.set()
                     stop.set()
                     return
-                observations.audience(observed,status,stream_id,viewers,started, transport=writer.transport.status() if scheduled and writer.transport and status == 'live' else None)
+                evidence = writer.transport.status() if scheduled and writer.transport else None
+                bound = observations.audience(observed,status,stream_id,viewers,started,transport=evidence)
                 if welcome and status == 'live':
                     welcome.on_live(stream_id)
+                if recovery and evidence:
+                    return recovery.observe(observed, status, stream_id, bound, evidence)
             from ravora.twitch_audience import TwitchAudience
             account = {'user_id':channel['user_id'],'client_id':channel['client_id']} if scheduled else {}
             stack.enter_context(TwitchAudience(ROOT/'state/twitch',record_audience,**account))
@@ -378,6 +414,12 @@ def run(args, *, scheduled=None):
                                   is_announcement=welcome.is_announcement if welcome else None,
                                   expected_user_id=account.get('user_id'), irc_token_path=ROOT/'state/twitch/irc-oauth.json')
             from ravora.twitch_intake import attach_intake
+            from ravora.twitch_moderation import GeminiReview, ReviewWorker, suppress
+            pipeline.inbox.twitch_moderation = suppress
+            review_enabled = (s.api_enabled and s.mode == 'cloud'
+                              and twitch_config.get('chat_provider_review', False) is True)
+            if review_enabled:
+                stack.enter_context(ReviewWorker(store, pipeline.inbox.session, s.gemini_model, GeminiReview(s)))
             attach_intake(program, reader)
             pipeline.start(args.seconds, twitch_reader=reader)
         else:
@@ -475,7 +517,7 @@ def run(args, *, scheduled=None):
     print(json.dumps(summary), flush=True)
 
 
-def main(argv=None, *, scheduled=None):
+def main(argv=None, *, scheduled=None, operator_stop=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=('offline', 'cloud'), default='offline')
     parser.add_argument('--config', type=Path, help='TOML encoders, mixer, microphone and optional portrait settings')
@@ -512,12 +554,68 @@ def main(argv=None, *, scheduled=None):
         parser.error('--until-stopped requires publishing')
     if args.authorize_youtube and (args.publish or args.auto_broadcast or args.check or args.host_only):
         parser.error('--authorize-youtube runs separately from checking or publishing')
-    os.umask(0o077)
     logging.basicConfig(format='%(message)s')
     logging.getLogger('ravora.youtube').setLevel(logging.INFO)
     logging.getLogger('ravora.twitch_chat').setLevel(logging.INFO)
+    previous_mask = os.umask(0o077)
     try:
-        if scheduled is None:
+        return execute(args, scheduled, operator_stop)
+    finally:
+        os.umask(previous_mask)
+
+
+def execute(args, scheduled, operator_stop):
+    if not scheduled:
+        return execute_once(args, scheduled, operator_stop)
+    from ravora.database import Database
+    from ravora.twitch_schedule import slot_at, slot_held
+    from ravora.twitch_schedule_api import retryable_start
+    stop = operator_stop if operator_stop is not None else threading.Event()
+    database = Database.existing(ROOT/'state/conversation.sqlite3', readonly=False)
+    delay = 60
+    args.prestart_retry = False
+    args.publish_attempted = False
+    while True:
+        if stop.is_set() or slot_at(time.time(), launching=not args.prestart_retry) != scheduled:
+            sys.exit('TWITCH_SLOT_EXPIRED')
+        with database.connect() as db:
+            if slot_held(db, scheduled):
+                sys.exit('TWITCH_SLOT_RESTART_CANCELLED')
+            if args.prestart_retry and not db.execute(
+                """SELECT 1 FROM twitch_schedule_runs WHERE scheduled_start=? AND arm=?
+                   AND result='claimed' AND session IS NULL AND finished_at IS NULL""",
+                (scheduled.start, scheduled.arm),
+            ).fetchone():
+                sys.exit('TWITCH_SLOT_PRESTART_CLAIM_LOST')
+        try:
+            return execute_once(args, scheduled, stop)
+        except SystemExit as exc:
+            if args.publish_attempted or not retryable_start(str(exc)):
+                raise
+            remaining = scheduled.end - time.time()
+            if stop.is_set() or remaining <= 0:
+                raise
+            with database.connect() as db:
+                if not db.execute(
+                    """UPDATE twitch_schedule_runs SET reason=? WHERE scheduled_start=? AND arm=?
+                       AND result='claimed' AND session IS NULL AND finished_at IS NULL""",
+                    (str(exc), scheduled.start, scheduled.arm),
+                ).rowcount:
+                    sys.exit('TWITCH_SLOT_PRESTART_CLAIM_LOST')
+            logging.getLogger(__name__).warning(
+                'TWITCH_SLOT_PRESTART_RETRY slot=%s reason=%s delay_seconds=%d',
+                scheduled.start_jst, exc, min(delay, int(remaining)))
+            if stop.wait(min(delay, remaining)):
+                sys.exit('TWITCH_SLOT_RESTART_CANCELLED')
+            args.prestart_retry = True
+            delay = min(300, delay * 2)
+
+
+def execute_once(args, scheduled, operator_stop):
+    try:
+        if operator_stop is not None:
+            run(args,scheduled=scheduled,operator_stop=operator_stop)
+        elif scheduled is None:
             run(args)
         else:
             run(args, scheduled=scheduled)
@@ -530,7 +628,11 @@ def main(argv=None, *, scheduled=None):
         sys.exit(str(exc))
     except RuntimeError:
         sys.exit('PROGRAM_FAILED')
-    except Exception:
+    except Exception as exc:
+        if scheduled and not args.publish_attempted:
+            from ravora.twitch_schedule_api import transient_read
+            if transient_read(exc):
+                sys.exit('TWITCH_NETWORK_UNAVAILABLE')
         sys.exit('PROGRAM_IO_FAILED')
 
 

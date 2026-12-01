@@ -1,5 +1,5 @@
 """Comment reception -> inbox -> turn preparation -> browser playback acknowledgement."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from collections import deque
 import threading
 import time
@@ -7,6 +7,7 @@ import uuid
 
 from ravora.comments import Comment,CommentInbox,VIEWER_CHAT_SOURCES,fixture_page
 from ravora.youtube import YouTubeReader
+from ravora.ray_character import CharacterOpening
 
 
 @dataclass
@@ -27,6 +28,9 @@ class InputPipeline:
         self.last_source=None
         self.audience_present = None
         self.audience_size = None
+        self.opening_prompt = None
+        self.newcomer_wakeup = False
+        self._last_viewers = 0
         self.retiring_initiative = None
         self.prepared = None
         self.preparation_seconds = deque(maxlen=20)
@@ -86,20 +90,23 @@ class InputPipeline:
                 'fixture_page':getattr(self,'fixture_result',None),'memory_worker':self.bridge.controller.memory_worker.snapshot()}
 
     def audience_allows_initiative(self):
-        if self.audience_size is not None:
-            return bool(self.audience_size())
-        return self.audience_present is None or bool(self.audience_present())
+        return (self.audience_present is None or bool(self.audience_present())) if self.audience_size is None else bool(self.audience_size())
 
     def _take_followup(self, character):
         if self.audience_size is None:
-            if self.audience_present is None:
-                return character.take_followup()
-            if self.audience_present():
-                return character.take_followup(audience_opening=True)
-            return None
+            if self.audience_present is not None:
+                return character.take_followup(audience_opening=True) if self.audience_present() else None
+            return character.take_followup()
         viewers = self.audience_size()
+        previous = self._last_viewers
+        self._last_viewers = viewers or 0
         if viewers:
-            return character.take_followup(audience_opening=True, quiet_small_audience=1 <= viewers <= 5)
+            newcomer = self.newcomer_wakeup and previous > 0 and viewers > previous
+            return character.take_followup(
+                audience_opening=True,
+                quiet_small_audience=1 <= viewers <= 5,
+                newcomer_arrived=newcomer,
+            )
         return None
 
     def next(self, *, allow_host_input=False, allow_initiative=True, prefer_host=False, only_receipt=None):
@@ -117,6 +124,10 @@ class InputPipeline:
             if (live and allow_initiative and character and self.s.character_initiative_enabled
                     and not self.retiring_initiative):
                 thread = self._take_followup(character)
+                if isinstance(thread, CharacterOpening) and self.opening_prompt:
+                    if thread.greeting or character.initiatives == 0 or (character.initiatives % 3 == 1):
+                        board = self.opening_prompt()
+                        thread = replace(thread, topic=board['category'], angle='', board_question=board['prompt'])
                 if self.inbox.store.can_initiate(thread,self.s.mode):
                     initiative = Comment('ray-initiative',self.inbox.session,uuid.uuid4().hex,'ray','Ray',
                                          thread.message,time.time())

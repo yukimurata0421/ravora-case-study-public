@@ -26,7 +26,22 @@ def status(program, identifier):
     return {'status': row[0], 'reason': row[1]}
 
 
-def submit(program, identifier, text):
+def client_sample(value):
+    import math
+    if not isinstance(value, str) or len(value) > 64:
+        return None
+    try:
+        sent, error = map(float, value.split(','))
+    except ValueError:
+        return None
+    if math.isfinite(sent) and math.isfinite(error) and 0 <= error <= 2500 and abs(time.time()*1000-sent) <= 60000:
+        return sent, error
+    return None
+
+
+def submit(program, identifier, text, *, client_clock=None):
+    # The authenticated HTTP handler has read the entire comment. Include local admission waits.
+    received_at = time.time()
     try:
         value = clean(text, 1000)
     except ValueError:
@@ -40,8 +55,16 @@ def submit(program, identifier, text):
                 raise RequestError('PROGRAM_STOPPED', 409)
             if program.pipeline.paused_reason:
                 raise RequestError('CONVERSATION_PAUSED', 409)
-            admission = inbox.put(comment)
+            admission = inbox.put(comment, received_at=received_at)
             if admission == 'queued':
+                sample = client_sample(client_clock)
+                if sample is not None:
+                    cache = getattr(program, 'host_client_clocks', None)
+                    if cache is None:
+                        cache = program.host_client_clocks = {}
+                    cache[comment.receipt] = sample
+                    if len(cache) > 64:
+                        del cache[next(iter(cache))]
                 program.next_check = 0
                 return {'status': 'queued'}
             prior = existing(inbox, comment)

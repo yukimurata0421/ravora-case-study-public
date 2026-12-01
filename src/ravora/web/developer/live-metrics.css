@@ -79,3 +79,9 @@
 @media(max-width:385px){.telemetry{grid-template-columns:1fr}.turn-result{display:grid;grid-template-columns:1fr auto;border-left:none;border-top:1px solid var(--edge);padding:8px 0 0}.turn-result>span{grid-column:1/-1}}
 
 .studio .nowrap{white-space:nowrap}
+
+.client-latency{grid-column:1/-1;margin:0;padding-top:8px;border-top:1px solid var(--edge)}
+.client-latency div{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap}
+.client-latency dt,.client-latency dd{font-size:12px;margin:0}
+.client-latency dd{font-variant-numeric:tabular-nums;font-weight:600}
+.client-latency div+div{margin-top:4px}

@@ -21,6 +21,10 @@ class PublishError(YouTubeError):
     """Operator-safe code. Native I/O exceptions may contain the stream key."""
 
 
+class _PublicOffline(ConnectionError):
+    """Reopen the current ingest at a packet boundary."""
+
+
 @contextmanager
 def rtmps_output(target, streams):
     options = {'tls_verify': '1', 'rw_timeout': str(IO_TIMEOUT * 1_000_000),
@@ -60,6 +64,8 @@ class PublishFIFO:
         self.state = 'connecting'
         self.last_io_error = self.last_mux_at = None
         self.connection_media_started_at = None
+        self.public_reconnect_generation = None
+        self.reopen_requested = False
         self.overflow_events = self.write_outcome_unknown = 0
         self.attempts = self.connections = self.dropped = self.muxed = 0
         self.thread = threading.Thread(target=self._run, name='ray-rtmps', daemon=True)
@@ -68,6 +74,7 @@ class PublishFIFO:
     def status(self):
         with self.condition:
             return {'state': self.state, 'attempts': self.attempts,
+                    'public_reconnect_generation': self.public_reconnect_generation,
                     'tcp_ack_state': self.ack_state, 'tcp_ack_stalls': self.ack_stalls,
                     'connections_with_tcp_ack': self.ack_generations,
                     'last_tcp_ack_age_seconds': None if self.last_ack_at is None else round(time.monotonic()-self.last_ack_at,2),
@@ -109,10 +116,24 @@ class PublishFIFO:
             self.packets.append(packet)
             self.condition.notify()
 
+    def reopen_offline(self, generation):
+        with self.condition:
+            if (self.public_reconnect_generation == generation or generation < 2 or self.connections != generation
+                    or self.state != 'writing' or self.closing_at is not None or self.error
+                    or self.last_ack_at is None or time.monotonic()-self.last_ack_at > 5
+                    or self.last_mux_at is None or time.monotonic()-self.last_mux_at > 2):
+                return False
+            self.public_reconnect_generation = generation
+            self.reopen_requested = True
+            self.condition.notify_all()
+            return True
+
     def _take(self):
         with self.condition:
             self.condition.wait_for(lambda: self.packets or self.closing_at is not None or
-                                    self.ack_state == 'stalled')
+                                    self.ack_state == 'stalled' or self.reopen_requested)
+            if self.reopen_requested and self.closing_at is None:
+                raise _PublicOffline()
             if self.ack_state == 'stalled' and self.closing_at is None:
                 raise ConnectionError('PUBLISH_TCP_ACK_STALLED')
             if self.closing_at is not None and time.monotonic() >= self.closing_at + DRAIN_SECONDS:
@@ -177,6 +198,7 @@ class PublishFIFO:
                         self.error = 'PUBLISH_RECOVERY_EXHAUSTED'
                         break
                     self.ack_state = 'unknown'
+                    self.reopen_requested = False
                     self.last_ack_at = None
                     self.state = 'connecting'
                     self.attempts += 1
@@ -237,11 +259,12 @@ class PublishFIFO:
                     break
                 except (OSError, av.FFmpegError) as exc:
                     with self.condition:
-                        self.io_errors += 1
-                        self.last_io_error = ('PUBLISH_TCP_ACK_STALLED'
-                                              if stalled is not None and stalled.is_set() else stage)
-                        if stage == 'PUBLISH_WRITE_IO':
-                            self.write_outcome_unknown += 1
+                        if not isinstance(exc, _PublicOffline):
+                            self.io_errors += 1
+                            self.last_io_error = ('PUBLISH_TCP_ACK_STALLED'
+                                                  if stalled is not None and stalled.is_set() else stage)
+                            if stage == 'PUBLISH_WRITE_IO':
+                                self.write_outcome_unknown += 1
                         self.accepting = False
                         self._discard()
                         if self.closing_at is not None:
