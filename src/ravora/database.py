@@ -16,12 +16,11 @@ LOGICAL_TABLES = ('source_events','conversation_turns','utterances','memory_item
 
 class Connection:
     """A short transaction on its own connection; settings apply to every reader/writer."""
-    def __init__(self,path,*,readonly=False):
+    def __init__(self,path,*,readonly=False,timeout=5):
         target=Path(path).absolute().as_uri()+'?mode=ro' if readonly else path
-        self.db=sqlite3.connect(target,timeout=5,uri=readonly)
+        self.db=sqlite3.connect(target,timeout=timeout,uri=readonly)
         try:
             self.db.execute('PRAGMA foreign_keys=ON')
-            self.db.execute('PRAGMA busy_timeout=5000')
             self.db.execute('PRAGMA synchronous=FULL')
             self.db.execute('PRAGMA recursive_triggers=ON')
             self.db.execute('PRAGMA secure_delete=ON')

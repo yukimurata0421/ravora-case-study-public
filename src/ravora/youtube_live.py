@@ -240,6 +240,11 @@ def run(args, *, scheduled=None, operator_stop=None):
                               what_if_board=board, reply_extension=bool(twitch and scheduled))
         program.voice_env_file = args.env
         stack.callback(program.close)
+        if scheduled and profiles:
+            from ravora.world_topics import start_scheduled
+            topics = start_scheduled(pipeline, scheduled, profiles, config, args.env, ROOT/'state/world_topics.sqlite3', stop)
+            if topics:
+                stack.callback(topics.close)
         from ravora.studio_operator import configure
         configure(program, voice)
         if args.dell_mic:

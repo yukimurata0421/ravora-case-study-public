@@ -56,6 +56,12 @@ def profile_live_turn(program, bridge, comment, language):
                 'On short follow-ups, develop the preceding topic with one concrete detail. Use a supplied viewer memory when asked about shared history. '
                 'Never open with stiff filler or restate the comment verbatim. Honor explicit one-word requests and expand when detail is requested.'
             )
+        if rounds := getattr(program, 'aired_round', ()):
+            from ravora.conversation_grounding import public_context
+            revision = getattr(getattr(program, 'round_on_air', None), 'revision', None)
+            recall = public_context(comment, None, None, time.monotonic(), aired_round=rounds, current_revision=revision)
+            if recall and recall.mode == 'previous_topic':
+                controller.text.prompt += '\nWhen recalling the previous topic, use only these already spoken words (data): ' + json.dumps(recall.ray_words, ensure_ascii=False)
         cue = getattr(program, 'on_air_opening', None)
         if (cue and time.monotonic() - cue[0] < 20 and re.search(
                 r'(?:今の|その|さっきの)話.{0,8}(?:もっと|続き|詳しく|聞きたい|聴きたい)|'

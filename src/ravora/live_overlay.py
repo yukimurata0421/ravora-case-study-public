@@ -4,6 +4,7 @@ from functools import lru_cache
 from itertools import islice
 import hashlib
 import re
+from urllib.parse import urlsplit
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
@@ -12,6 +13,20 @@ SIZE = (1920, 1080)
 AVATAR_X = 790
 CREAM, MUTED, AMBER, BLUE = '#F5EDE3', '#BFB2A5', '#F4B76A', '#93C1EE'
 DIM = '#9A8C7F'
+COLUMN = 690          # left column, ends 36 px before the avatar
+COLUMN_TOP = 150
+CHAT_BOTTOM = 806
+SAGE, LILAC = '#9FD6C9', '#C9B8E8'
+# The show's loop: read the article, react, ask. The card names only the current step.
+STEPS = (('読む','Reading',AMBER), ('感想','Ray’s take',SAGE), ('疑問','Ray’s question',LILAC))
+PHASES = {  # phase -> (step index, ja detail, en detail); detail is shown after the step name
+    'intro':(0,'',''), 'text':(0,'',''), 'quote':(0,'抜粋','excerpt'), 'return':(0,'本文へ','back to the text'),
+    'report':(0,'短報','brief'), 'brief':(0,'短報','brief'), 'clarification':(0,'補足','context'),
+    'reaction':(1,'',''), 'discussion':(1,'',''), 'question':(2,'',''),
+    'source':(2,'出典','source'), 'signal':(2,'出典','source')}
+# Feeds are named exactly; a trend feed and a news feed are different provenance.
+DISCOVERY = {'google_trends':'Google Trends RSS', 'google_news':'Google News RSS'}
+CHAT_LIMIT = 3  # cards under an article; the reply target is always one of them
 PALETTE = (('#6E5A8A','#C9B8E8'), ('#3F6E66','#9FD6C9'), ('#8A5A3F','#F2C3A6'),
            ('#4A5F8C','#A9C2F0'), ('#7A6A3A','#E6D49A'), ('#5C7A3F','#C4E29A'),
            ('#835763','#EDB8C9'), ('#446D80','#AEDAEA'))
@@ -155,6 +170,20 @@ def badge(draw, x, y, title, color=AMBER, dark='#1A120C', size=16):
     return width
 
 
+def _host(url):
+    try:
+        host = urlsplit(url or '').hostname or ''
+    except ValueError:
+        return ''
+    return host[4:] if host.startswith('www.') else host
+
+
+def _line(draw, xy, text, size, color=CREAM, bold=False):
+    """One row of a multi-row block: a shared baseline keeps Latin rows evenly spaced."""
+    x, y = xy
+    draw.text((x, y + round(size * 1.05)), text, font=typeface(text, size, bold), fill=color, anchor='ls')
+
+
 def author_colors(name):
     return PALETTE[hashlib.blake2s(name.encode(),digest_size=1).digest()[0] % len(PALETTE)]
 
@@ -198,12 +227,15 @@ class Overlay:
         draw.ellipse((192,75,200,83),fill='white')
         ink(draw,(207,72),label,15,'white',True)
         subtitle = getattr(stage, 'header_subtitle', '') if stage is not None else ''
+        if not subtitle and getattr(stage, 'display_topic', None):
+            subtitle = 'Rayのニュースと雑談' if stage.language.startswith('ja') else 'News and chat with Ray'
         if not subtitle:
             subtitle = 'Late-night chat · ask me anything'
         max_width = max(120, AVATAR_X - (end + 52))
         subtitle = ellipsize(subtitle, typeface(subtitle, 20), max_width)
         ink(draw,(end+34,69),subtitle,20,MUTED)
-        ink(draw,(64,150),'C H A T',14,DIM,True)
+        if not getattr(stage, 'display_topic', None):
+            ink(draw,(64,150),'C H A T',14,DIM,True)
 
     def _what_if_card(self, stage):
         """Render the interactive What-If Notebook / first-time viewer CTA card."""
@@ -263,6 +295,163 @@ class Overlay:
                 cx += w + 10
         footer = '日/英バイリンガル · 2D AI VTuber' if ja else 'EN / JP Bilingual · 2D AI VTuber'
         ink(draw, (22, card_h - 32), footer, 14, DIM, True)
+        return layer
+
+    def _article(self, stage):
+        """The on-air article card: what is read, the current step only, and the way back from chat."""
+        topic = stage.display_topic
+        ja = str(stage.language).startswith('ja')
+        step, *detail = PHASES.get(topic.phase, (0, '', ''))
+        detail = detail[0 if ja else 1]
+        answering = stage.resume_topic is not None
+        if answering:
+            chip, tone = ('コメントに返答中' if ja else 'Answering chat'), BLUE
+        else:
+            name, tone = STEPS[step][0 if ja else 1], STEPS[step][2]
+            chip = name + (' · ' + detail if detail else '')
+        inner = COLUMN - 48
+        layer = Image.new('RGBA', (COLUMN, 600))
+        draw = ImageDraw.Draw(layer)
+        rows = []  # sized first, painted after the card background
+
+        title = lines(topic.title, typeface(topic.title, 28, True), inner, limit=3)
+        y = 62
+        for row in title:
+            rows.append((y, row, 28, CREAM, True))
+            y += 37
+        credit = ' · '.join(x for x in (topic.publisher, topic.date) if x)
+        if credit:
+            rows.append((y + 8, ellipsize(credit, typeface(credit, 17), inner), 17, DIM, False))
+            y += 36
+        feed = DISCOVERY.get(getattr(topic, 'discovery', ''), '')
+        if feed:
+            text = ('取得元: ' if ja else 'Found via ') + feed
+            rows.append((y + 2, text, 15, DIM, False))
+            y += 26
+        back_y = 0
+        if answering or topic.phase == 'return':
+            back_y = y + 10
+            y = back_y + 34
+        focus_rows, focus_y, source, label = [], 0, '', ''
+        if topic.focus and not answering:
+            label = ('Rayが反応した一文' if ja else 'The line Ray reacted to') if step == 1 else \
+                    ('Rayの疑問' if ja else 'What Ray is asking') if step == 2 else \
+                    ('Rayの注目点' if ja else 'What Ray noticed')
+            text = '「'+topic.focus+'」' if step == 1 and ja else topic.focus
+            focus_rows = lines(text, typeface(text, 21), inner - 30, limit=3)
+            host = _host(topic.source_url)
+            if topic.source_url and host and host != _host(topic.url) and host != 'news.google.com':
+                source = ('出典: ' if ja else 'Source: ') + host
+            focus_y = y + 12
+            y = focus_y + 44 + 29 * len(focus_rows) + (26 if source else 0) + 14
+        height = y + 18
+        draw.rounded_rectangle((0, 0, COLUMN - 1, height), radius=18, fill=(30, 24, 20, 230),
+                               outline=(244, 183, 106, 140), width=2)
+        badge_text = ('直前の話題' if ja else 'LAST TOPIC') if topic.phase == 'finished' else ('今の話題' if ja else 'NOW ON AIR')
+        width = badge(draw, 22, 18, badge_text, AMBER, '#1A120C', 14)
+        if topic.phase != 'finished':
+            chip_face = typeface(chip, 15, True)
+            chip_w = round(chip_face.getlength(chip)) + 28
+            draw.rounded_rectangle((34 + width, 18, 34 + width + chip_w, 46), radius=9, fill=tone)
+            draw.text((48 + width, 32), chip, font=chip_face, fill='#1A120C', anchor='lm')
+        if topic.sentence > 0 and step == 0 and not answering:
+            where = f'{topic.sentence}文目' if ja else f'line {topic.sentence}'
+            face = typeface(where, 15, True)
+            draw.text((COLUMN - 24 - face.getlength(where), 25), where, font=face, fill=DIM, anchor='lt')
+        for row_y, row, size, color, bold in rows:
+            _line(draw, (24, row_y), row, size, color, bold)
+
+        if back_y:
+            # The way back to the article stays visible while Ray answers chat.
+            if answering:
+                note = ('返答のあと、記事の続きを話します' if ja else 'Back to the topic after this reply')
+                if topic.sentence > 0:
+                    note = '返答のあと、本文に戻ります' if ja else 'Back to the article after this reply'
+                    note += f'（{topic.sentence}文目から）' if ja else f' (from line {topic.sentence})'
+            else:
+                note = '本文に戻ります' if ja else 'Returning to the article'
+            draw.rounded_rectangle((16, back_y, COLUMN - 17, back_y + 34), radius=10,
+                                   fill=(48, 39, 34, 210), outline=(244, 183, 106, 90))
+            draw.line(((44, back_y + 12), (44, back_y + 22), (32, back_y + 22)), fill=AMBER, width=2)
+            draw.line(((32, back_y + 22), (37, back_y + 17)), fill=AMBER, width=2)
+            draw.line(((32, back_y + 22), (37, back_y + 27)), fill=AMBER, width=2)
+            face = typeface(note, 16, True)
+            draw.text((56, back_y + 17), ellipsize(note, face, inner - 40), font=face, fill=CREAM, anchor='lm')
+
+        if focus_rows:
+            top, bottom = focus_y, height - 18
+            draw.rounded_rectangle((16, top, COLUMN - 17, bottom), radius=12, fill=(48, 39, 34, 210))
+            draw.rounded_rectangle((16, top, 21, bottom), radius=2, fill=tone)
+            ink(draw, (38, top + 14), label, 15, tone, True)
+            row_y = top + 42
+            for row in focus_rows:
+                _line(draw, (38, row_y), row, 21, CREAM)
+                row_y += 29
+            if source:
+                ink(draw, (38, row_y + 8), ellipsize(source, typeface(source, 15), inner - 30), 15, DIM)
+        return layer.crop((0, 0, COLUMN, height + 1))
+
+    def _chat_invite(self, stage, height):
+        """Empty chat during an article: one quiet line, no pressure."""
+        ja = str(stage.language).startswith('ja')
+        layer = Image.new('RGBA', (COLUMN, height))
+        if height < 56:
+            return layer
+        draw = ImageDraw.Draw(layer)
+        draw.rounded_rectangle((0, 0, COLUMN - 1, 54), radius=14, fill=(32, 25, 21, 209),
+                               outline=(255, 240, 225, 40), width=1)
+        text = '気になったことがあれば、チャットでひと言どうぞ' if ja else 'If anything catches your eye, say a word in chat'
+        face = typeface(text, 18)
+        draw.text((22, 27), ellipsize(text, face, COLUMN - 44), font=face, fill=MUTED, anchor='lm')
+        return layer
+
+    def _article_chat(self, stage, height):
+        if not stage.chat:
+            return self._chat_invite(stage, height)
+        layer = Image.new('RGBA', (COLUMN,height))
+        y = 0
+        # Reserve room for the reply target, then the newest messages. Paint in chat order.
+        gap = 10
+        remaining = layer.height - y
+        cards = {}
+        count = len(stage.chat)
+        priority = sorted(range(count), key=lambda i: (i == stage.selected, i), reverse=True)
+        priority = priority[:CHAT_LIMIT]
+        for i in priority:
+            text = stage.chat[i].text
+            face = typeface(text, 19)
+            max_lines = 2
+            body = lines(text, face, COLUMN - 94, limit=max_lines)
+            height = 46 + 25 * len(body)
+            if height <= remaining:
+                cards[i] = face, body, height
+                remaining -= height + gap
+
+        for i in sorted(cards):
+            comment = stage.chat[i]
+            f, body, height = cards[i]
+            picked = i==stage.selected
+            avatar, name_color = author_colors(comment.name)
+            card = Image.new('RGBA',(COLUMN-1,height))
+            draw = ImageDraw.Draw(card)
+            draw.rounded_rectangle((0,0,COLUMN-3,height-1),radius=16,
+                fill=(44,51,57,228) if picked else (32,25,21,209),
+                outline=BLUE if picked else (255,240,225,24),width=2 if picked else 1)
+            draw.ellipse((18,12,52,46),fill=avatar)
+            first = comment.name[:1].upper()
+            draw.text((35,29),first,font=typeface(first,15,True),anchor='mm',fill=CREAM)
+            name = ellipsize(comment.name,typeface(comment.name,15,True),300)
+            ink(draw,(68,11),name,15,name_color,True)
+            if picked:
+                badge(draw,round(80+typeface(name,15,True).getlength(name)),5,
+                      'REPLYING' if stage.replying else 'PICKED',BLUE,'#10202F',12)
+            for n, line in enumerate(body):
+                draw.text((68,33+n*25),line,font=f,fill=CREAM,anchor='lt')
+            opacity = 1 if picked else max(.45, 1-(count-i-1)*.135)
+            if opacity<1:
+                card.putalpha(card.getchannel('A').point(lambda v:round(v*opacity)))
+            layer.alpha_composite(card,(0,y))
+            y += height + gap
         return layer
 
     def _chat(self, stage):
@@ -405,12 +594,20 @@ class Overlay:
     def compose(self, stage, portrait=None):
         chat_key=(stage.expression,stage.chat,stage.selected,stage.replying,
                   stage.language,stage.header_subtitle,stage.prompt_title,stage.prompt_body,
-                  stage.prompt_starters,stage.what_if_entries)
+                  stage.prompt_starters,stage.what_if_entries,stage.current_topic,stage.resume_topic)
         if chat_key!=self._chat_key:
             self._base=self.backgrounds.get(stage.expression,self.backgrounds['neutral']).copy()
             self._header(ImageDraw.Draw(self._base), stage)
-            cards=self._chat(stage)
-            self._base.paste(cards,(64,181),cards)
+            if stage.display_topic:
+                article = self._article(stage)
+                self._base.paste(article, (64,COLUMN_TOP), article)
+                top = COLUMN_TOP + article.height + 22
+                ink(ImageDraw.Draw(self._base), (64,top), 'C H A T', 14, DIM, True)
+                chat = self._article_chat(stage, max(0,CHAT_BOTTOM-top-31))
+                self._base.paste(chat, (64,top+31), chat)
+            else:
+                cards=self._chat(stage)
+                self._base.paste(cards,(64,181),cards)
             self._chat_key=chat_key
         panel_key=(stage.chat[stage.selected] if 0<=stage.selected<len(stage.chat) else None,
                    stage.caption,stage.caption_font,stage.speaker,stage.highlight,stage.previous,stage.thinking,stage.host_caption)

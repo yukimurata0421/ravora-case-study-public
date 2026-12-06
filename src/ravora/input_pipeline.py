@@ -26,9 +26,11 @@ class InputPipeline:
             scope=settings.mode,relationships_enabled=settings.memory_enabled and settings.relationship_enabled)
         self.fixtures=fixtures;self.stop=threading.Event();self.reader=None;self.thread=None
         self.last_source=None
-        self.audience_present = None
         self.audience_size = None
         self.opening_prompt = None
+        self.audience_present = None
+        self.world_topics = None
+        self.series = None
         self.newcomer_wakeup = False
         self._last_viewers = 0
         self.retiring_initiative = None
@@ -86,6 +88,7 @@ class InputPipeline:
 
     def snapshot(self):
         return {'source':self.s.comment_source,'finished':self.source_done,'paused_reason':self.paused_reason,
+                'world_topics':self.world_topics.state if self.world_topics else 'off',
                 'queue':self.inbox.summary(),'provider_requests_attempted':self.inbox.requests_attempted(),'reader':self.reader.snapshot() if self.reader else None,
                 'fixture_page':getattr(self,'fixture_result',None),'memory_worker':self.bridge.controller.memory_worker.snapshot()}
 
@@ -123,16 +126,29 @@ class InputPipeline:
             live = self.s.comment_source in VIEWER_CHAT_SOURCES or (allow_host_input and self.s.comment_source=='developer')
             if (live and allow_initiative and character and self.s.character_initiative_enabled
                     and not self.retiring_initiative):
-                thread = self._take_followup(character)
-                if isinstance(thread, CharacterOpening) and self.opening_prompt:
+                series_beat = (self.series.peek() if self.series and self.audience_size and self.audience_allows_initiative()
+                               and character.max_initiatives == -1 else None)
+                if not series_beat and getattr(self.series,'prepared_only',False):
+                    return {'available':False, 'finished':False}
+                if (not series_beat and (reading := getattr(self.series,'reading',None))
+                        and self.series.clock() >= self.series.article_backoff
+                        and self.series.article_current(reading.article.edition.url)):
+                    return {'available':False, 'finished':False}
+                thread = series_beat or self._take_followup(character)
+                offer = getattr(thread, 'offer', None)
+                if not series_beat and isinstance(thread, CharacterOpening) and self.opening_prompt and not offer:
                     if thread.greeting or character.initiatives == 0 or (character.initiatives % 3 == 1):
                         board = self.opening_prompt()
                         thread = replace(thread, topic=board['category'], angle='', board_question=board['prompt'])
                 if self.inbox.store.can_initiate(thread,self.s.mode):
-                    initiative = Comment('ray-initiative',self.inbox.session,uuid.uuid4().hex,'ray','Ray',
+                    initiative = Comment('ray-initiative',self.inbox.session,offer.message_id if offer and not getattr(thread,'depth',0) else uuid.uuid4().hex,'ray','Ray',
                                          thread.message,time.time())
                     comment = self.inbox.claim_idle_initiative(initiative)
                     if comment:
+                        if series_beat:
+                            self.series.claim(series_beat)
+                        if offer:
+                            self.world_topics.taken.add(offer.revision)
                         self.followup_claim = (initiative.receipt,thread)
                         return {'available':True,'finished':False,'comment':comment}
             held=bool(self.reader and self.reader.status=='held')
@@ -147,8 +163,18 @@ class InputPipeline:
             if viewer.startswith('ray-initiative:'):
                 if not self.followup_claim or self.followup_claim[0] != receipt:
                     raise ValueError('COMMENT_NO_LONGER_AVAILABLE')
+                offer = getattr(self.followup_claim[1], 'offer', None)
+                article = getattr(self.followup_claim[1], 'article_url', '')
+                if (offer and not self.world_topics.current(offer)) or (article and not self.series.article_current(article)):
+                    self.inbox.finish(receipt, 'cancelled', 'topic_expired')
+                    if self.series:
+                        self.series.interrupt()
+                    self.followup_claim = None
+                    raise ValueError('COMMENT_NO_LONGER_AVAILABLE')
                 if not self.audience_allows_initiative():
                     self.inbox.finish(receipt, 'cancelled', 'audience_unavailable')
+                    if self.series:
+                        self.series.interrupt()
                     self.followup_claim = None
                     raise ValueError('COMMENT_NO_LONGER_AVAILABLE')
             self.active_receipt=receipt
@@ -160,10 +186,14 @@ class InputPipeline:
             try:
                 return self._start(self.bridge, receipt, comment, viewer, **options)
             except Exception:
-                self.active_receipt=None
+                if self.series and self.active_followup:
+                    self.series.interrupt()
+                self.active_followup = self.active_receipt = None
                 raise
 
     def _start(self, bridge, receipt, text, viewer, *, prefetched=False, followup=None):
+        if self.series and not followup:
+            self.series.interrupt(keep_reading=True)
         def bind(token):
             if not self.inbox.bind(receipt,token['turn_id'],prefetched=prefetched):
                 raise ValueError('COMMENT_NO_LONGER_AVAILABLE')
@@ -175,10 +205,14 @@ class InputPipeline:
                                   value.get('code'))
                 if kind != 'complete' and self.active_receipt == receipt:
                     self.active_receipt = None
+                    if self.series:
+                        self.series.interrupt(keep_reading=followup is None)
                 if kind == 'error' and value.get('code') in (
                         'PROVIDER_HTTP_401','PROVIDER_HTTP_402','PROVIDER_HTTP_403',
                         'PROVIDER_HTTP_429','LOCAL_MONTHLY_TTS_LIMIT'):
                     self.paused_reason = value['code']
+        if getattr(followup,'offer',None):
+            bridge.controller.grounding_current = self.world_topics.current
         return bridge.begin(text,viewer,on_begin=bind,on_terminal=terminal,
                             **({'followup':followup} if followup else {}))
 
@@ -189,10 +223,16 @@ class InputPipeline:
             return 1.0
         return values[(9*len(values)-1)//10]
 
+    def stop_initiative_tail(self):
+        with self.lock:
+            if self.active_followup is not None and self.bridge.stop_initiative_tail():
+                self.inbox.finish(self.active_receipt, 'cancelled', 'human_input_priority')
+
     def prepare_viewer(self, configure, remaining_seconds=0):
         with self.lock:
+            retiring = self.active_followup is not None and self.bridge.cancel_event.is_set()
             if (self.prepared or not self.active_receipt or self.paused_reason or self.stop.is_set()
-                    or not self.bridge.finished or self.bridge.worker.is_alive()
+                    or not self.bridge.finished or (self.bridge.worker.is_alive() and not retiring)
                     or not self.bridge.fence.current(self.bridge.token)):
                 return
             comment = self.inbox.take(prefer_source='live-host' if self.last_source!='live-host' else None,
@@ -200,7 +240,7 @@ class InputPipeline:
             if comment is None:
                 return
             receipt = comment['receipt']
-            branch = self.bridge.next_studio_turn()
+            branch = self.bridge.next_studio_turn(cancelled_initiative=retiring)
             configure(branch, comment)
             started = time.monotonic()
             try:
@@ -253,6 +293,23 @@ class InputPipeline:
         with self.lock:
             accepted=self.bridge.mark_played(token, program_latency=program_latency)
             if accepted and self.active_receipt:
+                if (self.world_topics and getattr(self.active_followup,'stance','') != 'signal'
+                        and (offer := getattr(self.active_followup, 'offer', None))):
+                    from dataclasses import replace
+                    completed = next((e for e in reversed(self.bridge.events) if e['kind']=='complete'), {})
+                    account = completed.get('metrics', {}).get('world_topic_inquiry', {})
+                    joiner = '' if self.world_topics.opts.language=='ja' else ' '
+                    if getattr(self.active_followup,'listener_card',()):
+                        # mark_played above confirms that this entire reviewed beat finished.
+                        account = {'checked':self.active_followup.lines[:2], 'perspective':self.active_followup.lines[2:]}
+                    self.world_topics.aired.append(replace(offer,aired_language=self.world_topics.opts.language,
+                        aired_check=joiner.join(account.get('checked', ())),
+                        aired_perspective=joiner.join(account.get('perspective', ()))))
+                if self.series:
+                    if self.active_followup:
+                        self.series.finish(self.active_followup)
+                    else:
+                        self.series.interrupt(keep_reading=True)
                 self.inbox.finish(self.active_receipt,'played');self.active_receipt=None
                 self.active_followup=None
                 if self.s.comment_source=='memory-fixture':self._memory_fixture_next()
@@ -260,7 +317,10 @@ class InputPipeline:
 
     def followup_available(self):
         thread = self.active_followup
-        return self.inbox.store.can_initiate(thread,self.s.mode)
+        offer = getattr(thread, 'offer', None)
+        article = getattr(thread, 'article_url', '')
+        return ((not article or self.series.article_current(article)) and
+                (not offer or self.world_topics.current(offer)) and self.inbox.store.can_initiate(thread,self.s.mode))
 
     def check_removed(self):
         with self.lock:
@@ -286,8 +346,10 @@ class InputPipeline:
             if not keep_prepared:
                 self.discard_prepared(reason or 'interrupted')
             retire = (self.active_followup is not None and getattr(self.bridge.controller,'initiative_audio_limit',None) is not None
-                      and reason in ('human_input_priority','host_interrupt') and self.prepared is None
+                      and reason in ('human_input_priority','host_interrupt')
                       and self.retiring_initiative is None and self.bridge.worker and self.bridge.worker.is_alive())
+            if self.series and (self.active_followup or self.followup_claim):
+                self.series.interrupt(keep_reading=reason in ('human_input_priority', 'host_interrupt'))
             self.followup_claim=self.active_followup=None
             self.bridge.cancel()
             if retire:
@@ -298,6 +360,8 @@ class InputPipeline:
 
     def close(self):
         self.stop.set();self.cancel('session_closed')
+        if self.series:
+            self.series.close()
         if self.prepared:
             self.prepared.bridge.worker.join(timeout=self.s.turn_timeout + self.s.timeout + 1)
             self.reap_prepared()

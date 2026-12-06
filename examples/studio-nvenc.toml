@@ -14,6 +14,18 @@ bgm_volume_db = -24.0
 # Optional publishing and mixer settings. Supply local music files to enable BGM.
 [twitch_live]
 video_encoder = "h264_nvenc"
+conversation_series = false
+# Supply absolute paths to your own local workers before enabling the series.
+# conversation_series_ja_socket = "/run/user/1000/reading-ja/voice.sock"
+# conversation_series_ja_lookahead_socket = "/run/user/1000/reading-ja-ahead/voice.sock"
+# conversation_series_en_socket = "/run/user/1000/reading-en/voice.sock"
+# conversation_series_en_lookahead_socket = "/run/user/1000/reading-en-ahead/voice.sock"
+
+[world_topics]
+enabled = false
+article_reading = false
+hours_jst = [9, 21]
+x_monthly_cents = 0
 
 [youtube_live.metadata]
 title = "Live Chat with Ray | {date}"

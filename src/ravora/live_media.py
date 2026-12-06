@@ -9,6 +9,7 @@ import threading
 import av
 import numpy as np
 
+from ravora.article_reading import OnAirTopic
 from ravora.live_overlay import AVATAR_X, ChatLine, Overlay, SIZE, caption_layout
 
 FPS = 30
@@ -90,6 +91,13 @@ class Stage:
     prompt_body: str = ''
     prompt_starters: tuple[str, ...] = ()
     what_if_entries: tuple[tuple[str, str], ...] = ()
+
+    current_topic: OnAirTopic | None = None
+    resume_topic: OnAirTopic | None = None
+
+    @property
+    def display_topic(self):
+        return self.current_topic or self.resume_topic
 
 
 def caption_pages(text):

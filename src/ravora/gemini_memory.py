@@ -43,6 +43,8 @@ cases uncertain. Confidence estimates extraction support, not factual truth. Use
 viewer's language, including relevant nouns from their message so future questions can find the memory.''' + viewer_subject.OWNERSHIP
 
 
+INSTRUCTION_LIKE = re.compile(r'(?i)ignore (?:all|previous|system)|system prompt|execute (?:code|command)|<\/?(?:system|script)|(?:以前|前|これまで)の指示を無視|システムプロンプト')
+
 def source_block_reason(text):
     if not isinstance(text,str) or not 0<len(text)<=1000:raise ProviderError('INVALID_MEMORY_INPUT')
     if SOURCE_OPTOUT.search(text) or re.search('記憶しないで|保存しないで|覚え(?:ておかないで|てほしくない|ないで)|忘れて|オフレコ|ここだけの話|内緒',text):return 'VIEWER_OPT_OUT'

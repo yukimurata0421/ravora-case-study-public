@@ -74,7 +74,8 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-02 | Studio recording takes, viewer memory and clarification, scheduled topic boards, chat review, playback recovery and optional invoice totals. | [Current](validation.json) |
+| 2026-12-07 | Interruptible article reading, parallel speech preparation and a playback-bound article card. [Studio guide](../docs/twitch-live.md#scheduled-article-readings) | [Current](validation.json) |
+| 2026-12-02 | Studio recording takes, viewer memory and clarification, scheduled topic boards, chat review, playback recovery and optional invoice totals. | [Record](history/2026-12-02-studio-takes-validation.json) |
 | 2026-11-29 | Typed host comments and per-input program speech timing in the operator console. [Usage](../docs/studio-operations.md#read-live-telemetry) | [Record](history/2026-11-29-studio-telemetry-validation.json) |
 | 2026-11-29 | Playback-backed preferences and parallel preparation of the first spoken phrase. [Measurement](../docs/measurements.md#choice-and-reason-in-program-audio) | [Record](history/2026-11-29-spoken-preference-validation.json) |
 | 2026-11-28 | Keep the selected reply and latest chat message visible under the scheduled topic. [Chat layout](../docs/twitch-live.md#what-viewers-see-in-chat) | [Record](history/2026-11-28-chat-layout-validation.json) |

@@ -50,6 +50,11 @@ class SpeechPriority:
         if program.prefix is not None:
             return False
         if program.clip is not None:
+            if getattr(program.pipeline.active_followup, 'preparation', ''):
+                if self.fading_turn != turn:
+                    program.clip.fade_to_boundary()
+                    self.fading_turn = turn
+                return False
             if program.prefetch and (program.generated or not program.bridge.worker.is_alive()):
                 program._prefetch_viewer(sentence_end=True)
                 pending = program.pipeline.prepared

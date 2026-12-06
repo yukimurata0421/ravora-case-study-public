@@ -32,4 +32,4 @@ ravora-voice-evaluation = "ravora.voice_evaluation:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ravora = ["stt-model.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]
+ravora = ["stt-model.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "migrations/world_topics/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]

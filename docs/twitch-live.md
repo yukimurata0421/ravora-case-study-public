@@ -11,6 +11,33 @@ The [scheduled broadcast and observation guide](studio-observations.md#scheduled
 
 See [bilingual GPU speech and the k3s player observer](twitch-local-tts.md) for voice setup, fallback settings and observed reply times.
 
+## Scheduled article readings
+
+The scheduled studio can prepare a reviewed article in the language of the slot.
+Enable `world_topics.enabled` and `world_topics.article_reading` in the studio
+TOML, then set `twitch_live.conversation_series` and the preparation socket for
+that language. The [example configuration](../examples/studio-nvenc.toml) keeps
+these options off. The default collection windows start at 09:00 and 21:00 JST.
+Google Trends can run with a zero X budget. X collection requires a bearer token
+and a positive monthly allowance.
+
+Start a dedicated local speech worker for the primary preparation socket. A
+second optional preparation worker can synthesize the next chunk while the first
+is busy. Give each worker its own Unix socket, separate from viewer speech.
+The studio can use the primary worker alone if the second one is unavailable.
+
+The title appears with the first audible chunk. Between articles, the previous
+title stays visible as **Last topic** until the next article is heard. When chat
+interrupts the reading, the stage feed exposes `resume_topic` with the article
+URL and the one-based source sentence for verbatim text. A sentence advances at
+its last encoded chunk. Interrupting it earlier replays it from the beginning;
+a completed sentence resumes at its successor.
+
+From a checkout with the studio extra installed, run
+`python -m unittest discover -s tests -p test_world_topics.py` to exercise the
+stage feed, a delayed speech chunk, comment priority and the resumed audio with
+synthetic inputs.
+
 ## Configure the channel
 
 Install the studio and prepare the private working directory as described in

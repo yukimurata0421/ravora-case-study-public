@@ -1,4 +1,5 @@
 """Sentence-at-a-time speech controller, bounded queues, and local SQLite memory."""
+from concurrent import futures
 from copy import copy
 from dataclasses import replace
 from functools import partial
@@ -78,7 +79,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         if self.window:
             self.window.invalidate()
 
-    def start(self,turn_id,viewer,comment,*,developer_id=None,window_binding=None):
+    def start(self,turn_id,viewer,comment,*,developer_id=None,window_binding=None,usage_session=None):
         """Start a turn and identify the configured developer from its bound input."""
         now=time.time()
         with self.connect() as db:
@@ -89,7 +90,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
             db.execute('''INSERT INTO conversation_turns(id,turn_id,source_event_id,viewer,comment,status,started,state,created_at,usage_session)
                 VALUES(?,?,?,?,?,?,?,?,?,?)''',(turn_id,turn_id,source[0] if source else None,viewer,
                 comment if status=='running' else '',status,dt.datetime.now(dt.timezone.utc).isoformat(),
-                'SELECTING' if status=='running' else 'CANCELLED',now,source[3] if source else None))
+                'SELECTING' if status=='running' else 'CANCELLED',now,source[3] if source else usage_session))
             scope,_,owner=viewer.partition(':')
             platform=owner.partition(':')[0]
             developer_speaker=False
@@ -459,6 +460,7 @@ class SpeechController:
         start=self.clock();wall_start=time.time();deadline=start+self.s.turn_timeout
         initiative=viewer.startswith('ray-initiative:')
         brief = initiative and self.initiative_audio_limit is not None
+        series = followup if brief and getattr(followup, "preparation", "") else None
         live_host = viewer == viewer_key('live-host','host')
         take = studio_take.for_turn(self.store, turn_id) if live_host else None
         character_epoch = None
@@ -940,6 +942,20 @@ class SpeechController:
                 return output
 
             try:
+                if series:
+                    metrics['conversation_series'] = dict(preparation=series.preparation, parent=series.parent,
+                        depth=series.depth, question=series.question, next_question=series.next_question,
+                        listener_card=series.listener_card, observations=series.observations, stance=series.stance,
+                        source=series.offer.fact.citation if series.offer else None)
+                    if getattr(series,'article_url',''):
+                        metrics['conversation_series']['article'] = series.article_citation
+                    metrics['initiative_lines_selected'] = len(series.lines)
+                    for line in series.lines:
+                        if not current():return
+                        output = PublicOutput(line)
+                        publish('character_action',**output.action())
+                        put(output)
+                    return
                 if voices and explicit_unsupported_request(comment):
                     if not current():return
                     speech = voices[fallback]
@@ -1438,7 +1454,15 @@ class SpeechController:
                 if supplemental and isinstance(speech,RecordedReply):
                     speech = voices[metrics['tts_route']['language']]
                 used_voice = speech
-                rendered = None
+                rendered = series.clips[index] if series else None
+                if isinstance(rendered, futures.Future):
+                    # The private reading worker renders the tail while the first chunk plays.
+                    # Only the turn worker waits. A viewer can retire this turn immediately.
+                    while not rendered.done() and current():
+                        futures.wait((rendered,), timeout=.04)
+                    if not current():
+                        break
+                    rendered = rendered.result()
                 cached_failure = None
                 if index==0 and lead_render and sentence==lead_render[0] and speech is lead_render[1]:
                     try:
@@ -1472,8 +1496,9 @@ class SpeechController:
                         if rendered:
                             _,timing,wav,pcm = rendered
                             path.write_bytes(wav)
-                            if 'on_pcm' in options:options['on_pcm'](pcm)
-                            metrics['parallel_lead_used'] = True
+                            if pcm is not None and 'on_pcm' in options:options['on_pcm'](pcm)
+                            if not series:
+                                metrics['parallel_lead_used'] = True
                         elif supplemental and getattr(speech,'local',False):
                             from concurrent.futures import Future
                             from tempfile import TemporaryDirectory
@@ -1544,14 +1569,16 @@ class SpeechController:
                     # Validate each mini-talk segment WAV before publishing.
                     with wave.open(str(path),'rb') as wav:
                         seconds = wav.getnframes()/wav.getframerate()
-                    if seconds > self.initiative_audio_limit:
+                    if seconds > (25 if series else self.initiative_audio_limit):
                         if index == 0:
                             metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
                         break
                     duration = seconds
                 self.store.record_utterance(turn_id,index,sentence,path,duration)
                 if metrics['first_audio_ready_ms'] is None:metrics['first_audio_ready_ms']=round((self.clock()-start)*1000,2)
-                publish('audio',index=index,text=sentence,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
+                opening = {'initiative_has_tail': index + 1 < len(series.lines)} if series else {}
+                caption = timing.get('trend_caption',sentence) if series and series.stance=='signal' else sentence
+                publish('audio',**opening,index=index,text=caption,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
             if cancel.is_set():status='cancelled'
             elif self.clock()>=deadline:raise ProviderError('TURN_DEADLINE')
             elif brief and metrics.get('initiative_hold') and (not reply or (metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG' and metrics['first_audio_ready_ms'] is None)):
@@ -1588,7 +1615,7 @@ class ConversationBridge:
         self.viewer=None;self.events=[];self.cancel_event=threading.Event();self.worker=None;self.token=None;self.claims=set();self.finished=False
 
     def next_studio_turn(self, *, cancelled_initiative=False):
-        """Fork playout state after generation, or after fencing an unheard scheduled opening."""
+        """Fork playout state after generation, or after stopping generation for a scheduled opening."""
         with self.lock:
             retiring = (cancelled_initiative and self.cancel_event.is_set()
                         and self.viewer and self.viewer.startswith('ray-initiative:'))
@@ -1643,6 +1670,20 @@ class ConversationBridge:
             if not self.fence.current(token) or key in self.claims or not ready:return False
             self.controller.store.chunk_claimed(token['turn_id'],index)
             self.claims.add(key);return True
+
+    def stop_initiative_tail(self):
+        """Stop generating more segments while the already claimed clip keeps the floor."""
+        with self.lock:
+            if self.finished or not self.claims or not self.viewer.startswith('ray-initiative:'):
+                return False
+            last = next((event for event in reversed(self.events) if event['kind'] == 'audio'), None)
+            if last and last.get('initiative_has_tail'):
+                self.controller.store.cancel_turn(self.token['turn_id'])
+                self.cancel_event.set()
+                self.finished = True
+                return True
+            return False
+
 
     def cancel(self):
         with self.lock:

@@ -119,6 +119,10 @@ class LiveProgram:
         self.viewer_receipt = None
         self.frame_signal = self.last_signal = self.last_audible_turn = None
         self.on_air_opening = None
+        self.aired_round = deque(maxlen=10)
+        self.aired_round_audio = deque(maxlen=10)
+        self.round_on_air = None
+        self.audible_reading = self.audible_article_topic = None
         self.stage = Stage()
         self.chat_status = {'status': {'youtube': 'waiting_for_live', 'twitch': 'connecting',
                                        'developer': 'host_only'}.get(pipeline.s.comment_source, 'fixture')}
@@ -178,8 +182,9 @@ class LiveProgram:
                 elif not pending.bridge.worker.is_alive() and not any(e['kind']=='complete' for e in pending.bridge.poll(0)['events']):
                     pipeline.discard_prepared('preparation_failed')
             pipeline.reap_prepared()
-        elif (self.token and self.generated and self.last_signal and not self.stopped.is_set()
-              and not self.bridge.worker.is_alive() and not self._host_interrupt()):
+        elif (self.token and self.last_signal and not self.stopped.is_set() and not self._host_interrupt()
+              and ((self.generated and not self.bridge.worker.is_alive())
+                   or (sentence_end and self._interruptible_initiative() and self.bridge.cancel_event.is_set()))):
             # No SQLite polling at the encoder cadence. Recheck when the viewer queue changes.
             revision = pipeline.inbox.display_revision
             if self.prefetch_revision != revision:
@@ -555,6 +560,20 @@ class LiveProgram:
                     'prompt_starters': board['starters'],
                     'what_if_entries': board['entries'],
                 }
+            opening = getattr(self.pipeline, 'active_followup', None)
+            topic = getattr(opening, 'current_topic', None)
+            if topic and self.frame_signal:
+                extra['current_topic'] = topic
+            elif self.audible_article_topic and not self.slot_draining and stage.speaker != 'Host':
+                if self.viewer_receipt and selected >= 0:
+                    bookmark = self.pipeline.series.resume_topic(self.audible_reading) if self.pipeline.series else None
+                    if bookmark:
+                        extra['resume_topic'] = bookmark
+                    elif not self.frame_signal:
+                        extra['current_topic'] = self.audible_article_topic
+                elif not self.frame_signal:
+                    # A silent frame has no new subject, even after the last sentence.
+                    extra['current_topic'] = self.audible_article_topic
             return replace(stage, chat=self.chat, selected=selected, previous=previous, caption_font=caption_font,
                            host_caption=self.host_caption, replying=bool(self.last_spoken),
                            thinking=bool(self.token and not stage.speaker and not self.last_spoken),
@@ -645,6 +664,8 @@ class LiveProgram:
             human = (not self._quiet_for_followup(during_playback=not self.initiative_waiting)
                      or (changed and inbox.human_waiting()))
             if self.speech_policy:
+                if human and self.clip and self.last_signal is not None and not self.generated:
+                    self.pipeline.stop_initiative_tail()
                 human = self.speech_policy.yield_initiative(self, human)
             if human or (self.last_signal is None and not self.pipeline.audience_allows_initiative()):
                 keep = bool(human and self.speech_policy and self.speech_policy.prepared_viewer(self))
@@ -653,6 +674,7 @@ class LiveProgram:
                 self.next_check = 0
                 return Stage(), SILENCE
         if (self.initiative_waiting and self.speech_policy and self.audio
+                and 'initiative_has_tail' not in self.audio[0]
                 and (not self.generated or self.bridge.worker.is_alive())):
             # A short opening becomes audible only when its single WAV is accepted
             # and the speech worker is free to start a viewer reply on the next frame.
@@ -692,6 +714,7 @@ class LiveProgram:
                                        self.last_signal[0] if self.last_signal else None,RATE):
                     return Stage(), SILENCE
             if self.bridge.claim(self.token, index):
+                clip.chunk_index = index
                 if extension:
                     extension.current_chunk = index
                 self.clip = clip
@@ -726,6 +749,7 @@ class LiveProgram:
             return Stage(self.clip.speaker, caption, expression, motion,
                          highlight=self.clip.highlight, mouth=self.clip.mouth, caption_font=self.clip.caption_font), pcm
         if self.generated and not self.bridge.worker.is_alive():
+            opening = self.pipeline.active_followup
             played = self.pipeline.played(self.token, program_latency=self.latency)
             if played:
                 self.completed += 1
@@ -738,6 +762,8 @@ class LiveProgram:
                 self.failed += 1
                 self.last_error = 'PLAYOUT_ACK_REJECTED'
             self._end(played=played)
+            if played and getattr(opening, 'article_url', ''):
+                self.next_check = 0
             return Stage(), SILENCE
         return Stage(expression=expression, motion=motion), SILENCE
 
@@ -749,6 +775,7 @@ class LiveProgram:
                     'turns_failed': self.failed, 'last_error': self.last_error,
                     'conversation_paused': self.pipeline.paused_reason,
                     'chat': reader.snapshot() if reader else self.chat_status,
+                    'world_topics': self.pipeline.world_topics.status() if getattr(self.pipeline,'world_topics',None) else None,
                     'reply_mode': self.pipeline.s.mode, 'interrupt_initiatives': self.interrupt_initiatives,
                     'speech_policy_generation': self.policy_generation,
                     'monitor_reset': self.monitor_reset,
@@ -765,14 +792,51 @@ class LiveProgram:
     def encoded(self, stage):
         with self.lock:
             if stage.speaker == 'Host':
+                self.round_on_air = None
                 self.on_air_opening = None
             if self.prefix and self.clip and stage.speaker == 'Ray':
                 self.latency['prefix_frames'] += 1
+            beat = getattr(self.pipeline,'active_followup',None)
+            if (self.frame_signal and getattr(beat, 'article_url', '') and self.pipeline.series.active is beat
+                    and self.pipeline.series.reading is not None):
+                self.audible_reading = self.pipeline.series.reading
+                self.audible_article_topic = beat.current_topic
+            elif stage.speaker == 'Host' or (self.frame_signal and (not self.viewer_receipt or not stage.resume_topic)):
+                self.audible_reading = self.audible_article_topic = None
+            if (getattr(beat,'article_url','') and stage.speaker=='Ray' and self.clip and self.clip.done
+                    and self.clip.position >= len(self.clip.pcm) and (self.last_signal or self.frame_signal)
+                    and getattr(self.clip,'chunk_index',None) == len(beat.lines)-1
+                    and ''.join(''.join(self.clip.pages).split()) == ''.join(beat.lines[-1].split())):
+                if self.pipeline.series.article_written(beat) and self.token:
+                    self.audible_article_topic = replace(beat.current_topic, phase='finished', sentence=0, focus='')
+                    self.audible_reading = None
+            if (getattr(beat,'stance','') and stage.speaker=='Ray' and self.clip and self.clip.done
+                    and self.clip.position >= len(self.clip.pcm) and (self.last_signal or self.frame_signal)):
+                compact = ''.join(''.join(self.clip.pages).split())
+                previous = self.aired_round[-1] if self.aired_round else None
+                if compact == ''.join((getattr(beat,'local_caption','') or beat.lines[0]).split()):
+                    self.round_on_air = beat.offer
+                    if not previous or previous[0] != beat.offer.revision:
+                        self.aired_round.append((beat.offer.revision,beat.offer.fact.title,beat.lines[0],1))
+                        if beat.clips:
+                            self.aired_round_audio.append((beat.offer.revision,beat.lines[0],self.initiative_language,beat.clips[0]))
+                elif (previous and previous[0]==beat.offer.revision and previous[3]==1
+                      and compact==''.join(beat.lines[1].split())):
+                    self.aired_round[-1] = (*previous[:3],2)
             if self.frame_signal and self.token:
                 first, end = self.frame_signal
                 stamp = time.time()
                 opening = self.pipeline.active_followup
-                if isinstance(opening, CharacterOpening) and not opening.greeting and stage.caption:
+                if not getattr(opening, 'stance', ''):
+                    self.round_on_air = None
+                if getattr(opening, 'stance', '') == 'signal':
+                    # Discovery-only names remain local to playout.
+                    self.on_air_opening = None
+                elif getattr(opening, 'preparation', ''):
+                    words = stage.caption[:max(0,stage.highlight[0])].strip()
+                    if words:
+                        self.on_air_opening = (time.monotonic(), words[:180])
+                elif isinstance(opening, CharacterOpening) and not opening.greeting and stage.caption:
                     # Only the currently aired caption page can supply a public topic.
                     self.on_air_opening = (time.monotonic(), stage.caption[:180])
                 else:

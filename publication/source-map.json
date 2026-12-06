@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Studio recording takes, source-bound viewer clarification, scheduled topic boards, chat review, public-playback checks and monthly aggregate billing.",
+  "source_state": "Scheduled article preparation, grounded topic selection, playback-bound article cards and interruptible local speech.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-12-02T08:24:57+09:00",
+  "updated_at_jst": "2026-12-07T00:38:20+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -247,11 +247,10 @@
     },
     {
       "path": "docs/twitch-live.md",
-      "kind": "adapted",
-      "source": "docs/twitch-live.md",
-      "source_sha256": "b85315deeb71e1045b7e6a61bf299337356393e9f7ffb69a058afe8652f4bc3f",
-      "sha256": "b0b2b502db1eb2f2c187c993cee7891d563380feb2a735727cc4b8e9e5716cf1",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "d70980852711e34732d8e9f566a8b84c289f54f615ade6e3270c61b052837a9b",
+      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
     },
     {
       "path": "docs/twitch-local-tts.md",
@@ -334,8 +333,8 @@
       "path": "examples/studio-nvenc.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "0086c403c679db0df07c20e7c1a10f5fb7c5d35b7f30551a01c2fef784f1f645",
-      "note": "Portable encoding, audio and event metadata example."
+      "sha256": "e0d5caa5321ae2aac0d46ebcb137915ccaeb152eaa112a712c619739bf41250d",
+      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
     },
     {
       "path": "examples/systemd/ray-kanon-tts.service",
@@ -441,8 +440,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "96bf028e9de663a0cbacbefc089bca674ef3b953c7d8ff5fbf4592c54b261c28",
-      "note": "Public guide, package regression or preserved validation record."
+      "sha256": "93aceb7dde7e51d8d3deca6c503f5eef58ddd8ab68ba34af34acc26cbf29dda6",
+      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -644,6 +643,13 @@
       "sha256": "4fe121acc3f9ee438115e025dce646615d734d41944747cb1e9a9c807c13ede7"
     },
     {
+      "path": "publication/history/2026-12-02-studio-takes-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "44b1796c4c18d1e70aff76d4033630c63a95fe4f1c67e856d16ca081cf121390",
+      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -662,8 +668,8 @@
       "path": "pyproject.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "c6f18309d0c87b5a17118b34e53dec332a323e8b4f3af29b553362779c2ee9bf",
-      "note": "Explicit HTTP dependency for the optional live-studio extra."
+      "sha256": "217f8af6255d237a63148c6b3dab4fae8588380386bdc9a77f9b0abcbcfe2205",
+      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
     },
     {
       "path": "scripts/Start-RayLive.ps1",
@@ -844,6 +850,14 @@
       "note": "Public studio conversation, memory, playout or scheduled channel behavior."
     },
     {
+      "path": "src/ravora/article_reading.py",
+      "kind": "adapted",
+      "source": "src/ravora/article_reading.py",
+      "source_sha256": "afb318dea190272b48ad17ec5c249dd56109dae5abd507671330cb8a104e6cd5",
+      "sha256": "f37ef28817267c2430dfe9123e06627a65eea892ba5b8d2edd80a826b3f6b01d",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "src/ravora/budget_status.py",
       "kind": "adapted",
       "source": "src/ravora/budget_status.py",
@@ -894,9 +908,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "0150a9e23c72462e277a55e04ffcf4364d77d3041ef13418323a6bd07474ee81",
-      "sha256": "4aad16333f508e82f931c110383e459b5754bf27d4ab77c2e6ee9b35137def01",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "99010d10e1e577577427404beb9c970b3b8cdfb69da88abe256c29162e7c6c2a",
+      "sha256": "dec89555a34ff17c4bdcb262afaddb0a28314c9032eadcb91a74c48f6395edc7",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -907,12 +921,36 @@
       "note": "Portable conversation studio, playback, observation or configuration."
     },
     {
+      "path": "src/ravora/conversation_grounding.py",
+      "kind": "copied",
+      "source": "src/ravora/conversation_grounding.py",
+      "source_sha256": "f5de55f57ff4981551b108a6fd0e5d02881839d2715689fe3fbd49cf8bb02416",
+      "sha256": "f5de55f57ff4981551b108a6fd0e5d02881839d2715689fe3fbd49cf8bb02416",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/conversation_series.py",
+      "kind": "adapted",
+      "source": "src/ravora/conversation_series.py",
+      "source_sha256": "57972b60a74c763ab60bf1473ad19abc96754e79c5d09b99913e77719cdd1301",
+      "sha256": "b6951046017abb95adf6a550d04c79ad8b74c26d49097685792f70312e9d2073",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/culture_evidence.py",
+      "kind": "copied",
+      "source": "src/ravora/culture_evidence.py",
+      "source_sha256": "aee4b716ea486480fc3497c321fdcc06158186285ef56848f330ca8a76558d89",
+      "sha256": "aee4b716ea486480fc3497c321fdcc06158186285ef56848f330ca8a76558d89",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "src/ravora/database.py",
-      "sha256": "56f0c37ccfdb7876fe9e408db3fd7544388e696e8944919e7c5aa7bc2354ce7d",
-      "note": "Locate schema resources inside the installable package.",
+      "kind": "adapted",
       "source": "src/ravora/database.py",
-      "source_sha256": "86eb8439a7b77afb4d796e69cf399955c339c569fae0f7fc2843f12d5ea29dd0",
-      "kind": "adapted"
+      "source_sha256": "01e756df5fdc11cb802c9ac5306966b190f4bef2126dbb01b2c31d5a65b65829",
+      "sha256": "3efd406b90518fbae088ad680af00d30bdaf9fb75adb298b63bb9da2667b44d7",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/dell_microphone.py",
@@ -979,12 +1017,20 @@
       "note": "Arm shutdown handling before reporting the local console ready."
     },
     {
-      "path": "src/ravora/gemini_memory.py",
+      "path": "src/ravora/fixture_evidence.py",
       "kind": "copied",
+      "source": "src/ravora/fixture_evidence.py",
+      "source_sha256": "56d8622d9a4c1c81f5cdc7682e2141dbff716811ccaacea942756a0007ed98d8",
+      "sha256": "56d8622d9a4c1c81f5cdc7682e2141dbff716811ccaacea942756a0007ed98d8",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/gemini_memory.py",
+      "kind": "adapted",
       "source": "src/ravora/gemini_memory.py",
-      "source_sha256": "2c2976693f20ac7d1db8927d06a528f8b40b5173c9f99833d0ac7ba4cab98716",
-      "sha256": "2c2976693f20ac7d1db8927d06a528f8b40b5173c9f99833d0ac7ba4cab98716",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "10dce37e4ba7b4ce092ad47bdf6d4542c563b26a09a130eb82ba9375965a31a1",
+      "sha256": "0e42d235aa1ea8faace24ced512e6ad23759874fe1670aec95b841259345aa4d",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/host_text.py",
@@ -998,9 +1044,9 @@
       "path": "src/ravora/input_pipeline.py",
       "kind": "adapted",
       "source": "src/ravora/input_pipeline.py",
-      "source_sha256": "578862e76940929ce8a3fa631545f6d8084e81c8b07a59aa31e29e006701ba71",
-      "sha256": "897b09eba9f50156c3e7072184fd2560e8b7812bb0a94757ac98b488296d3214",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "1a79f8d84d9d35d512a6833177d78953e5882a14f4f2cab588336165d3a96cfd",
+      "sha256": "9595c8a30a77c1c58a68b5c768f3b5ba5c16ba497415416a90dd64f5db98012e",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/input_records.py",
@@ -1070,9 +1116,9 @@
       "path": "src/ravora/live_media.py",
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
-      "source_sha256": "da5f3b5b9309ca4ab4a015e9d73368385bbf5153097ce61a8e475445f0cb69a0",
-      "sha256": "edc708f35607a0b4115445bb743b9ed785a26b00240644a733c6e2fde9e81049",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "45c42edb20524ce34817d0bbdbc652d4b3457a246b7340120c2a0bc0e5ac4181",
+      "sha256": "fdf945ccc3b53fc552427ae3e8fdfe80ac58a4b4a261af75c94131f652f987fa",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1094,17 +1140,17 @@
       "path": "src/ravora/live_overlay.py",
       "kind": "adapted",
       "source": "src/ravora/live_overlay.py",
-      "sha256": "e94931e01a1e16058f673575e8fa2a2044353415254d01f24af2acf389d3ffc9",
-      "source_sha256": "ab826c6267dd1789593352af553c5a92b9d0831c2af7462f55405e5d8535fca3",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "a5cc0d97f170062b8a30b3f5cb1c1a84fbf70f1f0dfe2338d973413567b4d14a",
+      "sha256": "2b9c40814340f2949e22c1a13e63b35265631e33824e942d2ff2d7440c1d732c",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "d359146ff3463d24486b403a89b37c60a51fc3cb14c37006f9bc3d0ea885f794",
-      "sha256": "fa646e34d4575c949f0d3a0f6b9927c71d70c6c092482996d0442d46aeda27f7",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "9763150e00bf7dff88332c7a8089901fecf17b41525a70898914dbbd88faf6ba",
+      "sha256": "c003d771d6a6126cc777a8943f10be4036f819b49aa57cd06f2d7b79dd0ced93",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -1483,6 +1529,30 @@
       "sha256": "4f6408b53582e663d4f8372253a838f83f0c8b215ad3b41208571cf9c32d924b"
     },
     {
+      "path": "src/ravora/migrations/world_topics/001_topics.sql",
+      "kind": "copied",
+      "source": "migrations/world_topics/001_topics.sql",
+      "source_sha256": "3361b78c0abac305ca49f6f90d176c38f346ca2610ae7c57aa979d62e6aaada7",
+      "sha256": "3361b78c0abac305ca49f6f90d176c38f346ca2610ae7c57aa979d62e6aaada7",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/news_evidence.py",
+      "kind": "copied",
+      "source": "src/ravora/news_evidence.py",
+      "source_sha256": "13a62d6f8038e7572c53d7811fc1a1b9351a2e193bc75138d7264fbcd237c6c8",
+      "sha256": "13a62d6f8038e7572c53d7811fc1a1b9351a2e193bc75138d7264fbcd237c6c8",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/news_followup.py",
+      "kind": "copied",
+      "source": "src/ravora/news_followup.py",
+      "source_sha256": "e6533f2a64b00e55642a523df9eeae4427de9dd53771bb32b20f454ff2b24005",
+      "sha256": "e6533f2a64b00e55642a523df9eeae4427de9dd53771bb32b20f454ff2b24005",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "src/ravora/observation_site.py",
       "kind": "adapted",
       "source": "observation-site/scripts/collect_ray_public.py",
@@ -1542,9 +1612,9 @@
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "f7671c7a12362d299954dc8bd59e913df486c6f70b513efdcdbbfbb1e5b63b5d",
-      "sha256": "06f519758c03ae1eabdfa1f8d0cd8fcd1d9fb0705c7770e7e9eebead11104fba",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "a89db7146617c9823e2ff76c3754f5a9e210e9e69c5ee763ec65030e783bef3c",
+      "sha256": "598e232f2b67f5dc772f93dbc7568f310673ba4ef158ee00f4199410ba55bab7",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -1708,9 +1778,9 @@
       "path": "src/ravora/speech_priority.py",
       "kind": "adapted",
       "source": "src/ravora/speech_priority.py",
-      "source_sha256": "61f81d345039c72278b22ce62f15a9d91d04efb8501dc77098dfc6c60a251cd2",
-      "sha256": "a09f0216097de6404dbfd0087021768692eec34edbcb90913b92a1d9483a7bbe",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "a2b220a8b7b17230dc21834bf09e532f655594443801635499bb943772fcd29b",
+      "sha256": "d1917cdb6c0f534c4aef22904aba24568a3f036efcb2515914c2628bc92981b0",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/spoken_language.py",
@@ -1815,6 +1885,22 @@
       "source_sha256": "cb3cecad5de2190f5ccf2982f4368d9d701f07916560ce4ef6784c54c2e1d986",
       "kind": "copied",
       "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+    },
+    {
+      "path": "src/ravora/topic_inquiry.py",
+      "kind": "copied",
+      "source": "src/ravora/topic_inquiry.py",
+      "source_sha256": "41cc3ec0c97f3d12981bede07f4be78162d395588f308d2b7de553f7800cc8b1",
+      "sha256": "41cc3ec0c97f3d12981bede07f4be78162d395588f308d2b7de553f7800cc8b1",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/trend_round.py",
+      "kind": "copied",
+      "source": "src/ravora/trend_round.py",
+      "source_sha256": "7970a0e4466b68cebcde30b9144122d24c78f3f63bc52f4bf96a794d13065c2a",
+      "sha256": "7970a0e4466b68cebcde30b9144122d24c78f3f63bc52f4bf96a794d13065c2a",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/twitch_ack.py",
@@ -1952,11 +2038,11 @@
     },
     {
       "path": "src/ravora/twitch_voice.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/twitch_voice.py",
-      "source_sha256": "f7fe08b9166da633551ad8cf00ff1ea17dfc5b0df35456975c4bcbe326ef024c",
-      "sha256": "f7fe08b9166da633551ad8cf00ff1ea17dfc5b0df35456975c4bcbe326ef024c",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "fcb2f5ae016c81c89616c8d49ed5b2b11246ad469bbcb8d2dd10e347ddb5cce5",
+      "sha256": "d90a976b0c0b6b38434959d7cfb8144a2296f778eeb3c98ec121d6294a88f626",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/twitch_welcome.py",
@@ -2255,6 +2341,30 @@
       "sha256": "fe93668cc224c9b26f3d5894f5001ddd5fb309a4c6728325da9dcb9b79d7b48d"
     },
     {
+      "path": "src/ravora/world_report.py",
+      "kind": "copied",
+      "source": "src/ravora/world_report.py",
+      "source_sha256": "b0d49a1fb7da8538a35d836b24e0a73fa02de969cc4ef8f819589553eed7961c",
+      "sha256": "b0d49a1fb7da8538a35d836b24e0a73fa02de969cc4ef8f819589553eed7961c",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/world_sources.py",
+      "kind": "copied",
+      "source": "src/ravora/world_sources.py",
+      "source_sha256": "65bacc03f24d53733a5cc033c4172153a43cdd1f1aa0578338419e365a22b884",
+      "sha256": "65bacc03f24d53733a5cc033c4172153a43cdd1f1aa0578338419e365a22b884",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/world_topics.py",
+      "kind": "adapted",
+      "source": "src/ravora/world_topics.py",
+      "source_sha256": "0f81efc84192b518f31d8b5a06785d78378b7f1c193586d820504fc6357e3d73",
+      "sha256": "6246269d890384cdbcc98ed4a54d8e4e727d903ac081445bdc65066065c8b7e0",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "src/ravora/youtube.py",
       "kind": "copied",
       "source": "src/ravora/youtube.py",
@@ -2282,9 +2392,9 @@
       "path": "src/ravora/youtube_live.py",
       "kind": "adapted",
       "source": "scripts/youtube_live.py",
-      "source_sha256": "6d3e0b4a5cfaa05b58778a2b579de2913f664fdacefcfde3f5c8770ff5723867",
-      "sha256": "858addee58d975fa888f3eca244d0babe62544104b1a024be1ab7d6e8629258b",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "4d47c829a7fe7d2ff259fc3cba0a5f40c08384278b15d4e0e43c6f6a439a4504",
+      "sha256": "449dfabfbf790862210d0b83885f57732c7266fba3c2fa08a7f08fe21700d6ec",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "src/ravora/youtube_proto/__init__.py",
@@ -2350,6 +2460,14 @@
       "kind": "adapted"
     },
     {
+      "path": "tests/test_article_reading.py",
+      "kind": "copied",
+      "source": "tests/test_article_reading.py",
+      "source_sha256": "12d6ec356c86892ebc64c022e5e1dbeffd2678de98ae1a6503b9c12eef217691",
+      "sha256": "12d6ec356c86892ebc64c022e5e1dbeffd2678de98ae1a6503b9c12eef217691",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "tests/test_avatar_geometry.py",
       "kind": "adapted",
       "source": "tests/test_pngtuber.py",
@@ -2394,6 +2512,22 @@
       "source": "case-study",
       "sha256": "59fdaa1a70102bc73225370250711fcc89253da26607b8c9718755dfb1e760a0",
       "note": "Historical fixtures use their own schema before forward migration."
+    },
+    {
+      "path": "tests/test_conversation_series.py",
+      "kind": "adapted",
+      "source": "tests/test_conversation_series.py",
+      "source_sha256": "716696304167084f7e100c732d176dbc6db77c78181cd965d321539567de9e38",
+      "sha256": "db968ca987e1b296313d05595717bea6e6bcbf14ff579bc7586f9384da1f6e93",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "tests/test_culture_evidence.py",
+      "kind": "copied",
+      "source": "tests/test_culture_evidence.py",
+      "source_sha256": "6ac888724520a58532efe38b1cdd0efd984c6c97e74553c8532ae834410583a2",
+      "sha256": "6ac888724520a58532efe38b1cdd0efd984c6c97e74553c8532ae834410583a2",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "tests/test_database.py",
@@ -2442,6 +2576,14 @@
       "sha256": "48e3519aee4990b573575a2b18b0d8df718aecc0ae5050a6bfc0172ba60f43d0",
       "source_sha256": "ec45a2d8ae14e4bff2718f73a89ee92056c36b202a385b455d3dfa45e4e193b8",
       "note": "Studio runtime or synthetic regression port from the development snapshot."
+    },
+    {
+      "path": "tests/test_fixture_evidence.py",
+      "kind": "adapted",
+      "source": "tests/test_fixture_evidence.py",
+      "source_sha256": "20234f797b1f18fd6be8c13224037aa3a9862c9ec50cc44d3352388e3c5a341a",
+      "sha256": "6f2cea8bf349a7bf635a4b275dffb1f908d22de21c1ff9e221d8369f54b6a91a",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "tests/test_gemini_memory.py",
@@ -2497,6 +2639,22 @@
       "source_sha256": "f69ee8b854fc3b2d9cd30a6d6c3a5c8dce5b482d3255676e84b0333ec03ef61b",
       "sha256": "0ff2410187a86028ef3d653de33aac9b27e1e6b30a01cbf1b89b1fa7da515098",
       "note": "Adapted to the public package, its asset bindings or its synthetic test fixtures."
+    },
+    {
+      "path": "tests/test_news_evidence.py",
+      "kind": "copied",
+      "source": "tests/test_news_evidence.py",
+      "source_sha256": "f9a71fc7d4c51e7db36cf22e9bf6a44b56d9194d991159463cf586937854dc1e",
+      "sha256": "f9a71fc7d4c51e7db36cf22e9bf6a44b56d9194d991159463cf586937854dc1e",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "tests/test_news_followup.py",
+      "kind": "adapted",
+      "source": "tests/test_news_followup.py",
+      "source_sha256": "5642d5bdbcab0506261758d4c7f688423996c68bba88ba3a39d1fd3ddb4cc5e1",
+      "sha256": "24ba5e530ced70f5a6348d67c236406773ce5447179fa38ed5cfc36a761459b8",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "tests/test_observation_site.py",
@@ -2680,6 +2838,14 @@
       "note": "Authenticated studio text input and session-scoped timing, with synthetic regression coverage."
     },
     {
+      "path": "tests/test_trend_round.py",
+      "kind": "adapted",
+      "source": "tests/test_trend_round.py",
+      "source_sha256": "86403ef5fb87f6c79840c5fe0964f10059fb1e772ba94cfefe30b99064e4331b",
+      "sha256": "0ef3e307564311c61618e64491cf04ab88037ac758b2d89037abfccf06827b77",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
       "path": "tests/test_twitch_audience_idle.py",
       "kind": "adapted",
       "source": "tests/test_twitch_audience_idle.py",
@@ -2838,6 +3004,14 @@
       "note": "Portable evaluation port with package-local assets, English review controls, and synthetic validation.",
       "sha256": "ea980dd16732a18f4d68ce60c372bc04c0254dfd9e35ac5187d3f56f734e7838",
       "source_sha256": "3895b649e86e9e68139e37f48d91324037fbbe9ba8a50b14fdb159ea6ceb468e"
+    },
+    {
+      "path": "tests/test_world_topics.py",
+      "kind": "adapted",
+      "source": "tests/test_world_topics.py",
+      "source_sha256": "6a9168b6e4fd57322f3f81a6ea5adb600975e6035e8587fca9ed11d0790d9ce2",
+      "sha256": "a3f7ce06079900b7fbf3fe096da14ab43da0a2e4eb0c19826eeabb7b8633884f",
+      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
       "path": "tests/test_youtube_broadcast.py",
