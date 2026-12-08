@@ -1,27 +1,27 @@
 {
-  "status": "PASS_PUBLIC_ARTICLE_PLAYOUT_PORT",
-  "validated_at_jst": "2026-12-07T00:42:25+09:00",
-  "scope": "Checkout and installed wheel exercised with synthetic data, isolated sockets and offline local providers. Stage output and program audio are checked at the encoder boundary.",
+  "status": "PASS_PUBLIC_ENGLISH_TREND_FEATURES",
+  "validated_at_jst": "2026-12-08T09:31:33+09:00",
+  "scope": "Offline checkout and installed wheel tests use synthetic publisher records, editorial responses and local audio. The English integration test drives the encoder acknowledgement callback and checks that only the final written unit completes a topic.",
   "checks": {
     "python_version": "3.14.4",
     "checkout_with_media": {
-      "discovered": 821,
-      "passed": 820,
+      "discovered": 843,
+      "passed": 842,
       "skipped": 1,
       "errors": 0,
       "failures": 0
     },
     "installed_wheel_with_media": {
-      "discovered": 821,
-      "passed": 820,
+      "discovered": 843,
+      "passed": 842,
       "skipped": 1,
       "errors": 0,
       "failures": 0
     },
     "topic_suite_without_optional_dependencies": {
-      "discovered": 100,
-      "passed": 95,
-      "skipped": 5,
+      "discovered": 87,
+      "passed": 84,
+      "skipped": 3,
       "errors": 0,
       "failures": 0
     },
@@ -29,10 +29,10 @@
     "installed_cli_replays_passed": [
       "replay"
     ],
-    "wheel_payload_entries_matched_against_source_and_install": 200,
-    "wheel_sha256": "86a4c6dcc922718c225f27d60b3f8a493dbefeeca030d9e0b7906827dee8a02c",
-    "allowlisted_files": 392,
-    "file_digests_verified": 390,
+    "wheel_payload_entries_matched_against_source_and_install": 202,
+    "wheel_sha256": "0c024368ca10766b31b3af1a50a6157e305475b80891523141560a1ba087fc99",
+    "allowlisted_files": 397,
+    "file_digests_verified": 395,
     "unexpected_files": 0,
     "broken_local_links": 0,
     "private_defaults_found": 0,
@@ -41,5 +41,5 @@
   "included_private_databases_or_recordings": false,
   "new_inference_api_calls": 0,
   "new_live_broadcast": false,
-  "earlier_validation_preserved": "publication/history/2026-12-02-studio-takes-validation.json"
+  "earlier_validation_preserved": "publication/history/2026-12-07-article-playout-validation.json"
 }

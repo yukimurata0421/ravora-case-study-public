@@ -66,6 +66,13 @@ class Options:
     round_size: int = 0
     read_unverified_names: bool = False
     article_reading: bool = False
+    in_depth_en: bool = False
+    slot_topic_goal: int = 10
+
+    @property
+    def english_x_features(self):
+        return self.article_reading and self.in_depth_en and self.language == 'en' and self.x_region == 'US'
+
 
 
 def options(config, slot, env_file):
@@ -87,7 +94,13 @@ def options(config, slot, env_file):
     read_articles = config.get('article_reading', False)
     if type(read_articles) is not bool:
         raise ValueError('topic_article_reading')
-    return Options(lang, region, x_region, budget*10_000, token,size,read_names,read_articles)
+    in_depth = config.get('in_depth_en', False)
+    goal = config.get('slot_topic_goal', 10)
+    if type(in_depth) is not bool or type(goal) is not int or not 1 <= goal <= 50:
+        raise ValueError('topic_feature_configuration')
+    if in_depth and lang == 'en' and (not read_articles or x_region != 'US'):
+        raise ValueError('topic_feature_requires_us_x_and_articles')
+    return Options(lang, region, x_region, budget*10_000, token,size,read_names,read_articles,in_depth,goal)
 
 
 def month_of(now):
@@ -211,6 +224,11 @@ class WorldTopics:
         from ravora.article_reading import ArticleLibrary
         self.article_library = ArticleLibrary()
         self.articles = ()
+        self.completed_topics = frozenset()
+        self.feature_decisions = {}
+        if opts.english_x_features:
+            from ravora.english_trend_features import Index
+            self.english_index = Index()
         self.sky_bulletins = ()
         self.sky_refresh = 0
         self.background_articles = {}
@@ -243,6 +261,10 @@ class WorldTopics:
                 db.execute('INSERT OR IGNORE INTO sessions VALUES(?,?,?,?,?)',
                            (self.session,self.slot.start,self.opts.language,self.opts.google_region,self.opts.budget))
                 # Only observations and negative lookup caches expire. Costs and on-air receipts survive.
+                if self.opts.english_x_features:
+                    self.completed_topics = frozenset(key for key, in db.execute(
+                        'SELECT topic_key FROM feature_completions WHERE slot=? AND language=?',
+                        (self.slot.start,self.opts.language)))
                 cutoff = self.clock()-86400
                 db.execute('DELETE FROM signals WHERE poll IN (SELECT id FROM polls WHERE started<?)',(cutoff,))
                 db.execute('DELETE FROM details WHERE checked<?',(cutoff,))
@@ -377,7 +399,7 @@ class WorldTopics:
                                        "ORDER BY started DESC,id DESC LIMIT 1",(self.opts.google_region,)).fetchone() if self.opts.article_reading else None
             latest_x = db.execute("SELECT id FROM polls WHERE source='x' AND region=? AND outcome='ok' "
                                   "AND started BETWEEN ? AND ? ORDER BY started DESC,id DESC LIMIT 1",
-                                  (self.opts.x_region,now-MAX_SIGNAL_AGE,now)).fetchone() if self.opts.round_size else None
+                                  (self.opts.x_region,now-MAX_SIGNAL_AGE,now)).fetchone() if self.opts.round_size or self.opts.english_x_features else None
             grouped = {}
             held = set()
             links = {}
@@ -386,7 +408,7 @@ class WorldTopics:
                     links.setdefault(term, json.loads(refs))
                 if safety_hold:
                     held.add(term)
-                if self.opts.round_size and src=='x' and latest_x != (ticket,):
+                if (self.opts.round_size or self.opts.english_x_features) and src=='x' and latest_x != (ticket,):
                     continue
                 item = grouped.setdefault(term,{})
                 item.setdefault(src,(name,rank,seen,pub,ticket))
@@ -396,6 +418,14 @@ class WorldTopics:
         def family(term):
             return sources.PROJECT_KEYS.get(term) or sources.ENTITIES.get(term) or term
         vetoes = {family(term) for term in held}
+        if self.opts.english_x_features:
+            rows = sorted((v['x'] for v in grouped.values() if 'x' in v),key=lambda row:row[1])
+            blocked = held | {term for term in grouped if family(term) in vetoes}
+            articles, self.feature_decisions, health = self.english_index.select(
+                rows[:50], blocked, self.get, now, self.slot.end, research and self.active())
+            self.source_health.update(health)
+            self.articles = articles
+            return
         grouped = {k:v for k,v in grouped.items() if family(k) not in vetoes}
         if self.opts.article_reading and research:
             signals = [(row[0], links.get(term, ()), min(row[3]+MAX_SIGNAL_AGE,self.slot.end))
@@ -651,6 +681,12 @@ class WorldTopics:
                 by_revision[offer.revision] = offer
         return tuple(by_revision.values())
 
+    def complete_feature(self, article):
+        with self.store.connect() as db:
+            db.execute('INSERT OR IGNORE INTO feature_completions VALUES(?,?,?)',
+                       (self.slot.start,self.opts.language,article.topic_key))
+        self.completed_topics = self.completed_topics | {article.topic_key}
+
     def status(self):
         current = {c.revision for c in self.snapshot if self.current(c)}
         status = dict(state=self.state,sources=self.source_health,eligible=len(current-self.taken))
@@ -659,6 +695,10 @@ class WorldTopics:
             status['readable_articles'] = sum(a.expires > now for a in self.articles)
             status['unread_articles'] = sum(a.expires > now and a.edition.url not in self.unavailable_readings
                                             for a in self.articles)
+        if self.opts.english_x_features:
+            status.update(topic_goal=self.opts.slot_topic_goal,completed_topics=len(self.completed_topics),
+                          trend_matches=dict(self.feature_decisions))
+            return status
         if self.opts.round_size:
             first_rank = {}
             rows = []

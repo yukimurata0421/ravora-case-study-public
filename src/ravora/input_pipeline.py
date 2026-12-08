@@ -128,7 +128,8 @@ class InputPipeline:
                     and not self.retiring_initiative):
                 series_beat = (self.series.peek() if self.series and self.audience_size and self.audience_allows_initiative()
                                and character.max_initiatives == -1 else None)
-                if not series_beat and getattr(self.series,'prepared_only',False):
+                if not series_beat and (getattr(self.series,'prepared_only',False) or
+                        getattr(getattr(self.world_topics,'opts',None),'english_x_features',False)):
                     return {'available':False, 'finished':False}
                 if (not series_beat and (reading := getattr(self.series,'reading',None))
                         and self.series.clock() >= self.series.article_backoff

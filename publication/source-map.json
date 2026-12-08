@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Scheduled article preparation, grounded topic selection, playback-bound article cards and interruptible local speech.",
+  "source_state": "English features from corroborated US X trends with reviewed personal reactions and measured speech.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-12-07T00:38:20+09:00",
+  "updated_at_jst": "2026-12-08T09:31:19+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -118,6 +118,13 @@
       "source": "case-study",
       "sha256": "4397f10ca853c4f492a7be5bc7cc120225fb559a12fe21428fc3ca0ab6060b6e",
       "note": "Platform decision for interactive shows, with the chat budget estimate and historical playback evidence."
+    },
+    {
+      "path": "docs/english-trend-features.md",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "398195f7458c53a2be42fdb950d7121d1613bbb64aadaa20664e8c87a0b87476",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "docs/images/balcony-tomato-eyes.png",
@@ -249,8 +256,8 @@
       "path": "docs/twitch-live.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "d70980852711e34732d8e9f566a8b84c289f54f615ade6e3270c61b052837a9b",
-      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
+      "sha256": "16bec4043b031a803a7f42db1cac7bd901445b78646925022c051e64d7ad0a61",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "docs/twitch-local-tts.md",
@@ -333,8 +340,8 @@
       "path": "examples/studio-nvenc.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e0d5caa5321ae2aac0d46ebcb137915ccaeb152eaa112a712c619739bf41250d",
-      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
+      "sha256": "178cff0726201f947d9add38dafae00880409239015acef1ef63df71ef0e00f9",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "examples/systemd/ray-kanon-tts.service",
@@ -440,8 +447,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "93aceb7dde7e51d8d3deca6c503f5eef58ddd8ab68ba34af34acc26cbf29dda6",
-      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
+      "sha256": "a83786ef8829c862ce1c5642b36878720256e4351ec3e13195974646dc629111",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -650,6 +657,13 @@
       "note": "Public studio packaging, configuration, usage guide or preserved validation record."
     },
     {
+      "path": "publication/history/2026-12-07-article-playout-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "ba60f2fad3d7f0da3eeeebed776dc47cd0f18854e2133e88deda7dddac0905f0",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -853,9 +867,9 @@
       "path": "src/ravora/article_reading.py",
       "kind": "adapted",
       "source": "src/ravora/article_reading.py",
-      "source_sha256": "afb318dea190272b48ad17ec5c249dd56109dae5abd507671330cb8a104e6cd5",
-      "sha256": "f37ef28817267c2430dfe9123e06627a65eea892ba5b8d2edd80a826b3f6b01d",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "da8d5b8621abf43bfd5f752d475734b96be0f0446b86fb87c88efab31432162c",
+      "sha256": "849c60ef5ec7bae00ac0db04db42bfbaae25006f508a76d8b4ccdca6cf4cea6a",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/budget_status.py",
@@ -932,9 +946,9 @@
       "path": "src/ravora/conversation_series.py",
       "kind": "adapted",
       "source": "src/ravora/conversation_series.py",
-      "source_sha256": "57972b60a74c763ab60bf1473ad19abc96754e79c5d09b99913e77719cdd1301",
-      "sha256": "b6951046017abb95adf6a550d04c79ad8b74c26d49097685792f70312e9d2073",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "21bd240ed351ec18ae25d052823ddbaf9cdaada93c7a56250df6b0e338fe6fa1",
+      "sha256": "89cedf59da97b932d980bb9a1c5178cab2bfdcb9f1decdcc879f8744264be15f",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/culture_evidence.py",
@@ -1001,6 +1015,14 @@
       "note": "Adapted to the public package, its asset bindings or its synthetic test fixtures."
     },
     {
+      "path": "src/ravora/english_trend_features.py",
+      "kind": "adapted",
+      "source": "src/ravora/english_trend_features.py",
+      "source_sha256": "75114aa3610e675cb12e1ee8a65d129a45a812c09d367b14ba3d58d2d752c32a",
+      "sha256": "2aa1fe7af84b6b42801b7b95cf2f276994fbfd4283aef88ddd2988801d474a70",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
+    },
+    {
       "path": "src/ravora/fast_voice.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
@@ -1044,9 +1066,9 @@
       "path": "src/ravora/input_pipeline.py",
       "kind": "adapted",
       "source": "src/ravora/input_pipeline.py",
-      "source_sha256": "1a79f8d84d9d35d512a6833177d78953e5882a14f4f2cab588336165d3a96cfd",
-      "sha256": "9595c8a30a77c1c58a68b5c768f3b5ba5c16ba497415416a90dd64f5db98012e",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "081d56f99e67fe5b412bde3006c0a841e7638b0ab4fb157a410587809da82ba9",
+      "sha256": "534c98c9768b25c8da1c20ed21fb1c9e104571ed9df60d5cdb6d3a1b3c2113b5",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/input_records.py",
@@ -1117,8 +1139,8 @@
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
       "source_sha256": "45c42edb20524ce34817d0bbdbc652d4b3457a246b7340120c2a0bc0e5ac4181",
-      "sha256": "fdf945ccc3b53fc552427ae3e8fdfe80ac58a4b4a261af75c94131f652f987fa",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "sha256": "f7b577bb54964ff76b81eb5105d77432246e736b0a2c7849d8b5c2abfcb41030",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1202,11 +1224,10 @@
     },
     {
       "path": "src/ravora/media_timing.py",
-      "sha256": "10bb38917685bef89b5a977f2eaff6a9b13b9bcf93bfb601d7c202863cff48a9",
-      "source": "scripts/v13_capture_media.py",
-      "source_sha256": "4877a35675480da53b8e1f62432e420350b0d5a6f20f3082955052437b8450f5",
-      "kind": "adapted",
-      "note": "Adapted to the portable archive without host tooling or original media."
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "315090669de3e84dbb236485618f0f3c55b7d7048538c842e57e6936ccc33e9a",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/memory.py",
@@ -1537,6 +1558,13 @@
       "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
+      "path": "src/ravora/migrations/world_topics/002_feature_completions.sql",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "163f1342ae68d986fbdfa147abcf40f3bcbc781ce85a6366d0d0bb394c732745",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
+    },
+    {
       "path": "src/ravora/news_evidence.py",
       "kind": "copied",
       "source": "src/ravora/news_evidence.py",
@@ -1546,11 +1574,11 @@
     },
     {
       "path": "src/ravora/news_followup.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/news_followup.py",
-      "source_sha256": "e6533f2a64b00e55642a523df9eeae4427de9dd53771bb32b20f454ff2b24005",
-      "sha256": "e6533f2a64b00e55642a523df9eeae4427de9dd53771bb32b20f454ff2b24005",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "6a72fa70c8df80ae35b696df9f046600c089a250f7a270511e04dbdca1cfc0e2",
+      "sha256": "aa00d8233287dbd747e280d3d80811a47dc2dd8a2c39f44010ab075bb929d140",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/observation_site.py",
@@ -2350,19 +2378,19 @@
     },
     {
       "path": "src/ravora/world_sources.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/world_sources.py",
-      "source_sha256": "65bacc03f24d53733a5cc033c4172153a43cdd1f1aa0578338419e365a22b884",
-      "sha256": "65bacc03f24d53733a5cc033c4172153a43cdd1f1aa0578338419e365a22b884",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "956aa080b952b92fded97672e91c84a29225889f02533ce52e985a625c8405d3",
+      "sha256": "570b426ea45192c26d739570af0633ab734be6db3ee0a92e192a8cfeaa514fb1",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/world_topics.py",
       "kind": "adapted",
       "source": "src/ravora/world_topics.py",
-      "source_sha256": "0f81efc84192b518f31d8b5a06785d78378b7f1c193586d820504fc6357e3d73",
-      "sha256": "6246269d890384cdbcc98ed4a54d8e4e727d903ac081445bdc65066065c8b7e0",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "8c6fbcd23bbb8fa8c231a49bfb8ac2175963e1f1bb86fd406bcf0d15f2af1908",
+      "sha256": "d0b88f04359fbe13af4abc2b04187b47a1ab3ef2ab1b2d974aa912101ded3fea",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "src/ravora/youtube.py",
@@ -2461,11 +2489,11 @@
     },
     {
       "path": "tests/test_article_reading.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "tests/test_article_reading.py",
-      "source_sha256": "12d6ec356c86892ebc64c022e5e1dbeffd2678de98ae1a6503b9c12eef217691",
-      "sha256": "12d6ec356c86892ebc64c022e5e1dbeffd2678de98ae1a6503b9c12eef217691",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "c0222253a1d7c3f6c3525fee70732495da3c1219823b8f46989b4fca5354dd1a",
+      "sha256": "940ef13bffcd0a2b590c8ed71ae414d1cd27b49ea6b80ccb907e24040b368767",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "tests/test_avatar_geometry.py",
@@ -2517,9 +2545,9 @@
       "path": "tests/test_conversation_series.py",
       "kind": "adapted",
       "source": "tests/test_conversation_series.py",
-      "source_sha256": "716696304167084f7e100c732d176dbc6db77c78181cd965d321539567de9e38",
-      "sha256": "db968ca987e1b296313d05595717bea6e6bcbf14ff579bc7586f9384da1f6e93",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "2b149f32fe0f35fe7e9f5b4f4c728413007649ed9498e6f37e168108d4e8ab4d",
+      "sha256": "9900a2b4800049ec1ff3fc86807d205c51e6cdffd745cd100ea69d57876ebc76",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "tests/test_culture_evidence.py",
@@ -2568,6 +2596,14 @@
       "source_sha256": "5fa8776ba57704287927b5f983fb3643203d04da2173a405461f25607977cd4d",
       "kind": "adapted",
       "note": "Network-free request, hedging, PCM and optional LiveShifter tests."
+    },
+    {
+      "path": "tests/test_english_trend_features.py",
+      "kind": "adapted",
+      "source": "tests/test_english_trend_features.py",
+      "source_sha256": "ccc5b05e32cacf6a4f722ac9302bae08b6dfa4f147a6304bb8c3be93d3b696e6",
+      "sha256": "fc388046bc824eb0e2361759f961bffaa8381ba064f9206f04e59163f30b81fb",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "tests/test_fast_voice.py",
@@ -2652,9 +2688,9 @@
       "path": "tests/test_news_followup.py",
       "kind": "adapted",
       "source": "tests/test_news_followup.py",
-      "source_sha256": "5642d5bdbcab0506261758d4c7f688423996c68bba88ba3a39d1fd3ddb4cc5e1",
-      "sha256": "24ba5e530ced70f5a6348d67c236406773ce5447179fa38ed5cfc36a761459b8",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "abd4fc3195e2cfd5c87ca64692e0300ce943d6aa0da03ac59159f250c62625f5",
+      "sha256": "3932d8554584435d9dacb925394b009588f417e2cd5a0f1943305f29ad5db1d4",
+      "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
       "path": "tests/test_observation_site.py",

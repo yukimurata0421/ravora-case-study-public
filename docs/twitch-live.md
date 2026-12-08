@@ -38,6 +38,8 @@ From a checkout with the studio extra installed, run
 stage feed, a delayed speech chunk, comment priority and the resumed audio with
 synthetic inputs.
 
+For longer English segments from US X trends, see [English trend features for Ray](english-trend-features.md).
+
 ## Configure the channel
 
 Install the studio and prepare the private working directory as described in

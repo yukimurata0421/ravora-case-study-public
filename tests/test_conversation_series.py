@@ -530,8 +530,10 @@ class SeriesTests(unittest.TestCase):
             calls.append(purpose)
             if purpose=='round_selection':
                 return [dict(index=0,stance='drawn',reason='The change in focus.',opening_check='series_themes')]
+            if purpose in ('series_script','series_script_check'):
+                self.assertIn('20%',prompt)
             if purpose=='series_script':
-                return [dict(check=key,question=question,text=detail+' '+take+' That is where I would pause and listen for how the rhythm changes.',
+                return [dict(check=key,question=question,text=detail+' The announcement puts both details together. One way to follow the description is to read the words in order. Each part gives the listener a different place to start. The first names the work and the second gives a detail about it. A listener can follow these points even after joining halfway through the story.',ray=take,
                              followup=[dict(check=key,move='wish',question='Which of those sounds would I keep?')] if key=='series_themes' else [])
                         for key,question,detail,take in (
                     ('series_themes','Which cue comes first?','Test Show pairs light and sound.','I want to hear the silence between the flashes because the gap leaves me room to imagine the next beat.'),
@@ -539,6 +541,7 @@ class SeriesTests(unittest.TestCase):
                     ('launch_year','What would I hope to see?','Test Show was announced for 2027.','I hope they leave room for one idea to develop rather than cram every effect into the opening seconds.'))]
             if purpose=='series_script_check':
                 self.assertEqual(len(data['parts']),3)
+                self.assertEqual(len(data['asides']),3)
                 return [dict(grounded=i!=1,detail=lines[0],take=take) for i,(lines,take) in
                         enumerate(zip(data['parts'],('silence between the flashes','actor','room for one idea to develop')))]
             self.assertEqual(purpose,'series_script_listener')
@@ -581,3 +584,85 @@ class SeriesTests(unittest.TestCase):
             read_outline(rows,['score'],'What moved me?')
         self.assertAlmostEqual(estimated_seconds(['one '*722],'en'),300,delta=1)
         self.assertAlmostEqual(estimated_seconds(['ね'*1718],'ja'),300,delta=1)
+
+    def test_us_trend_prepares_balanced_audio_and_counts_only_the_last_write(self):
+        import json
+        from ravora.article_reading import speech_parts
+        from email.utils import formatdate
+        from ravora.database import Database
+        from ravora.english_trend_features import NEWS_FEEDS
+        from ravora.world_topics import Options, WorldTopics, MIGRATIONS, poll
+        from ravora.twitch_schedule import Slot
+
+        now = 1_800_000_000
+        url = 'https://www.bbc.co.uk/news/articles/abc123'
+        materials = ('glass','stone','silver','copper','marble','oak','paper','clay')
+        descriptions = [f'The manufacturer Northstar shows how the {m} section was built and identifies the material used for that part of the sculpture.'
+                        for m in materials]
+        feed = f'<rss><channel><item><title>Northstar publishes a catalogue</title><link>{url}</link><pubDate>{formatdate(now,usegmt=True)}</pubDate></item></channel></rss>'
+        page = f'<link rel="canonical" href="{url}"><h1>Northstar publishes a catalogue</h1>' + ''.join(
+            '<div data-block="text"><p>'+line+'</p></div>' for line in descriptions)
+        responses = {NEWS_FEEDS['bbc_us_canada'][0]:feed.encode(),url:page.encode()}
+        root = self.store.path.parent
+        opts = Options('en','US','US',10000,'fixture',article_reading=True,in_depth_en=True,slot_topic_goal=1)
+        world = WorldTopics(root/'topics.db',self.store,'fixture',Slot(now,'en'),opts,
+                            get=responses.__getitem__,clock=lambda:now)
+        world.store = Database(world.path,migrations=MIGRATIONS)
+        names = [dict(trend_name=name) for name in ('Unconfirmed','Northstar')]
+        poll(world.store,now,'x','US',opts,now,lambda *_:json.dumps(dict(data=names)).encode())
+        world.publish_cached(research=True)
+        article, = world.articles
+        self.assertEqual((article.x_ranks,world.feature_decisions[1]),((2,),'no_verified_event'))
+        self.pipe.world_topics = world
+
+        requests = []
+        def ask(turn,purpose,prompt,data,*_):
+            requests.append(purpose)
+            if purpose == 'feature_write':
+                return [dict(heading=m,primary=i,supporting=[],speech=descriptions[i],ray=f"I'd look closer at the {m} first.")
+                        for i,m in enumerate(materials)]
+            if purpose == 'feature_evidence_review':
+                return [dict(paragraph_index=i,ray=row['ray'],edits=[]) for i,row in enumerate(data['paragraphs'])]
+            self.fail(purpose)
+        self.series._request = ask
+        rendered = []
+        def synthesize(line,path):
+            rendered.append(line)
+            with wave.open(str(path),'wb') as wav:
+                wav.setparams((1,2,1000,0,'NONE','none'))
+                wav.writeframes(b'\x00\x02'*23000)
+            return dict(duration=23)
+        self.series.voice.create = synthesize
+        with self.assertRaisesRegex(ProviderError,'REQUIRES_AUDIO'):
+            self.series._prepare(None,0,text_only=True)
+        self.assertFalse(rendered)
+
+        self.series.demand()
+        heard = []
+        while not world.completed_topics:
+            with self.series.lock:
+                self.assertTrue(self.series.lock.wait_for(lambda:self.series.ready or self.series.error,timeout=10))
+                self.assertFalse(self.series.error,(requests,len(rendered),rendered[-2:]))
+                beat = self.series.peek()
+                self.assertIsNotNone(beat)
+                self.series.claim(beat)
+                if not heard:
+                    selected = self.series.reading.lines
+                    ratio = sum(line.ray_words or 0 for line in selected) / sum(len(line.text.split()) for line in selected)
+                    self.assertTrue(.15 <= ratio <= .25)
+                    self.assertEqual(selected[0].kind,'source')
+                    self.assertEqual(selected[0].source,url)
+                self.assertEqual(beat.prepared_seconds,len(beat.clips)*23)
+                self.assertTrue(all(isinstance(clip,tuple) for clip in beat.clips))
+                heard.extend(beat.lines)
+                before_last = beat.article_index < len(self.series.reading.lines)-1
+                self.assertEqual(self.series.article_written(beat),not before_last)
+                self.series.finish(beat)
+        self.assertEqual(requests,['feature_write','feature_evidence_review'])
+        self.assertEqual(heard,rendered)
+        self.assertTrue(300 <= 23*(len(heard)-len(speech_parts(selected[0].text,'en',max_chunks=self.settings.max_chunks))) <= 600)
+        with world.store.connect() as db:
+            self.assertEqual(db.execute('SELECT topic_key FROM feature_completions').fetchall(),[(article.topic_key,)])
+        self.assertEqual(world.status()['completed_topics'],1)
+        with self.assertRaisesRegex(ProviderError,'WAITING_FOR_REVIEWED_READING'):
+            self.series._prepare(None,self.series.epoch)

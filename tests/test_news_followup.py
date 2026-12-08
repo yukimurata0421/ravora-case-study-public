@@ -150,3 +150,110 @@ class NewsFollowupTests(TestCase):
         self.assertTrue(sr.stage_reading(Reading(self.article,(replace(revised,evidence_sha256='a'*64),))))
         world.articles=(replace(self.article,sentences=('New edition.',)),)
         self.assertFalse(sr.current_edition(self.article))
+
+    def test_new_feature_uses_only_paragraphs_approved_against_their_sources(self):
+        from ravora.news_followup import feature_chapters
+        body = ('月が地球を一周するあいだに、月自身も一回転します。'
+                '机の中央に椅子を置き、いつも座面の方を向いて、その周りを歩いてみましょう。'
+                '一周したとき、部屋の壁に対して体がどれだけ回ったかを確かめられます。')
+        draft = [dict(heading='採用しない説明',primary=0,supporting=[],speech=body+'以上です。'),
+                 dict(heading='月の向きを椅子で確かめる',primary=0,supporting=[],speech=body)]
+        ask = Mock(side_effect=[draft,[1]])
+        ja = replace(self.article,edition=replace(self.article.edition,language='ja'))
+        chapters = feature_chapters(ja,[self.check],ask,previous=['別の天体'])
+        self.assertEqual(''.join(line.text for line in chapters[0]),body)
+        self.assertEqual([c[0].question for c in chapters],[draft[1]['heading']])
+        self.assertEqual(chapters[0][0].source,self.check.url)
+        self.assertEqual([c.args[0] for c in ask.call_args_list],['feature_write','feature_evidence_review'])
+        self.assertEqual(ask.call_args_list[1].args[2]['previous_topics'],['別の天体'])
+        self.assertTrue(all('20%' not in c.args[1] for c in ask.call_args_list))
+
+    def test_english_feature_and_supplement_require_review_in_the_edition_language(self):
+        from ravora.news_followup import feature_chapters, feature_workshop
+        body = 'An observer can keep the face of a model toward a lamp while walking around the lamp.'
+        other = '月と地球の動きについて解説しています。' * 6
+        aside = "I'd start with the face."
+        rows = [dict(heading='Rejected',primary=0,supporting=[],speech=other,ray=''),
+                dict(heading='Rotation',primary=0,supporting=[],speech='Ray, '+body[0].lower()+body[1:]+' {ray}',ray=aside)]
+        ask = Mock(side_effect=[rows,[dict(paragraph_index=0,ray=aside,edits=[])]])
+        chapters = feature_chapters(self.article,[self.check],ask)
+        self.assertEqual(chapters[0][0].text,body+' '+aside)
+        self.assertTrue(all('20%' in c.args[1] for c in ask.call_args_list))
+        candidate = ask.call_args.args[2]['paragraphs'][0]
+        self.assertEqual(candidate['speech'],body+' '+aside)
+        self.assertEqual(candidate['paragraph_index'],0)
+        self.assertEqual(candidate['evidence'][0]['text'],self.check.evidence[:2400])
+        self.assertEqual(ask.call_args.args[3]['items']['properties']['paragraph_index']['maximum'],0)
+        self.assertEqual(candidate['ray_words'],len(aside.split()))
+        self.assertEqual(candidate['spoken_words'],len(candidate['speech'].split()))
+        self.assertEqual(sum(l.ray_words for l in chapters[0]),len(aside.split()))
+        examples = [dict(heading='Rejected',source=0,speech=other,ray=''),dict(heading='A model',source=0,speech='{ray} '+body,ray=aside)]
+        ask = Mock(side_effect=[examples,[dict(paragraph_index=0,ray=aside,edits=[])]])
+        extra = feature_workshop(self.article,[self.check],[],ask)
+        self.assertEqual(extra[0][0].source,self.check.url)
+        self.assertEqual(extra[0][0].text,aside+' '+body)
+        self.assertTrue(all('20%' in c.args[1] for c in ask.call_args_list))
+        self.assertEqual([x.args[0] for x in ask.call_args_list],['feature_examples','feature_examples_review'])
+
+    def test_english_feature_copy_preserves_position_and_rejects_unspoken_asides(self):
+        from ravora.news_followup import feature_copy
+        self.assertEqual(feature_copy(dict(speech='This side faces the lamp.',analysis='{ray} The other stays dark.',ray='Why here?'),'en'),
+                         ('This side faces the lamp. Why here? The other stays dark.',dict(ray='Why here?',ray_words=2,spoken_words=11)))
+        self.assertEqual(feature_copy(dict(speech='This side faces the lamp. Why here? The other stays dark.',ray='Why here?'),'en')[0],
+                         'This side faces the lamp. Why here? The other stays dark.')
+        for speech, aside in [('{ray} Why here?', 'Why here?'), ('One.', 'Why?'), ('All words are analysis here.', ''), ('{ray} Twice. {ray}', 'Why?'), ('{ray}', ''),
+                              ('{wrong}', ''), ('{ray}', '{ray}')]:
+            self.assertIsNone(feature_copy(dict(speech=speech,ray=aside),'en')[0])
+        self.assertEqual(feature_copy(dict(speech='本文。'),'ja'),('本文。',{}))
+
+    def test_eight_evidence_records_can_yield_fewer_approved_english_paragraphs(self):
+        from ravora.news_followup import feature_chapters
+        analysis = 'One observer can compare the two faces while a second observer keeps track of the lamp.'
+        aside = 'Which would I watch first?'
+        row = dict(heading='Comparing faces',primary=0,supporting=[],speech=analysis,ray=aside)
+        empty = dict(row,speech='',ray='')
+        for count, earlier, minimum in [(8, (), 8), (7, (), None), (8, ('previous idea',), None)]:
+            with self.subTest(count=count,earlier=earlier):
+                ask = Mock(side_effect=[[empty, row], [dict(paragraph_index=0,ray=aside,edits=[])]])
+                chapters = feature_chapters(self.article,[self.check]*count,ask,earlier=earlier)
+                self.assertEqual(ask.call_args_list[0].args[3].get('minItems'),minimum)
+                self.assertEqual(len(chapters),1)
+                self.assertEqual(ask.call_args.args[2]['paragraphs'][0]['paragraph_index'],0)
+
+    def test_english_review_recounts_corrected_aside_and_holds_ambiguous_edits(self):
+        from ravora.news_followup import edited_feature_rows
+        body = 'An observer tracks the lamp as the model rotates on the table. A second observer tracks the face of the model.'
+        row = dict(speech=body+' I like the first view best.',ray='I like the first view best.')
+        verdict = dict(paragraph_index=0,ray='I like the second view better.',edits=[dict(original='the face of the model',replacement='where its face is pointing')])
+        fixed, = edited_feature_rows(self.article,[row],[verdict])
+        self.assertEqual(fixed['ray'],'I like the second view better.')
+        self.assertEqual(fixed['speech'],body.replace('the face of the model','where its face is pointing')+' '+fixed['ray'])
+        self.assertEqual(fixed['ray_words'],len(fixed['ray'].split()))
+        verdict['ray'] = 'It must be exhausting. I like the second view better.'
+        verdict['edits'] = [dict(original=row['ray'],replacement='')]
+        detached, = edited_feature_rows(self.article,[row],[verdict])
+        self.assertEqual(detached['ray'],'I like the second view better.')
+        self.assertEqual(detached['speech'],body+' '+detached['ray'])
+        for original in ('the model', 'an unseen detail'):
+            verdict['edits'] = [dict(original=original,replacement='replacement')]
+            self.assertEqual(edited_feature_rows(self.article,[row],[verdict]),())
+
+    def test_inexact_connective_can_only_cut_a_uniquely_identified_sentence(self):
+        from ravora.news_followup import edit_feature_copy
+        parts = ['First figure. At 6.8 per attempt, the record cannot show the timing of the play. ', 'My question.', '']
+        quote = 'while the record cannot show the timing of the play.'
+        self.assertTrue(edit_feature_copy(parts,quote,'An unsupported replacement.'))
+        self.assertEqual(parts[0].strip(),'First figure.')
+        self.assertFalse(edit_feature_copy(parts,quote,'Another replacement.'))
+        parts = ['They won the game. The kicks contributed to the margin. ', 'My question.', '']
+        self.assertTrue(edit_feature_copy(parts,'contributed to the margin','accounted for 20 points'))
+        self.assertEqual(parts[0].strip(),'They won the game.')
+
+    def test_spoken_balance_counts_selected_lines_and_source_credit(self):
+        from ravora.article_reading import feature_balance_ok
+        text = 'one two three four five six seven eight nine ten'
+        row = Line('discussion',0,text,ray_words=2)
+        self.assertTrue(feature_balance_ok([row],credit_words=3))
+        self.assertFalse(feature_balance_ok([row],credit_words=4))
+        self.assertFalse(feature_balance_ok([replace(row,ray_words=3)]))
+        self.assertTrue(feature_balance_ok([replace(row,ray_words=None)]))

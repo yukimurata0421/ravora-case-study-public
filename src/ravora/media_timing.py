@@ -3,7 +3,10 @@
 from ravora.speech import plan_mouth
 
 
-def capture_tick(sample, origin, *, sample_rate=24000, fps=30):
+FPS = 30
+
+
+def capture_tick(sample, origin, *, sample_rate=24000, fps=FPS):
     """Round the PCM position to the nearest video tick, with ties rounded up."""
     if any(type(value) is not int for value in (sample, origin, sample_rate, fps)):
         raise ValueError("EXPECTED_INTEGER_CLOCK_VALUES")

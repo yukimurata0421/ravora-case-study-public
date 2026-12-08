@@ -39,6 +39,10 @@ at commit `9af86c6` instead of being kept in the clone.
 - host storage identifiers, private project defaults, installed production
   units, operator credentials, and production-only controls.
 
+## English feature preparation
+
+The [English trend feature record](../docs/english-trend-features.md) covers publisher matching, the share of Ray's personal reactions in the final script, measured local audio and the slot completion count.
+
 ## Changes since the CPU speech snapshot
 
 At `8e39571`, 63 public paths referred to source files whose current development

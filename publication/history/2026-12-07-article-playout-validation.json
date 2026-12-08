@@ -1,0 +1,45 @@
+{
+  "status": "PASS_PUBLIC_ARTICLE_PLAYOUT_PORT",
+  "validated_at_jst": "2026-12-07T00:42:25+09:00",
+  "scope": "Checkout and installed wheel exercised with synthetic data, isolated sockets and offline local providers. Stage output and program audio are checked at the encoder boundary.",
+  "checks": {
+    "python_version": "3.14.4",
+    "checkout_with_media": {
+      "discovered": 821,
+      "passed": 820,
+      "skipped": 1,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_wheel_with_media": {
+      "discovered": 821,
+      "passed": 820,
+      "skipped": 1,
+      "errors": 0,
+      "failures": 0
+    },
+    "topic_suite_without_optional_dependencies": {
+      "discovered": 100,
+      "passed": 95,
+      "skipped": 5,
+      "errors": 0,
+      "failures": 0
+    },
+    "browser_module_tests_passed": 14,
+    "installed_cli_replays_passed": [
+      "replay"
+    ],
+    "wheel_payload_entries_matched_against_source_and_install": 200,
+    "wheel_sha256": "86a4c6dcc922718c225f27d60b3f8a493dbefeeca030d9e0b7906827dee8a02c",
+    "allowlisted_files": 392,
+    "file_digests_verified": 390,
+    "unexpected_files": 0,
+    "broken_local_links": 0,
+    "private_defaults_found": 0,
+    "secret_scan_findings": 0
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "new_live_broadcast": false,
+  "earlier_validation_preserved": "publication/history/2026-12-02-studio-takes-validation.json"
+}

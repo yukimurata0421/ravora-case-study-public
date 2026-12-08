@@ -10,9 +10,9 @@ import av
 import numpy as np
 
 from ravora.article_reading import OnAirTopic
+from ravora.media_timing import FPS
 from ravora.live_overlay import AVATAR_X, ChatLine, Overlay, SIZE, caption_layout
 
-FPS = 30
 RATE = 48000
 SAMPLES = RATE // FPS
 SILENCE = bytes(SAMPLES * 2)

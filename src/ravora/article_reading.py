@@ -5,13 +5,14 @@ from hashlib import sha256
 from html.parser import HTMLParser
 import json
 import re
+import unicodedata
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
 
 from ravora.gemini_memory import INSTRUCTION_LIKE
 from ravora.providers import ProviderError
 from ravora.ray_character import INTEREST_DESCRIPTIONS
 from ravora.ray_memory import character_source_allowed
-from ravora.world_sources import SENSITIVE_EVENT, key
+from ravora.world_sources import SENSITIVE_EVENT, key, topic_key
 
 
 @dataclass(frozen=True)
@@ -172,13 +173,43 @@ class Article:
     origin: str = "article"
     subjects: tuple = ()
     discovery: str = ""
+    x_poll: int = 0
+    x_observed: float = 0
+    x_ranks: tuple = ()
+    source_sections: tuple = ()
+    source_revision: str = ""
+
+    @property
+    def topic_key(self):
+        if self.origin == 'signal':
+            return None
+        identity = publisher_story_id(self.edition.url) if self.origin == 'x_event' else ''
+        return topic_key(identity or self.edition.subject or self.edition.title)
 
     def citation(self, number):
         e = self.edition
         return dict(title=e.title, publisher=e.publisher, url=e.url, date=e.date,
                     license=e.license, terms=e.terms, sentence=number,
                     quote=self.sentences[number-1] if 1 <= number <= len(self.sentences) else '',
-                    trend=self.trend, discovery=self.discovery, related_links=self.links, article_references=e.references)
+                    trend=self.trend, discovery=self.discovery, related_links=self.links, article_references=e.references,
+                    **(dict(x_region='US', x_poll=self.x_poll, x_observed=self.x_observed, x_ranks=self.x_ranks,
+                            source_revision=self.source_revision)
+                       if self.x_poll else {}))
+
+
+def publisher_story_id(url):
+    # These publishers can change a headline or headline slug while an item is on air.
+    if not isinstance(url,str):
+        return ''
+    espn = re.fullmatch(r'https://www\.espn\.com/[a-z-]+/story/_/id/(\d+)/[a-z0-9-]+',url)
+    if espn:
+        return 'ESPN story '+espn[1]
+    bbc = re.fullmatch(r'https://www\.bbc\.(?:co\.uk|com)/news/articles/([a-z0-9]+)',url)
+    if bbc:
+        return 'BBC News article '+bbc[1]
+    if re.fullmatch(r'https://news\.xbox\.com/en-us/\d{4}/\d{2}/\d{2}/[a-z0-9-]+/',url):
+        return url
+    return ''
 
 
 def split_sentences(block, language):
@@ -362,6 +393,7 @@ class Line:
     check: str = ""
     evidence_sha256: str = ""
     evidence_expires: float = 0
+    ray_words: int | None = None
 
 
 @dataclass(frozen=True)
@@ -370,8 +402,58 @@ class Reading:
     lines: tuple
 
 
+_ENGLISH_PAUSE = re.compile(
+    r"""[.!?;:,]["”’)]*\s+|\s+(?=(?:because|while|whereas|which|when|before|after|as|"""
+    r"""and (?:when|then|they|we)|but|by|with|from|during|on|in|for)\b)""", re.I)
+_ABBREVIATED_END = re.compile(r"\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|e\.g|i\.e|[A-Z])\.$", re.I)
+
+
+def _english_reading_parts(text, max_chunks):
+    # Use words as the hard size boundary. Prefer editorial pauses anywhere we have room.
+    from textwrap import wrap
+    limit = 150
+    words = dict(width=limit, break_on_hyphens=False, expand_tabs=False, replace_whitespace=False)
+    minimum = wrap(text, **words)
+    if len(minimum) > max_chunks or max_chunks == 1:
+        return tuple(minimum)
+    parts = []
+    rest = text.strip()
+    while len(rest) >= 85:
+        if len(parts) + 1 == max_chunks and len(rest) <= limit:
+            break
+        # A very short lead can finish playing while the longer next chunk is still rendering.
+        shortest = 50 if len(rest) > limit else 24
+        pauses = []
+        for match in _ENGLISH_PAUSE.finditer(rest, 0, limit + 1):
+            end = match.end()
+            head, tail = rest[:end].rstrip(), rest[end:]
+            if len(head) < shortest or len(tail) < 18 or tail[0].isspace():
+                continue
+            if (_ABBREVIATED_END.search(head) or head.endswith(',') and (len(head) < 32 or tail[0].isdigit())
+                    or head.rsplit(None, 1)[-1].lower() in ('and', 'the', 'a', 'an', 'of', 'to')):
+                continue
+            if head.count('“') > head.count('”') or head.count('"') % 2:
+                continue
+            mark = head.rstrip('"”’)')
+            rank = 0 if mark.endswith(('.', '?', '!', ';', ':')) else 1 if mark.endswith(',') else 2
+            pauses.append((rank, abs(85 - len(head)), end))
+        if pauses:
+            cut = min(pauses)[2]
+        elif len(rest) > limit:
+            cut = len(wrap(rest, **words)[0])
+        else:
+            break
+        parts.append(rest[:cut].rstrip())
+        rest = rest[cut:].lstrip()
+    if rest:
+        parts.append(rest)
+    return tuple(parts if len(parts) <= max_chunks else minimum)
+
+
 def speech_parts(text, language, *, max_chunks=8):
     """Split long sentences for synthesis only; the bookmark is the entire sentence."""
+    if language == 'en':
+        return _english_reading_parts(text, max_chunks)
     limit = 64 if language == 'ja' else 150
     parts = []
     while len(text) > limit:
@@ -493,3 +575,100 @@ def compose(a, thoughts):
         if (clarification or n in thoughts) and n < len(a.sentences):
             lines.append(Line('return',n+1,'では、本文の続きです。' if ja else 'Back to the article.'))
     return Reading(a,tuple(lines))
+
+
+FEATURE_MIN_SECONDS = 300
+FEATURE_TARGET_SECONDS = 360
+FEATURE_MAX_SECONDS = 600
+
+
+def feature_sentences(text, language='ja'):
+    if language == 'en':
+        normalized = unicodedata.normalize('NFKC',text)
+        sentences = []
+        start = 0
+        for boundary in re.finditer(r'''(?<=[.!?])["”’']?\s+''', normalized):
+            end = boundary.start()
+            if re.search(r'\b(?:[A-Z]|(?:[A-Z]\.)+[A-Z]|Mr|Mrs|Ms|Dr|Prof|St|e\.g|i\.e)\.$',normalized[start:end]):
+                continue
+            sentences.append(normalized[start:boundary.end()].strip())
+            start = boundary.end()
+        sentences.append(normalized[start:].strip())
+        return [''.join(s.casefold().split()) for s in sentences if s]
+    return [''.join(sentence.casefold().split())
+            for sentence in re.split(r'(?<=[。!?])',unicodedata.normalize('NFKC',text)) if sentence.strip()]
+
+
+def feature_balance_ok(lines, credit_words=0):
+    # Existing recordings and Japanese editions have no annotated personal passages.
+    if not lines or any(line.ray_words is None for line in lines):
+        return True
+    words = credit_words + sum(len(line.text.split()) for line in lines)
+    personal = sum(line.ray_words for line in lines)
+    return words > 0 and 0.15 * words <= personal <= 0.25 * words
+
+
+def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0., *, max_seconds=FEATURE_MAX_SECONDS, credit_words=0):
+    """Admit only complete, nonrepeated paragraphs fitting the actual voice's time window."""
+    import io
+    import wave
+    import struct
+    from ravora.media_timing import FPS
+    seen = set(heard)
+    lines, audio = [], {}
+    seconds = elapsed
+    if not article.topic_key or seconds >= max_seconds:
+        raise EditionHeld(article)
+    paragraphs = iter(chapters)
+    while seconds < FEATURE_TARGET_SECONDS or not lines or not feature_balance_ok(lines,credit_words):
+        try:
+            chapter = next(paragraphs)
+        except StopIteration:
+            break
+        except ProviderError as exc:
+            if lines and seconds >= FEATURE_MIN_SECONDS and str(exc) == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+                break
+            raise
+        if chapter is None and lines and seconds >= FEATURE_MIN_SECONDS:
+            break
+        if not chapter or any(l.kind != 'discussion' or not l.source.startswith('https://')
+                              or not l.check or not re.fullmatch('[a-f0-9]{64}',l.evidence_sha256) for l in chapter):
+            continue
+        facts = [s for line in chapter for s in feature_sentences(line.text,article.edition.language)]
+        if not facts or len(set(facts)) != len(facts) or seen.intersection(facts):
+            continue
+        paragraph = {}
+        duration = 0.
+        for line in chapter:
+            parts = speech_parts(line.text,article.edition.language,max_chunks=max_chunks)
+            if not parts or len(parts)>max_chunks:
+                break
+            for index,text in enumerate(parts):
+                clip = render(text)
+                with wave.open(io.BytesIO(clip[2])) as wav:
+                    count = wav.getnframes()
+                    if wav.getsampwidth()!=2 or wav.getnchannels()!=1 or not count:
+                        raise ProviderError('SERIES_FEATURE_PCM_FORMAT')
+                    raw = wav.readframes(count)
+                    if len(raw) != count * 2:
+                        raise ProviderError('SERIES_FEATURE_PCM_FORMAT')
+                    samples = struct.iter_unpack('<h',raw)
+                    onset = next((i for i,(sample,) in enumerate(samples) if abs(sample) >= 33), None)
+                    if onset is None:
+                        raise ProviderError('SERIES_SILENT_FEATURE')
+                    duration += count/wav.getframerate()
+                    if index == 0:
+                        # The news stage hides full frames preceding the first audible
+                        # frame of each turn. Those frames earn no spoken-time credit.
+                        duration -= (onset*FPS//wav.getframerate())/FPS
+                paragraph[text] = clip
+        else:
+            if seconds+duration>max_seconds:
+                continue
+            seconds += duration
+            seen.update(facts)
+            lines.extend(chapter)
+            audio.update(paragraph)
+    if not lines or not FEATURE_MIN_SECONDS <= seconds <= max_seconds or not feature_balance_ok(lines,credit_words):
+        raise EditionHeld(article)
+    return Reading(article,tuple(lines)),audio

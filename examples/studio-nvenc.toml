@@ -24,6 +24,8 @@ conversation_series = false
 [world_topics]
 enabled = false
 article_reading = false
+in_depth_en = false
+slot_topic_goal = 10
 hours_jst = [9, 21]
 x_monthly_cents = 0
 

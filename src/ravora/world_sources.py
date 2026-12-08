@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
+from hashlib import sha256
 import html
 import json
 import re
@@ -45,6 +46,11 @@ def fetch(url, token=None):
 
 def key(text):
     return ' '.join(unicodedata.normalize('NFKC', text).casefold().split()).lstrip('#').strip()
+
+
+def topic_key(subject):
+    normalized = key(subject) if subject else ''
+    return sha256(normalized.encode()).hexdigest() if normalized else None
 
 
 def label(value):

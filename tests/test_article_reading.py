@@ -139,3 +139,70 @@ class ArticleTests(unittest.TestCase):
         article=replace(self.article,edition=replace(self.edition,block_hashes=()))
         request=Mock(side_effect=[dict(article=0,remarks=[]),False])
         self.assertRaises(ProviderError,ar.plan,[article],'en',{},request)
+
+    def test_english_feature_measures_the_parts_that_playout_will_request(self):
+        import io
+        import wave
+        from unittest.mock import Mock
+        text = ('The tide rises along the eastern shoreline, then recedes past the rocks at the harbor entrance. '
+                'Observers use a fixed mark to follow the moving water.')
+        unit = ar.Line('discussion',0,text,'https://example.org/ocean','Tides','observation',digest(text))
+        parts = ar.speech_parts(text,'en')
+        self.assertNotEqual(parts,ar.speech_parts(text,'ja'))
+        buf = io.BytesIO()
+        with wave.open(buf,'wb') as w:
+            w.setparams((1,2,100,0,'NONE','none'))
+            w.writeframes(b'\x00\x04' * 1000)
+        render = Mock(return_value=('id',{},buf.getvalue(),None))
+        reading, audio = ar.measure_feature(self.article,[(unit,)],render,8,elapsed=295)
+        self.assertEqual(list(audio),list(parts))
+        self.assertEqual(reading.lines,(unit,))
+        self.assertEqual([c.args[0] for c in render.call_args_list],list(parts))
+        terms = ar.feature_sentences('Dr. Chen measured 3.5 meters. A second observer used a staff.','en')
+        self.assertEqual(terms,['dr.chenmeasured3.5meters.','asecondobserverusedastaff.'])
+        with self.assertRaises(ar.EditionHeld):
+            ar.measure_feature(self.article,[(unit,)],render,8,heard=ar.feature_sentences(text,'en'),elapsed=295)
+
+    def test_feature_measures_audio_and_keeps_whole_distinct_paragraphs(self):
+        import io
+        import wave
+        import struct
+        self.article = replace(self.article,edition=replace(self.article.edition,language='ja'))
+        def chapter(text):
+            return (ar.Line('discussion',0,text,'https://example.org/guide','Question','section',digest(text)),)
+        def clip(text):
+            buf = io.BytesIO()
+            with wave.open(buf,'wb') as w:
+                w.setparams((1,2,100,0,'NONE','not compressed'))
+                w.writeframes(struct.pack('<h',512)*{'短い。':29999,'端。':30000,'補足。':14000,
+                                                        '長い。':60001,'限界。':60000}[text])
+            return 'key',{},buf.getvalue(),None
+        for text in ('短い。','長い。'):
+            with self.assertRaises(ar.EditionHeld):
+                ar.measure_feature(self.article,[chapter(text)],clip,8)
+        for text in ('端。','限界。'):
+            r,_=ar.measure_feature(self.article,[chapter(text)],clip,8)
+            self.assertEqual([l.text for l in r.lines],[text])
+        chapters = [chapter('短い。'),chapter('短い。'),chapter('長い。'),chapter('補足。')]
+        r,_=ar.measure_feature(self.article,chapters,clip,8)
+        self.assertEqual([l.text for l in r.lines],['短い。','補足。'])
+        with self.assertRaises(ar.EditionHeld):
+            ar.measure_feature(self.article,[chapter('端。')],clip,8,ar.feature_sentences('端。'))
+        with self.assertRaises(ar.EditionHeld):
+            ar.measure_feature(self.article,[chapter('同じ？同じ?')],clip,8)
+        def delayed_onset(text):
+            buf=io.BytesIO()
+            with wave.open(buf,'wb') as w:
+                w.setparams((1,2,100,0,'NONE','not compressed'))
+                w.writeframes(b'\0'*20+struct.pack('<h',512)*29995)
+            return 'key',{},buf.getvalue(),None
+        with self.assertRaises(ar.EditionHeld):
+            ar.measure_feature(self.article,[chapter('端。')],delayed_onset,8)
+        def budget_after_first():
+            yield chapter('端。')
+            raise ProviderError('LOCAL_MONTHLY_REPLY_LLM_LIMIT')
+        self.assertEqual(len(ar.measure_feature(self.article,budget_after_first(),clip,8)[0].lines),1)
+        r,_=ar.measure_feature(self.article,[chapter('補足。')],clip,8,elapsed=170)
+        self.assertEqual(r.lines,chapter('補足。'))
+        with self.assertRaises(ar.EditionHeld):
+            ar.measure_feature(replace(self.article,origin='signal'),[chapter('限界。')],clip,8)
