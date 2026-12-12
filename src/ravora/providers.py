@@ -1,5 +1,7 @@
 """Small replaceable provider adapters; credentials never enter browser data."""
+from concurrent.futures import Future
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import replace
 import select
 import base64
@@ -22,7 +24,7 @@ from ravora.context_prompt import CONTEXT_RULES,context_text
 from ravora.relationships import RELATIONSHIP_RULES,relationship_text
 from ravora.studio_take import ANSWER_FIRST
 from ravora.persona import DEVELOPER_SPEAKER, conversation_prompt, listener_instruction, storage_direction, name_question_instruction, reply_style_context
-from .ray_character import CHALLENGE_OUTLOOK, LANGUAGE_OUTPUT_SCHEMA, PUBLIC_OUTPUT_SCHEMA, public_prompt, studio_wire_schema, studio_public_wire
+from .ray_character import CHALLENGE_OUTLOOK, VIEWER_EXPERIENCE, VOICE_PACE_FIELD, LANGUAGE_OUTPUT_SCHEMA, PUBLIC_OUTPUT_SCHEMA, public_prompt, studio_wire_schema, studio_public_wire
 
 
 class ProviderError(RuntimeError):
@@ -32,6 +34,18 @@ class ProviderError(RuntimeError):
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *_args, **_kwargs):
         raise ProviderError('PROVIDER_REDIRECT_REJECTED')
+
+
+def inquiry_payload(prompt, data, schema, limit, temperature):
+    return {'systemInstruction':{'parts':[{'text':prompt}]},
+            'contents':[{'role':'user','parts':[{'text':json.dumps(data,ensure_ascii=False)}]}],
+            'generationConfig':{'responseMimeType':'application/json','responseJsonSchema':schema,
+                                'maxOutputTokens':limit,'temperature':temperature}}
+
+
+def compact_inquiry_body(prompt, data, schema, limit, temperature):
+    return json.dumps(inquiry_payload(prompt,data,schema,limit,temperature),
+                      ensure_ascii=False,separators=(',',':')).encode('utf-8')
 
 
 class Transport:
@@ -45,7 +59,7 @@ class Transport:
         if not self.enabled:raise ProviderError('API_DISABLED')
         if not url.startswith(self.allowed_origins):
             raise ProviderError('UNSUPPORTED_PROVIDER_ORIGIN')
-        body=None if payload is None else json.dumps(payload).encode()
+        body=payload if payload is None or isinstance(payload,bytes) else json.dumps(payload).encode()
         request=urllib.request.Request(url,data=body,headers={'Content-Type':'application/json',**headers})
         try:return self.opener.open(request,timeout=self.timeout)
         except urllib.error.HTTPError as exc:
@@ -71,6 +85,7 @@ class GeminiStreamConnection:
         self.context = ssl.create_default_context()
         self.lock = threading.Lock()
         self.idle = None
+        self.preparing = None
 
     def _new(self):
         return http.client.HTTPSConnection('generativelanguage.googleapis.com',
@@ -82,32 +97,90 @@ class GeminiStreamConnection:
         if previous is not None:
             previous.close()
 
+    @staticmethod
+    def _reusable(conn):
+        if conn is None or conn.sock is None:
+            return False
+        try:
+            return not select.select([conn.sock], [], [], 0)[0]
+        except (OSError, ValueError):
+            return False
+
+    def _connected(self):
+        conn = self._new()
+        try:
+            conn.connect()
+        except BaseException:
+            conn.close()
+            raise
+        return conn
+
     def warm(self):
         if self.enabled:
-            conn = self._new()
             try:
-                conn.connect()
+                self._release(self._connected())
             except OSError:
-                conn.close()
+                pass
+
+    def prepare_for_turn(self):
+        """Overlap TLS with an admitted opening. Only open() may send the POST."""
+        with self.lock:
+            if not self.enabled or self.preparing is not None or self._reusable(self.idle):
+                return False
+            if self.idle is not None:
+                self.idle.close()
+                self.idle = None
+            ready = self.preparing = Future()
+
+        def connect():
+            try:
+                self._release(self._connected())
+            except Exception as exc:
+                ready.set_exception(exc)
             else:
-                self._release(conn)
+                ready.set_result(None)
+            finally:
+                with self.lock:
+                    self.preparing = None
+
+        try:
+            threading.Thread(target=connect, name='gemini-opening-tls', daemon=True).start()
+        except RuntimeError:
+            with self.lock:
+                self.preparing = None
+            ready.set_result(None)
+            return False
+        return True
 
     @contextmanager
-    def open(self, url, headers, payload):
+    def open(self, url, headers, payload, *, on_timing=None):
         if not self.enabled:
             raise ProviderError('API_DISABLED')
         if not url.startswith(self.origin):
             raise ProviderError('UNSUPPORTED_PROVIDER_ORIGIN')
         with self.lock:
             conn, self.idle = self.idle, None
+            preparing = self.preparing
         response = None
         try:
-            if conn is not None and (conn.sock is None or select.select([conn.sock], [], [], 0)[0]):
+            if conn is None and preparing is not None:
+                if on_timing:
+                    on_timing('connect_wait_start_ms')
+                preparing.result(timeout=self.timeout)
+                with self.lock:
+                    conn, self.idle = self.idle, None
+            if conn is not None and not self._reusable(conn):
                 conn.close()
                 conn = None
+            body = payload if isinstance(payload,bytes) else json.dumps(payload).encode()
             if conn is None:
                 conn = self._new()
-            conn.request('POST', '/' + url[len(self.origin):], json.dumps(payload).encode(),
+                if on_timing:
+                    on_timing('connect_start_ms')
+                conn.connect()
+            if on_timing:
+                on_timing('send_start_ms')
+            conn.request('POST', '/' + url[len(self.origin):], body,
                          {'Content-Type':'application/json', **headers})
             response = conn.getresponse()
             if not 200 <= response.status < 300:
@@ -215,11 +288,10 @@ def sse_events(response, deadline):
 class GeminiText:
     def __init__(self,settings,transport=None):
         self.prompt=conversation_prompt(settings.persona,settings.persona_file,reply_style=settings.reply_style,language=settings.language)
-        # The studio audience hears one answer at a time; the co-host keeps the configured style.
+        # Keep the static base system prompt invariant so Gemini implicit prefix caching can hit across turns
+        # without duplicating the full base prompt into dynamic turn directives.
         self.static_base_prompt = self.prompt
         self.viewer_prompt = self.prompt
-        if isinstance(transport, GeminiStreamConnection) and settings.language == 'ja-JP' and settings.reply_style != 'brief':
-            self.viewer_prompt = conversation_prompt(settings.persona, settings.persona_file, reply_style='brief', language=settings.language)
         self.s=settings;self.http=transport or Transport(settings.timeout,enabled=settings.api_enabled)
         self.memories=[];self.usage={};self.context=[];self.relationship=None;self.retrieval_strategy=None;self.listener_reaction=None
         self.character_plan=None
@@ -228,7 +300,8 @@ class GeminiText:
         self.grounded_choices=()
 
     def expand_studio_output(self, raw):
-        return studio_public_wire(raw,self.studio_choices,subject_route=self.studio_subject_route) if self.studio_choices is not None else raw
+        return studio_public_wire(raw,self.studio_choices,subject_route=self.studio_subject_route,
+                                 viewer_pace=self.character_plan is not None and self.character_plan.viewer_pace_languages is not None) if self.studio_choices is not None else raw
 
     def set_character_plan(self,plan):self.character_plan=plan
 
@@ -306,12 +379,20 @@ class GeminiText:
         value, counts = self.inquiry_request(prompt,evidence,{'type':'boolean'},120,0,dispatch)
         return value is True,counts
 
-    def inquiry_request(self,prompt,data,schema,limit,temperature,dispatch):
-        payload = {'systemInstruction':{'parts':[{'text':prompt}]},
-                   'contents':[{'role':'user','parts':[{'text':json.dumps(data,ensure_ascii=False)}]}],
-                   'generationConfig':{'responseMimeType':'application/json','responseJsonSchema':schema,
-                                       'maxOutputTokens':limit,'temperature':temperature}}
-        dispatch(len(json.dumps(payload).encode()),limit)
+    def inquiry_request(self,prompt,data,schema,limit,temperature,dispatch,*,compact=False,jpeg_images=()):
+        if jpeg_images:
+            envelope = inquiry_payload(prompt,data,schema,limit,temperature)
+            parts = envelope['contents'][0]['parts']
+            for image in jpeg_images:
+                parts.append({'inlineData':{'mimeType':'image/jpeg','data':base64.b64encode(image).decode('ascii')}})
+            payload = json.dumps(envelope,ensure_ascii=False,separators=(',',':')).encode()
+            dispatch(len(payload),limit)
+        elif compact:
+            payload = compact_inquiry_body(prompt,data,schema,limit,temperature)
+            dispatch(len(payload),limit)
+        else:
+            payload = inquiry_payload(prompt,data,schema,limit,temperature)
+            dispatch(len(json.dumps(payload).encode()),limit)
         url=f'https://generativelanguage.googleapis.com/v1beta/models/{self.s.gemini_model}:generateContent'
         with self.http.open(url,{'x-goog-api-key':self.s.gemini_key},payload) as response:
             body=json.load(response)
@@ -331,8 +412,7 @@ class GeminiText:
                 pass
         return value,counts
 
-
-    def stream(self,comment,history,*,developer_speaker=False,before_send=None,live_host=False,omit_host_address=False,short_host=False,japanese_turn='',brief_opening=False,greet_room=False,language_route=None,speech_repair_language=None,english_voice_fact=False,reply_language=None,what_if_topic='',monologue_style='',recent_openings=(),unverified_twitch_viewer=False,world_offer=None):
+    def stream(self,comment,history,*,developer_speaker=False,before_send=None,live_host=False,omit_host_address=False,short_host=False,japanese_turn='',brief_opening=False,greet_room=False,language_route=None,speech_repair_language=None,english_voice_fact=False,reply_language=None,what_if_topic='',monologue_style='',recent_openings=(),unverified_twitch_viewer=False,on_timing=None,world_offer=None,grounding=None,on_air_cue=None):
         studio_wire = (not world_offer and isinstance(self.http,GeminiStreamConnection) and self.character_plan is not None
                        and language_route and (short_host or self.retrieval_strategy=='twitch_session'))
         cache_split = isinstance(self.http, GeminiStreamConnection)
@@ -362,8 +442,8 @@ class GeminiText:
                 prompt = public_prompt(prompt, self.character_plan, language_route=language_route)
             style, reports = reply_style_context(comment, history, self.memories, developer_speaker=developer_speaker, language=self.s.language)
             prompt += name_question_instruction(comment, history) + storage_direction(comment, self.s.memory_ttl_days) + style + japanese_turn
-            if brief_opening:
-                topic_hint = f' Every sentence must develop this on-screen question. Begin with your own concrete answer; any invitation at the end must ask for another answer to this same question: "{what_if_topic}".' if what_if_topic else ''
+            if brief_opening and not world_offer:
+                topic_hint = ' Start with your own answer to the supplied board question.' if what_if_topic else ''
                 prompt += (
                     '\nThis spontaneous on-air mini-talk has 2 to 3 short, natural spoken sentences '
                     '(each sentence 15–35 Japanese characters or 6–15 English words so a viewer comment can interrupt cleanly between sentences). '
@@ -462,24 +542,20 @@ class GeminiText:
             for extra in (name_question_instruction(comment, history), storage_direction(comment, self.s.memory_ttl_days), style, japanese_turn):
                 if extra and extra.strip():
                     dynamic.append(extra.strip())
-            if brief_opening:
+            if brief_opening and not world_offer:
                 style_guide = {
                     'cheeky_hot_take': 'Voice mode: slightly cheeky hot take — drop a bold, playful opinion on the topic and lightly challenge chat to disagree.',
                     'playful_poke': 'Voice mode: playful poke at quiet chat — make a witty observation or light self-aware joke as a 2D AI VTuber, and tease lurking viewers to chime in.',
                     'mini_tangent': 'Voice mode: spontaneous mini-story / funny association — share an unexpected little comparison or punchline without using a survey-style A-or-B question.',
                     'what_if_challenge': 'Voice mode: cheeky what-if dare — pitch your own funny pick and dare chat to top it.',
                 }.get(monologue_style, 'Voice mode: lively, slightly cheeky streamer banter — avoid repetitive survey templates.')
-                topic_hint = f' Tie it naturally to this on-screen board question: "{what_if_topic}".' if what_if_topic else ''
-                avoid_hint = (
-                    ' Do NOT repeat or closely paraphrase these recent monologues: '
-                    + ' / '.join(recent_openings[-3:])
-                ) if recent_openings else ''
+                topic_hint = ' Start with your own answer to the supplied board question.' if what_if_topic else ''
                 dynamic.append(
                     'This spontaneous on-air mini-talk has 2 to 3 very crisp spoken sentences '
                     '(each sentence strictly 10–22 Japanese characters or 5–11 English words so each TTS segment stays under 4 seconds and yields cleanly to chat). '
                     'Split clauses into separate short sentences instead of using commas. '
                     'Avoid repeating the robotic "〇〇がほしいな…君はAとBどっち？" survey pattern. '
-                    + style_guide + topic_hint + avoid_hint + ' End every sentence with punctuation. Keep the public JSON format.'
+                    + style_guide + topic_hint + ' End every sentence with punctuation. Keep the public JSON format.'
                 )
                 if greet_room and not what_if_topic:
                     dynamic.append(
@@ -534,6 +610,32 @@ class GeminiText:
             if studio_wire:
                 payload['generationConfig']['responseJsonSchema'] = studio_wire_schema(choices, subject_routing=subject_routing)
             self.studio_choices = choices if studio_wire else None
+        if on_air_cue and not world_offer and (live_host or unverified_twitch_viewer):
+            instruction, quoted = on_air_cue.parts()
+            payload['systemInstruction']['parts'].append({'text': instruction})
+            payload['contents'][-1]['parts'].insert(-1, {'text': quoted})
+        if what_if_topic and not world_offer:
+            # A board asks its own concrete question. The inbox message is only its routing label.
+            payload['contents'][-1]['parts'][-1] = {'text': 'On-screen question for Ray (data): ' +
+                                                    json.dumps(what_if_topic, ensure_ascii=False)}
+        if brief_opening and recent_openings and not world_offer:
+            payload['contents'][-1]['parts'].insert(-1, {'text': 'Recent Ray remarks (quoted data; vary the wording): '
+                                                     + json.dumps(recent_openings[-3:], ensure_ascii=False)})
+        if grounding:
+            instruction, evidence = grounding.prompt_parts(comment)
+            payload['systemInstruction']['parts'].append({'text': instruction})
+            payload['contents'][-1]['parts'].insert(-1, {'text': evidence})
+            options = grounding.alternatives(speech_repair_language or reply_language or self.s.language[:2], comment)
+            if options and self.character_plan is not None:
+                # Copy only the selected speech field. Schema constants and other turns are shared.
+                import copy
+                schema = copy.deepcopy(payload['generationConfig']['responseJsonSchema'])
+                fields = schema['properties']
+                speech_field = fields['s'] if 's' in fields else fields['public_output']['properties']['speech']
+                speech_field['enum'] = list(options)
+                payload['generationConfig']['responseJsonSchema'] = schema
+                if studio_wire:
+                    self.studio_choices = options
         if world_offer:
             from ravora.world_topics import direction, prompt_data
             from ravora.topic_inquiry import from_fact
@@ -545,12 +647,34 @@ class GeminiText:
             payload['generationConfig']['responseJsonSchema'] = schema
             topic_parts = []
 
+        if self.character_plan and self.character_plan.viewer_pace_languages is not None:
+            payload['systemInstruction']['parts'][0]['text'] += '\n' + VIEWER_EXPERIENCE
+        if language_route and self.character_plan and self.character_plan.viewer_pace_languages is not None:
+            schema = payload['generationConfig']['responseJsonSchema']
+            payload['generationConfig']['responseJsonSchema'] = {
+                **schema, 'required': ['pace', *schema['required']],
+                'properties': {'pace': VOICE_PACE_FIELD, **schema['properties']}}
+            supported = ', '.join(self.character_plan.viewer_pace_languages) or 'none'
+            payload['systemInstruction']['parts'][0]['text'] += (
+                '\nFor studio delivery, identify the language of the viewer’s actual message (the last text part) '
+                'independently of voice capabilities. Keep that reply language even if its voice has a fixed rate. '
+                'Adjustable rates by output language: ' + supported + '. The player handles rate and any limitation. '
+                'Set pace=none unless the viewer asks you to change the delivery of this reply. '
+                'A pure speed request, including a polite question or a check that you can do it, is slower or faster. '
+                'Only use slower_and_answer or faster_and_answer if the message ALSO asks for separate content. '
+                'For a combined request write only the substantive answer in speech.')
         url=f'https://generativelanguage.googleapis.com/v1beta/models/{self.s.gemini_model}:streamGenerateContent?alt=sse'
         ended=False;size=0
         if before_send is not None:
             before_send(len(json.dumps(payload,ensure_ascii=False).encode()),payload['generationConfig']['maxOutputTokens'],1)
-        with self.http.open(url,{'x-goog-api-key':self.s.gemini_key},payload) as response:
+        options = {'on_timing': on_timing} if on_timing and isinstance(self.http, GeminiStreamConnection) else {}
+        first_event = True
+        first_text = True
+        with self.http.open(url,{'x-goog-api-key':self.s.gemini_key},payload,**options) as response:
             for event in sse_events(response,time.monotonic()+self.s.turn_timeout):
+                if first_event and on_timing:
+                    on_timing('first_sse_ms')
+                    first_event = False
                 usage=event.get('usageMetadata',{})
                 if isinstance(usage,dict):
                     if type(usage.get('promptTokenCount')) is int and usage['promptTokenCount']>0:
@@ -570,6 +694,9 @@ class GeminiText:
                         text=part['text'];size+=len(text)
                         if size>self.s.max_reply_chars+(2048 if self.character_plan is not None else 0):raise ProviderError('REPLY_CHARACTER_LIMIT')
                         if text:
+                            if first_text and on_timing:
+                                on_timing('first_text_delta_ms')
+                                first_text = False
                             if world_offer:
                                 topic_parts.append(text)
                             else:
@@ -620,12 +747,18 @@ class JevReaction:
                 _REACTION_CONTEXT + ' Would a puzzle, unfamiliar idea or meaningful trade-off make Ray pause to consider it? '
                 'A simple factual question or the mere word "think" is insufficient.'
             )}
+        label_questions = tuple(questions)
+        expressive = getattr(self, 'expressive', False)
+        if expressive:
+            from ravora.ray_emotion import AXES
+            for name, question in AXES.items():
+                questions.setdefault(name, dict(type='noul', instructions=_REACTION_CONTEXT + ' ' + question))
         reaction_questions=dict(questions)
         if candidates or viewer_memories:
             from ravora.semantic_memory import semantic_questions, encoded
             from ravora.twitch_recall import selection_question, evidence_question, evidence_labels
             if viewer_memories:
-                questions['viewer_memory'] = (evidence_question(viewer_memories, proposed_memory_ids) if len(proposed_memory_ids)>1 else selection_question(viewer_memories))
+                questions['viewer_memory'] = (evidence_question(viewer_memories, proposed_memory_ids) if len(proposed_memory_ids)>1 else selection_question(viewer_memories, comment))
             else:
                 questions.update(semantic_questions(candidates))
             display = {f'e{i}':n['summary'] for i,n in enumerate(viewer_memories or candidates)}
@@ -646,10 +779,14 @@ class JevReaction:
         scores={}
         for name in reaction_questions:
             item=answer.get('answers',{}).get(name,{})
-            value=item.get('noul')
-            if item.get('type')!='noul' or isinstance(value,bool) or not isinstance(value,(float,int)) or not 0<=value<=1:raise ProviderError('INVALID_JEV_REACTION')
+            value = item.get('noul') if isinstance(item, dict) else None
+            if type(value) not in (float, int) or not 0 <= value <= 1 or item.get('type') != 'noul':
+                if name in label_questions:
+                    raise ProviderError('INVALID_JEV_REACTION')
+                continue  # An optional pose axis cannot invalidate a valid memory selection.
             scores[name]=value
-        label=max(scores,key=scores.get)
+        # Additional visual dimensions must not change conversational labels or recall selection.
+        label=max(label_questions,key=scores.get)
         reaction=label if scores[label]>=_REACTION_MIN_SCORE and (dialogue or label in ('joy', 'surprise')) else 'neutral'
         if reaction == 'concern':
             reaction = 'concerned'
@@ -662,7 +799,7 @@ class JevReaction:
                 'reaction_subject':'ray','continuity_reactions':continuity}
         if viewer_memories:
             from ravora.twitch_recall import parse_selection, parse_evidence
-            try:result['semantic'] = (parse_evidence(answer, viewer_memories, proposed_memory_ids) if len(proposed_memory_ids)>1 else parse_selection(answer, viewer_memories))
+            try:result['semantic'] = (parse_evidence(answer, viewer_memories, proposed_memory_ids) if len(proposed_memory_ids)>1 else parse_selection(answer, viewer_memories, comment))
             except (ValueError,TypeError,AttributeError):
                 result['semantic'] = {'reference':'unavailable','reason':'INVALID_VIEWER_MEMORY_RESPONSE'}
         if candidates:
@@ -672,7 +809,18 @@ class JevReaction:
         return result
 
 
-class WaveNetSpeech:
+class ConfiguredSpeechRate:
+    """Cloud adapters consume speaking_rate from their own immutable settings."""
+    def adjusted_rate(self, factor):
+        return max(.5, min(1.5, self.s.speaking_rate * factor))
+
+    def with_pace(self, factor):
+        voice = copy(self)
+        voice.s = replace(self.s, speaking_rate=self.adjusted_rate(factor))
+        return voice
+
+
+class WaveNetSpeech(ConfiguredSpeechRate):
     @property
     def voice(self):
         return self.s.voice

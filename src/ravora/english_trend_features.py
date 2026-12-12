@@ -1,4 +1,4 @@
-"""Match a US X observation locally against dated English publisher records."""
+"""Match a US trend observation locally against dated English publisher records."""
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -585,6 +585,18 @@ def basketball_polls(get, now, terms):
                   men+women,('AP Poll','AP Top 25'),stamp+2*DAY),)
 
 
+def recent_offer(fact, now):
+    if fact.kind not in ('reported_preview','rematch_preview','tv_listing','club_fixture',
+                         'basketball_box','championship_listing','broadcast_listing'):
+        return False
+    try:
+        day = datetime.fromisoformat(fact.detail).date()
+    except (TypeError, ValueError):
+        return False
+    age = (datetime.fromtimestamp(now,EASTERN).date()-day).days
+    return -1 <= age <= 2
+
+
 def reported_game(report, games):
     """A game recap and its box score may arrive under different trend names."""
     if report.edition.publisher!='ESPN' or '/story/_/id/' not in report.edition.url:
@@ -637,8 +649,9 @@ class Index:
     def __init__(self):
         self.cache = {}
 
-    def select(self, observations, held, get, now, slot_end, research):
-        observations = [row for row in observations if 0 <= now-row[2] < 4*3600]
+    def select(self, observations, held, get, now, slot_end, research, *, discovery='x_us'):
+        observations = [row for row in observations if 0 <= now-row[2] < 4*3600
+                        and (discovery == 'x_us' or row[3] is not None and 0 <= now-row[3] < 4*3600)]
         if not observations or slot_end<=now:
             return (), {}, {}
         # Matching happens locally. Follow-up URLs use identifiers acquired from the publishers.
@@ -689,9 +702,18 @@ class Index:
                 articles[url] = article
                 decisions[row[1]] = 'matched' if len(ranks[url])==1 else 'same_event'
         observed = observations[0][2]
-        return tuple(replace(articles[url],discovery='x_us',x_poll=poll,x_observed=observed,x_ranks=tuple(values),
-                     expires=min(articles[url].expires,observed+4*3600,slot_end))
-                     for url,values in ranks.items()), decisions, health
+        result = []
+        for url, values in ranks.items():
+            if discovery == 'x_us':
+                provenance = dict(discovery=discovery, x_poll=poll, x_observed=observed, x_ranks=tuple(values))
+                expires = observed + 4*3600
+            else:
+                rows = [r for r in observations if r[1] in values]
+                provenance = dict(discovery=discovery, google_poll=poll, google_observed=observed,
+                                  google_ranks=tuple(values), trend=rows[0][0])
+                expires = min(r[3] for r in rows) + 4*3600
+            result.append(replace(articles[url], **provenance, expires=min(articles[url].expires, expires, slot_end)))
+        return tuple(result), decisions, health
 
 
 def supported_copy(article, speech):

@@ -33,8 +33,28 @@ class SpeechPriority:
         # The recognizer may still be unwinding the very host turn just admitted.
         return program.pipeline.last_source != 'live-host' and self.host_speaking(program)
 
+    def _news_boundary(self, program, turn):
+        """Reserve the next chunk for chat. Keep the current one until a reply can play."""
+        from ravora.live_media import RATE
+        clip = program.clip
+        if self.fading_turn == turn:
+            return
+        if program.prefetch:
+            program._prefetch_viewer(sentence_end=True)
+        pending = program.pipeline.prepared
+        if (not pending or pending.discarded or pending.bridge.cancel_event.is_set()
+                or len(clip.playout_pcm) - clip.position <= 2 * RATE):
+            return
+        prefix = pending.prefix
+        ready = (prefix and len(prefix.pending) >= prefix.window) or any(
+            e['kind'] == 'audio' and e.get('token') == pending.token
+            for e in pending.bridge.poll(0)['events'])
+        if ready and pending.bridge.fence.current(pending.token) and self.prepared_viewer(program):
+            clip.fade_to_boundary(frames=2)  # 66.7 ms at 30 fps
+            self.fading_turn = turn
+
     def yield_initiative(self, program, human):
-        if not getattr(program, 'what_if_board', None):
+        if not hasattr(program, 'what_if_board'):
             return self._previous_yield(program, human)
         turn = program.token['turn_id']
         if human:
@@ -50,22 +70,28 @@ class SpeechPriority:
         if program.prefix is not None:
             return False
         if program.clip is not None:
+            if getattr(program, 'reading_beat', None) and program.initiative_language == 'ja':
+                self._news_boundary(program, turn)
+                return False
             if getattr(program.pipeline.active_followup, 'preparation', ''):
                 if self.fading_turn != turn:
                     program.clip.fade_to_boundary()
                     self.fading_turn = turn
                 return False
-            if program.prefetch and (program.generated or not program.bridge.worker.is_alive()):
+            if program.prefetch:
                 program._prefetch_viewer(sentence_end=True)
                 pending = program.pipeline.prepared
-                if pending and not pending.discarded and pending.prefix and (len(pending.prefix.pending) >= pending.prefix.window
-                        and self.fading_turn != turn and self.prepared_viewer(program)):
-                    program.clip.fade_to_boundary()
-                    self.fading_turn = turn
+                if pending and self.fading_turn != turn:
+                    prefix_ready = pending.prefix and len(pending.prefix.pending) >= pending.prefix.window
+                    wav_ready = program.bridge.cancel_event.is_set() and any(
+                        e['kind'] == 'audio' for e in pending.bridge.poll(0)['events'])
+                    if (prefix_ready or wav_ready) and self.prepared_viewer(program):
+                        program.clip.fade_to_boundary()
+                        self.fading_turn = turn
             return False
-        # At a sentence boundary (clip finished), immediately yield before any remaining sentences.
+        # Once its remaining synthesis is cancelled, this opening cannot resume after a deletion.
         self.waiting_turn = None
-        return (not program._quiet_for_followup(during_playback=True)
+        return (program.bridge.cancel_event.is_set() or not program._quiet_for_followup(during_playback=True)
                 or self.prepared_viewer(program) or program.pipeline.inbox.human_waiting())
 
     def _previous_yield(self, program, human):

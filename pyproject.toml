@@ -7,7 +7,7 @@ name = "ravora-case-study"
 version = "0.1.0"
 description = "A reproducible case study of early reactions, streaming conversation, and source-backed memory"
 requires-python = ">=3.11"
-dependencies = []
+dependencies = ["beautifulsoup4>=4.12,<5"]
 
 [project.optional-dependencies]
 observations = ["jsonschema>=4.18,<5"]
@@ -25,6 +25,7 @@ ravora-ray-export = "ravora.ray_public_cli:main"
 ravora-ray-site = "ravora.observation_site:main"
 ravora-twitch-schedule = "ravora.twitch_schedule_cli:entrypoint"
 ravora-youtube-live = "ravora.youtube_live:main"
+ravora-ray-preview = "ravora.ray_preview:main"
 ravora-case-study = "ravora.case_study:main"
 ravora-voice-evaluation = "ravora.voice_evaluation:main"
 
@@ -32,4 +33,4 @@ ravora-voice-evaluation = "ravora.voice_evaluation:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ravora = ["stt-model.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "migrations/world_topics/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]
+ravora = ["stt-model.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/fonts/*", "web/live/ray-v2/*.js", "web/live/ray-v2/*.txt", "web/live/ray-v2/*.json", "web/live/ray-v2/assets/*.json", "web/live/ray-v2/assets/parts/*.png", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "migrations/world_topics/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]

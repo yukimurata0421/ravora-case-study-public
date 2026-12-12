@@ -28,6 +28,18 @@ def profile_live_turn(program, bridge, comment, language):
     voices = {key: profile[2] for key, profile in program.reply_profiles.items()}
     controller.s, text, _ = program.reply_profiles[language]
     controller.text = copy(text)
+    controller.series_interruption = bool(viewer and getattr(program, 'series_signal_at', 0)
+                                          and 0 <= time.monotonic()-program.series_signal_at < 20)
+    controller.public_grounding = None
+    controller.on_air_cue = None
+    thread = getattr(program, 'on_air_thread', None)
+    if (thread and language == 'ja' and comment['source'] in ('twitch', 'live-host')
+            and comment.get('reply_kind') != 'group' and isinstance(controller.text, GeminiText)):
+        controller.on_air_cue = thread.cue(comment['comment'], time.monotonic(),
+                                           program.pipeline.inbox.removal_revision,
+                                           host=comment['source'] == 'live-host')
+    controller.aired_reply_clip = None
+    controller.grounding_current = None
     controller.reply_playable = None
     if viewer and 'receipt' in comment:
         receipt = comment['receipt']
@@ -56,21 +68,24 @@ def profile_live_turn(program, bridge, comment, language):
                 'On short follow-ups, develop the preceding topic with one concrete detail. Use a supplied viewer memory when asked about shared history. '
                 'Never open with stiff filler or restate the comment verbatim. Honor explicit one-word requests and expand when detail is requested.'
             )
-        if rounds := getattr(program, 'aired_round', ()):
-            from ravora.conversation_grounding import public_context
-            revision = getattr(getattr(program, 'round_on_air', None), 'revision', None)
-            recall = public_context(comment, None, None, time.monotonic(), aired_round=rounds, current_revision=revision)
-            if recall and recall.mode == 'previous_topic':
-                controller.text.prompt += '\nWhen recalling the previous topic, use only these already spoken words (data): ' + json.dumps(recall.ray_words, ensure_ascii=False)
-        cue = getattr(program, 'on_air_opening', None)
-        if (cue and time.monotonic() - cue[0] < 20 and re.search(
-                r'(?:今の|その|さっきの)話.{0,8}(?:もっと|続き|詳しく|聞きたい|聴きたい)|'
-                r'(?:^|[、。！! ])(?:続きを(?:聞かせて|教えて)|続けて|もっと(?:聞|聴)きたい)[！!？?。 ]*$|'
-                r'\b(?:go on|keep going|tell me more(?: about that)?|continue that thought)[?!. ]*$', comment['comment'], re.I)):
+        if controller.series_interruption:
             controller.text.prompt += (
-                '\nRay was speaking about this on-air caption when the viewer asked for more. '
-                'Continue that specific thought with one new concrete example. Start with the example. '
-                'Caption (data): ' + json.dumps(cue[1], ensure_ascii=False))
+                ' The listener has just interrupted. Open with the concrete answer itself in a short complete '
+                'sentence, roughly 6–16 Japanese characters or 3–8 English words. Put the explanation in '
+                'the next sentence. Honor the listener’s explicit format. Skip acknowledgments and filler.')
+        from ravora.conversation_grounding import public_context
+        topics = getattr(getattr(program, 'pipeline', None), 'world_topics', None)
+        controller.public_grounding = public_context(comment, getattr(program, 'on_air_opening', None),
+                                                     topics, time.monotonic(),
+                                                     aired_round=tuple(getattr(program,'aired_round',())),
+                                                     current_revision=getattr(getattr(program,'round_on_air',None),'revision',None))
+        ground = controller.public_grounding
+        if ground and ground.mode=='previous_topic':
+            controller.aired_reply_clip = next((clip for revision,words,lang,clip in
+                reversed(tuple(getattr(program,'aired_round_audio',()))) if revision==ground.aired_revision
+                and words==ground.ray_words and lang==language),None)
+        if controller.public_grounding and controller.public_grounding.offer:
+            controller.grounding_current = topics.current
     if viewer and isinstance(voices['ja'], KanonSpeech):
         voices['ja'] = copy(voices['ja'])
         voices['ja'].viewer_reply = True
@@ -105,6 +120,10 @@ def refresh_english_voice(program):
     settings, text, _ = program.reply_profiles['en']
     env_file = getattr(program, 'voice_env_file', Path('.env'))
     choice = os.environ.get('RAVORA_TWITCH_EN_TTS') or read_env(env_file).get('RAVORA_TWITCH_EN_TTS', 'kokoro')
+    if getattr(program.reply_profiles['en'][2], 'gpu_required', None):
+        if choice != 'kokoro':
+            raise ValueError('JA_SLOT_GPU_REQUIRED')
+        return
     if choice == 'kokoro':
         voice = KokoroSpeech(settings)
         if voice.fallback_voice is None and settings.api_enabled and settings.tts_key:

@@ -3,7 +3,7 @@ from concurrent import futures
 from copy import copy
 from dataclasses import replace
 from functools import partial
-from ravora import studio_take, viewer_subject, ray_self_disclosure, session_window, spoken_taste, twitch_viewer_role, viewer_dialogue
+from ravora import conversation_grounding, studio_take, viewer_subject, ray_self_disclosure, session_window, spoken_taste, twitch_viewer_role, viewer_dialogue
 import datetime as dt
 import json
 import logging
@@ -20,9 +20,9 @@ import sqlite3
 from ravora.speech import utterance_word_starts
 from ravora.twitch_language_hint import reply_language as clear_reply_language
 from .spoken_language import (explicit_unsupported_request, fixed_reply, japanese_reply_parts,
-                              normalize_voice_name, readable, RecordedReply)
+                              normalize_voice_name, readable, RecordedReply, explicit_content_pace, supports_pace, voice_at_pace)
 from ravora.providers import ProviderError, JevReaction, adapters
-from .providers import GeminiText
+from .providers import GeminiText, GeminiStreamConnection
 from ravora.database import Connection as closing_connection
 from ravora.developer_identity import DEVELOPER_PLATFORMS, viewer_key
 from ravora.memory import MemoryRepository
@@ -39,6 +39,18 @@ from ravora.ray_character import CharacterOpening, CharacterRuntime
 from .ray_character import CharacterError, PublicDecoder, PublicOutput
 from ravora.dialogue_router import DialogueRoute
 from ravora.ray_memory import character_source_allowed, claim_hook, played_hooks
+
+
+def host_greeting_reply(comment, reply):
+    """Avoid playing the host's isolated greeting twice on the studio mix."""
+    greeting = re.fullmatch(r'(今日もよろしくね|今日もよろしく|こんにちは|こんばんは|おはよう)[。！？!?、\s]*', comment.strip())
+    if not greeting:
+        return reply
+    echo = re.match(re.escape(greeting[1]) + r'(?:[。！？!?、\s]+|$)', reply)
+    if not echo:
+        return reply
+    answer = 'こちらこそ！' if 'よろしく' in greeting[1] else '来てくれてうれしいな。'
+    return answer + reply[echo.end():]
 
 
 class SentenceBuffer:
@@ -62,6 +74,30 @@ class SentenceBuffer:
             sentence=self.text[:cut].strip();self.text=self.text[cut:].lstrip()
             if sentence:out.append(sentence)
         return out
+
+
+JA_PREWRITE_MICROUSD = 200_000
+JA_FOLLOWUP_MICROUSD = 68_400
+# Pre-slot Japanese news bank, per slot. A finished call is settled to its measured cost
+# (settle_reply), so these are actual spend plus the reservation of any call in flight.
+JA_NEWS_PREP_MICROUSD = 400_000
+# Short stories stop here so the deep dives, written after them, always keep the rest.
+JA_NEWS_PREP_SHORT_MICROUSD = 150_000
+JA_NEWS_PREP_SHORT_PURPOSES = ('ja_news_write','ja_news_review')
+JA_FOLLOWUP_PURPOSES = ('ja_followup_question','ja_followup_write','ja_followup_review')
+
+
+def reply_reservation(input_bytes, output_tokens, attempts=1):
+    return attempts * ((3*(input_bytes+256)+9)//10 + (5*output_tokens+1)//2)
+
+
+def reply_cost(usage):
+    """Measured Flash-Lite cost in microdollars, same prices as the reservation; None if unmeasured."""
+    tokens = [usage.get(name) for name in ('input_tokens', 'output_tokens')]
+    thought = usage.get('thought_tokens') or 0
+    if any(type(t) is not int or t < 0 for t in tokens) or type(thought) is not int or thought < 0:
+        return None
+    return (3*tokens[0]+9)//10 + (5*(tokens[1]+thought)+1)//2
 
 
 class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryRepository):
@@ -106,7 +142,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         if status!='running':raise ProviderError('COMMENT_NO_LONGER_AVAILABLE')
         return developer_speaker
 
-    def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False):
+    def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False,address_replies=None):
         if not count:return []
         owner=viewer.partition(':')[2]
         where="t.viewer=? AND t.played=1 AND t.status='completed'"
@@ -137,11 +173,25 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                             ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id else count)).fetchall()
         if turn_id is not None:
             viewer_chat = owner.partition(':')[0] in VIEWER_PLATFORMS
-            rows=[(q, '' if sensitive(a) else a) for q,a in rows if not sensitive(q) and not (viewer_chat and name_command(q)[0])]
-            # Keep the latest exchange and reserve space for content-bearing input.
-            # A run of backchannels should not evict the speaker's last real question.
+            eligible = []
+            eligible_seen = 0
+            for index, (question, answer) in enumerate(rows):
+                if sensitive(question) or (viewer_chat and name_command(question)[0]):
+                    continue
+                eligible_seen += 1
+                # The first eligible pair always counts, even for a backchannel.
+                keep = verbatim or not eligible or not acknowledgment(question)
+                check_address = address_replies is not None and index < 2*4 and eligible_seen <= 2
+                if keep or check_address:
+                    reply = '' if sensitive(answer) else answer
+                    if check_address and reply:
+                        address_replies.append(('model', reply))
+                    if keep and len(eligible) < count:
+                        eligible.append((question, reply))
+                if len(eligible) == count and (address_replies is None or eligible_seen >= 2 or index >= 2*4-1):
+                    break
+            rows = eligible
             if not verbatim:
-                rows=rows[:1]+[pair for pair in rows[1:] if not acknowledgment(pair[0])]
                 # Preserve who said what while avoiding repeated assistant lines as style examples.
                 seen = set()
                 unique = []
@@ -339,15 +389,44 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         """Reserve estimated Flash-Lite cost in integer microdollars, including concurrent hedges."""
         # Text-only. Allow one input token per UTF-8 byte plus protocol overhead.
         # Standard price per million tokens: $0.30 input and $2.50 output (including thinking).
-        per_attempt=(3*(input_bytes+256)+9)//10+(5*output_tokens+1)//2
-        reservation=attempts*per_attempt
+        reservation=reply_reservation(input_bytes,output_tokens,attempts)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             month=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m')
-            call=db.execute("""SELECT 1 FROM provider_calls p JOIN api_usage a ON a.id=p.id WHERE p.id=?
+            call=db.execute("""SELECT json_extract(p.summary,'$.ja_prewrite_slot'), json_extract(p.summary,'$.ja_prewrite_request'),json_extract(p.summary,'$.purpose') FROM provider_calls p JOIN api_usage a ON a.id=p.id WHERE p.id=?
                 AND p.provider='gemini' AND p.operation IN ('generate','stream_generate') AND p.state='prepared'
                 AND p.attempted=0 AND a.model='gemini-3.5-flash-lite' AND a.mode='cloud'""",(key,)).fetchone()
             if not call:raise ProviderError('INVALID_REPLY_BUDGET_RESERVATION')
+            prep,=db.execute("SELECT json_extract(summary,'$.ja_news_prep_slot') FROM provider_calls WHERE id=?",(key,)).fetchone()
+            if prep is not None:
+                spent,=db.execute("""SELECT COALESCE(SUM(json_extract(summary,'$.reply_reserved_microusd')),0)
+                    FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_news_prep_slot')=?""",(prep,)).fetchone()
+                if spent+reservation>JA_NEWS_PREP_MICROUSD:raise ProviderError('JA_NEWS_PREP_SLOT_LIMIT')
+                if call[2] in JA_NEWS_PREP_SHORT_PURPOSES:
+                    short,=db.execute("""SELECT COALESCE(SUM(json_extract(summary,'$.reply_reserved_microusd')),0)
+                        FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_news_prep_slot')=?
+                        AND json_extract(summary,'$.purpose') IN (?,?)""",(prep,*JA_NEWS_PREP_SHORT_PURPOSES)).fetchone()
+                    if short+reservation>JA_NEWS_PREP_SHORT_MICROUSD:raise ProviderError('JA_NEWS_PREP_SHORT_LIMIT')
+            if call[0] is not None:
+                if call[1] and db.execute("""SELECT 1 FROM provider_calls WHERE attempted=1 AND
+                        json_extract(summary,'$.ja_prewrite_slot')=? AND json_extract(summary,'$.ja_prewrite_request')=? LIMIT 1""",
+                        (call[0],call[1])).fetchone():
+                    raise ProviderError('JA_PREWRITE_REQUEST_ALREADY_DISPATCHED')
+                # Keep the existing slate and the three-question pilot separately bounded on the same ledger.
+                followup = call[2] in JA_FOLLOWUP_PURPOSES
+                spent, = db.execute("""SELECT COALESCE(SUM(json_extract(summary,'$.reply_reserved_microusd')),0)
+                    FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_prewrite_slot')=?
+                    AND (COALESCE(json_extract(summary,'$.purpose'),'') IN (?,?,?))=?""",
+                    (call[0],*JA_FOLLOWUP_PURPOSES,followup)).fetchone()
+                if call[2]=='ja_followup_question' and db.execute(
+                        """SELECT COUNT(*) FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_prewrite_slot')=?
+                           AND json_extract(summary,'$.purpose')='ja_followup_question'""",(call[0],)).fetchone()[0]>=3:
+                    raise ProviderError('JA_FOLLOWUP_QUESTION_LIMIT')
+                ceiling = JA_FOLLOWUP_MICROUSD if followup else JA_PREWRITE_MICROUSD
+                if call[2] in ('ja_manuscript_write','ja_manuscript_review'):
+                    ceiling -= 12_000
+                if spent + reservation > ceiling:
+                    raise ProviderError('JA_PREWRITE_SLOT_LIMIT')
             # Old attempted calls have no reservation. Carry at least two cents per call,
             # or its recorded usage with all possible attempts, whichever is larger.
             used=db.execute("""SELECT COALESCE(SUM(COALESCE(json_extract(p.summary,'$.reply_reserved_microusd'),
@@ -361,6 +440,20 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
             db.execute("""UPDATE provider_calls SET summary=json_set(summary,'$.reply_budget_month',?,
                 '$.reply_reserved_microusd',?) WHERE id=?""",(month,reservation,key))
             self._call_state(db,key,'dispatched',attempted=True)
+
+    def settle_reply(self,key,usage):
+        """Replace a finished news-bank call's reservation with its measured cost.
+
+        Only calls tagged ja_news_prep_slot are settled; the reservation is kept beside it.
+        Without complete token counts the reservation stays, which over-counts, never under."""
+        cost=reply_cost(usage)
+        if cost is None:
+            return
+        with self.connect() as db:
+            db.execute("""UPDATE provider_calls SET summary=json_set(summary,'$.reply_reserved_microusd',?,
+                '$.reply_reservation_before_settle',json_extract(summary,'$.reply_reserved_microusd'))
+                WHERE id=? AND attempted=1 AND json_extract(summary,'$.ja_news_prep_slot') IS NOT NULL
+                AND json_extract(summary,'$.reply_reservation_before_settle') IS NULL""",(cost,key))
 
     def call_usage(self,key,usage):
         values=[]
@@ -450,7 +543,7 @@ class SpeechController:
             store.window = session_window.SessionWindow()
         self.program_pcm = None
         self.initiative_audio_limit = None
-        self.initiative_max_sentences = 1
+        self.initiative_max_sentences = 3
         self.language_voices = None
         self.reply_playable = None
         self.memory_worker=MemoryWorker(store,settings,extractor=memory_extractor)
@@ -460,7 +553,6 @@ class SpeechController:
         start=self.clock();wall_start=time.time();deadline=start+self.s.turn_timeout
         initiative=viewer.startswith('ray-initiative:')
         brief = initiative and self.initiative_audio_limit is not None
-        series = followup if brief and getattr(followup, "preparation", "") else None
         live_host = viewer == viewer_key('live-host','host')
         take = studio_take.for_turn(self.store, turn_id) if live_host else None
         character_epoch = None
@@ -470,10 +562,17 @@ class SpeechController:
                     return {}
                 character_epoch = self.character.begin(turn_id,comment,initiative=initiative,viewer=viewer,opening=followup, scoped_history=bool(take))
         metrics={'clock_started_at':wall_start,'mode':self.s.mode,'first_text_ms':None,'first_sentence_ms':None,'first_audio_ready_ms':None,'reaction_ms':None,'chunks':0,'characters':0,'provider_requests':0}
+        transport = getattr(self.text, 'http', None)
+        series = followup if brief and getattr(followup, 'preparation', '') else None
+        if brief and not series and not cancel.is_set() and isinstance(transport, GeminiStreamConnection):
+            if transport.prepare_for_turn():
+                metrics['gemini_preconnect_ms'] = round((self.clock() - start) * 1000, 3)
         speech = self.speech
         voices = self.language_voices if self.character and isinstance(self.text, GeminiText) and not initiative else None
         fallback = self.s.language[:2]
         threshold = self.s.tts_language_confidence
+        public_ground = getattr(self, 'public_grounding', None) if viewer.startswith(('twitch:', 'youtube:')) else None
+        ground = None
         reply=[];sentences=queue.Queue(maxsize=2);producer_error=[];worker_stop=threading.Event();aux=[];metrics_lock=threading.Lock()
         def current():return not cancel.is_set() and not worker_stop.is_set() and self.clock()<deadline
         def publish(kind,**data):
@@ -483,6 +582,8 @@ class SpeechController:
                 try:sentences.put(value,timeout=.05);return
                 except queue.Full:pass
         twitch_viewer = viewer.startswith('twitch:')
+        viewer_reply = viewer.startswith(('twitch:', 'youtube:'))
+        content_pace = explicit_content_pace(comment) if viewer_reply and voices else None
         reserved_name = getattr(self.text, "reserved_operator_name", "")
         claimed_role = twitch_viewer and twitch_viewer_role.claims_role(comment, reserved_name)
 
@@ -503,14 +604,20 @@ class SpeechController:
         binding = {}
         developer_speaker=self.store.start(turn_id,memory_viewer,comment,developer_id=self.s.developer_id,
                                            window_binding=binding if session_mode else None)
+        if live_host:
+            metrics['host_timing'] = {'turn_registered': time.time()}
         typed_host = False
-        if live_host and voices and getattr(voices.get('ja'), 'streams_program_pcm', False):
+        if live_host and voices and any(getattr(voice, 'streams_program_pcm', False) for voice in voices.values()):
             # The STT console namespaces its text submissions as text:<input id>.
             # Microphone turns have the same host identity but use a bare input id.
             with self.store.connect() as db:
                 origin = db.execute('SELECT message_id FROM comment_inbox WHERE turn_id=? AND source=?',
                                     (turn_id, 'live-host')).fetchone()
             typed_host = bool(origin and re.fullmatch(r'text:[0-9a-f]{32}', origin[0]))
+        if typed_host and hasattr(voices['en'], 'typed_host_reply'):
+            english = copy(voices['en'])
+            english.typed_host_reply = True
+            voices = {**voices, 'en': english}
         ram_rows = ()
         def read_window(*, touch=False):
             if not binding:
@@ -521,6 +628,8 @@ class SpeechController:
             ram_rows = read_window(touch=True)
             metrics['session_window'] = dict(hit=bool(ram_rows), input_pairs=len(ram_rows),revision=binding.get('revision'))
         if self.character:self.memory_worker.wake()
+        if live_host:
+            metrics['host_timing']['history_start'] = time.time()
         history_count = self.s.memory_turns
         if take:
             # Keep the opening premise available throughout a short studio recording.
@@ -532,22 +641,74 @@ class SpeechController:
                 return self.store.history(memory_viewer,count,turn_id=turn_id,take=take,verbatim=True)
             return self.store.history(memory_viewer,count,turn_id=turn_id)
         operator_name = getattr(self.text, 'studio_operator_name', '') if live_host else ''
-        cooldown = False
-        if operator_name:
-            last_two = self.store.history(memory_viewer, 2, turn_id=turn_id, take=take, verbatim=True)
-            cooldown = studio_take.address_on_cooldown(operator_name, comment, last_two)
-        history=prior(history_count)
+        last_two = []
+        if operator_name and take and history_count:
+            history = self.store.history(memory_viewer, history_count, turn_id=turn_id, take=take,
+                                         verbatim=True, address_replies=last_two)
+        else:
+            if operator_name:
+                last_two = self.store.history(memory_viewer, 2, turn_id=turn_id, take=take, verbatim=True)
+            history = prior(history_count)
+        subject = conversation_grounding.followup_subject(comment) if not initiative else None
+        board = None
+        if isinstance(followup, CharacterOpening) and followup.board_question and self.character:
+            previous = self.character.last_board
+            if previous and previous[0] == followup.board_question:
+                board = previous[1]
+
+        def resolve_grounding(recent):
+            if public_ground and public_ground.offer:
+                if self.grounding_current(public_ground.offer):
+                    return public_ground
+                return None
+            if board:
+                exchange = self.store.followup_exchange(board.turn, board.owner, self.s.mode,
+                                                        opening=CharacterOpening(board.topic).message)
+                if exchange:
+                    return conversation_grounding.Grounding(ray_words=exchange[1][:600], mode='same_board')
+            if public_ground:
+                return public_ground
+            if not initiative and semantic_enabled and candidates and not take:
+                recent, _ = speech_background(self.s, comment, True, generation_decision.get('value'),
+                                              recent, [], selected=generation_decision.get('grounding_notes', ()))
+            evidence = conversation_grounding.dialogue_evidence(comment, recent) if not initiative else None
+            if not evidence and not recent and not take and subject == '':
+                opening = self.store.opening_history(self.character, character_epoch, self.s.mode)
+                return conversation_grounding.opening_evidence(opening)
+            return evidence
+
+        def grounding_current():
+            if ground.offer:
+                return self.grounding_current(ground.offer)
+            if session_mode and ram_rows and ground.mode in ('continue', 'same_subject') and not public_ground:
+                # The caller validates these exact owner-scoped rows before dispatching any speech.
+                return True
+            if public_ground or ground.mode in ('current_turn','unresolved_reference'):
+                return True
+            if (history_count > 1 and not session_mode and not take and not semantic_enabled and not ground.earlier_request
+                    and (ground.mode == 'same_subject' or (ground.mode == 'continue' and subject == ''))):
+                if resolve_grounding(prior(1)) == ground:
+                    return True
+                # More rows may have been omitted by the one-pair privacy scan.
+            return resolve_grounding(prior(history_count)) == ground
+
+        cooldown = bool(operator_name) and studio_take.address_on_cooldown(operator_name, comment, last_two)
         recent_for_route = history if self.s.memory_turns >= 4 or not self.character else prior(4)
-        if not take:
+        if not take and not (viewer_reply and recent_for_route):
             recent_for_route = recent_for_route + self.store.opening_history(self.character,character_epoch,self.s.mode)
+        if live_host:
+            metrics['host_timing']['route_start'] = time.time()
         route = self.character.route(character_epoch, comment, recent_for_route,
-                                     initiative=initiative) if self.character else DialogueRoute()
+                                     initiative=initiative, viewer_reply=viewer_reply) if self.character else DialogueRoute()
         audience = viewer.startswith('audience:')
         rag = route.allow_retrieval(metrics, comment) and not audience
-        memory_wait=self.clock()
+        if live_host:
+            metrics['host_timing']['route_end'] = time.time()
         viewer_recall = (self.s.twitch_recall_mode if viewer.startswith('twitch:') and self.s.memory_enabled else 'off')
+        public_recap = public_ground and public_ground.mode == 'previous_topic' and public_ground.ray_words
         use_viewer_recall = viewer_recall != 'off'
         semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off' and not use_viewer_recall and not take
+        memory_wait=self.clock()
         if semantic_enabled:self.memory_worker.wake()
         # A live reply uses committed memories while the remote extraction runs in the background.
         if rag and not (use_viewer_recall or semantic_enabled or self.memory_worker.live_extraction) and not self.memory_worker.wait_for(viewer,cancel=cancel):
@@ -575,6 +736,14 @@ class SpeechController:
                                         and not viewer_dialogue.asks_ray_preference(comment) and not source_block_reason(comment))
             if session_mode and ram_rows and viewer_recall_search.recent_reference(comment):
                 eligible = False
+            if public_recap:
+                eligible = False
+            if eligible and subject is not None:
+                # An actual named, on-air reference is separate from the listener's personal memories.
+                scoped = prior(history_count) if not session_mode else session_window.messages(
+                    session_window.validated(self.store, binding.get('key'), ram_rows), history_count)
+                if resolve_grounding(scoped):
+                    eligible = False
             candidates = lookup(self.store, viewer, comment, self.s, turn_id) if eligible else []
             recall = metrics['twitch_recall'] = dict(mode=viewer_recall, candidate_count=len(candidates),
                 sqlite_ms=round((self.clock()-begin)*1000, 3) if eligible else 0, wait_ms=0,
@@ -591,7 +760,7 @@ class SpeechController:
         lead_render = None
         generation_history=history
         def prepare_context(key, *, repair=False):
-            nonlocal generation_history, ram_rows, topic_evidence, taste
+            nonlocal generation_history, ram_rows, topic_evidence, taste, ground
             # Refresh before dispatch: a removed source cannot survive in the
             # adapter's context from an earlier turn.
             if use_viewer_recall:
@@ -636,6 +805,18 @@ class SpeechController:
                 ram_rows = session_window.validated(self.store,binding.get('key'),read_window())
                 metrics['session_window'].update(sent_pairs=len(ram_rows), validate_ms=round((time.perf_counter()-began)*1000,3))
             recent=prior(history_count)
+            if public_ground and public_ground.offer and not self.grounding_current(public_ground.offer):
+                raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
+            generation_decision['grounding_notes'] = notes
+            ground = None if use_viewer_recall and eligible else resolve_grounding(recent)
+            if (not ground and not initiative and (viewer_reply or live_host) and not notes and not candidates
+                    and not (use_viewer_recall and eligible)):
+                ground = conversation_grounding.current_evidence(comment, recent)
+            if ground:
+                metrics['conversation_grounding'] = ground.mode
+                if ground.offer:
+                    metrics['world_topic_resume'] = ground.offer.fact.entity
+                    metrics['world_topic_revision'] = ground.offer.revision
             generation_decision['recent'] = recent
             if pace_questions:
                 cadence_history=recent if self.s.memory_turns>=JAPANESE_QUESTION_WINDOW else prior(JAPANESE_QUESTION_WINDOW)
@@ -650,7 +831,7 @@ class SpeechController:
             elif followup is not None:
                 generation_history = self.store.followup_history(followup,self.s.mode)
                 context = []
-            else:
+            elif not (viewer_reply and recent):
                 generation_history = generation_history + self.store.opening_history(self.character,character_epoch,self.s.mode)
             context_supported=hasattr(self.text,'set_context')
             if context_supported:self.text.set_context(context)
@@ -675,6 +856,11 @@ class SpeechController:
             hook=claim_hook(self.store,self.s.mode,viewer,turn_id,comment,route.unspoken_hooks) if not take and route.dialogue_policy=='SHIFT_TO_HOOK' else ''
             plan=self.character.plan(comment,memories,background,initiative=initiative,epoch=character_epoch,
                                      host_speaking=live_host or developer_speaker,hook=hook) if self.character else None
+            if plan and viewer_reply:
+                pace_languages = tuple(lang for lang, voice in (voices or {}).items() if supports_pace(voice))
+                preference_topics = (viewer_dialogue.topics_in(comment)
+                                     if viewer_dialogue.asks_ray_preference(comment) else ())
+                plan = plan.for_viewer(pace_languages, preference_topics)
             dialogue_mode = ''
             disclosure, public_lines = '', ()
             labels, exchange_count = (), 0
@@ -830,12 +1016,45 @@ class SpeechController:
                 extension = None
         original_pieces = []
 
+        def inquiry_call(offer, purpose, generate):
+            if not current() or not self.grounding_current(offer):
+                return False
+            job = prepared('gemini','generate',{'purpose':purpose})
+            sent = False
+            def book(size, limit):
+                nonlocal sent
+                if not current() or not self.grounding_current(offer):
+                    raise ProviderError('TURN_CANCELLED')
+                if self.s.mode=='cloud' and self.s.monthly_reply_llm_usd:
+                    self.store.dispatch_budgeted_reply(job,size,limit,1,self.s.monthly_reply_llm_usd)
+                else:
+                    self.store.call_state(job,'dispatched' if self.s.mode=='cloud' else 'simulated',attempted=self.s.mode=='cloud')
+                if self.s.mode=='cloud':
+                    with metrics_lock:
+                        metrics['provider_requests']+=1
+                sent = True
+            try:
+                value, usage = generate(book)
+                self.store.call_usage(job,usage)
+                received(job,'gemini')
+                accepted(job,'gemini')
+                return value if current() and self.grounding_current(offer) else None
+            except Exception as exc:
+                # No generated text may be aired on an inconclusive review.
+                code = str(exc) if isinstance(exc,ProviderError) else 'TOPIC_REVIEW_UNAVAILABLE'
+                if sent:
+                    state = 'failed' if code.startswith('PROVIDER_HTTP_') else 'outcome_unknown'
+                else:
+                    state = 'cancelled_before_send' if code=='TURN_CANCELLED' else 'held'
+                self.store.call_state(job,state,code=code)
+                return False
+
         def finish_with_extension():
             from . import reply_extension
-            if not extension or producer_error or not original_pieces or not current():
+            if not extension or producer_error or not original_pieces or not current() or (ground and ground.bounded(comment)):
                 return
             original = ' '.join(original_pieces)
-            if viewer_subject.asked_subject(original):
+            if viewer_subject.asked_subject(original) or generation_decision.get('pace_only'):
                 return
             subject = generation_decision.get('confirmed_subject')
             language = metrics.get('tts_route', {}).get('language', fallback)
@@ -859,6 +1078,15 @@ class SpeechController:
                 return
             ctx = dict(language=language, viewer_comment=comment, original=original,
                        history=[(role,line) for role,line in recent if not sensitive(line)])
+            if ground:
+                if not grounding_current():
+                    report['outcome'] = 'source_unavailable'
+                    return
+                ctx['conversation_evidence'] = ground.data()
+            if viewer_reply:
+                ctx['viewer_reply'] = True
+            if 'voice_delivery' in metrics:
+                ctx['voice_delivery'] = dict(metrics['voice_delivery'])
             if subject:
                 if len(ctx['history']) != 2:
                     report['outcome'] = 'source_unavailable'
@@ -897,12 +1125,16 @@ class SpeechController:
                 if not current() or extension.skip_reason() or self.reply_playable and not self.reply_playable():
                     report['outcome'] = 'source_changed'
                     return
-                if subject and session_window.validated(self.store,binding['key'],ram_rows) != ram_rows:
+                if (subject or (ground and ram_rows)) and session_window.validated(self.store,binding['key'],ram_rows) != ram_rows:
                     report['outcome'] = 'source_changed'
                     return
                 room = self.s.max_chunks - len(original_pieces)
                 lines = reply_extension.validated(chunks,original,language,self.s.max_reply_chars-len(original),
                                                   min(1, room) if subject else room, confirmation=bool(subject))
+                if ground:
+                    lines = [line for line in lines if ground.check(line.speech, language, comment) == line.speech]
+                    if not grounding_current():
+                        lines = []
                 if subject:
                     lines = [line for line in lines
                              if not viewer_subject.asked_subject(line.speech)
@@ -927,6 +1159,8 @@ class SpeechController:
 
         def generate():
             nonlocal speech, lead_render
+            if live_host:
+                metrics['host_timing']['generate_enter'] = time.time()
             buffer=SentenceBuffer(self.s.sentence_chars);characters=0;key=None;got_response=False
 
             def select_fixed(action, target, *, verify_memory=False):
@@ -955,6 +1189,14 @@ class SpeechController:
                         output = PublicOutput(line)
                         publish('character_action',**output.action())
                         put(output)
+                    return
+                if public_recap:
+                    # Repeat only a completed public utterance from this program's playout ledger.
+                    metrics['conversation_grounding'] = 'previous_topic'
+                    metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000,2)
+                    sentence = PublicOutput(public_recap)
+                    publish('character_action',**sentence.action())
+                    put(sentence)
                     return
                 if voices and explicit_unsupported_request(comment):
                     if not current():return
@@ -985,15 +1227,26 @@ class SpeechController:
                 key=prepared('gemini','generate',{'comment_characters':len(comment),'history_turns':len(history)//2})
                 if not dispatch(key,'gemini'):return
                 speaker={'developer_speaker':developer_speaker} if isinstance(self.text,GeminiText) else {}
+                if ground and isinstance(self.text, GeminiText):
+                    speaker['grounding'] = ground
                 if twitch_viewer and isinstance(self.text, GeminiText):
                     speaker['unverified_twitch_viewer'] = True
+                cue = getattr(self, 'on_air_cue', None)
+                if (cue and isinstance(self.text, GeminiText) and (twitch_viewer or live_host)
+                        and not take and not (use_viewer_recall and eligible) and time.monotonic() < cue.until
+                        and not (ground and (ground.offer or ground.mode == 'previous_topic'))):
+                    speaker['on_air_cue'] = cue
+                    metrics['on_air_context'] = {'lines': len(cue.lines), 'moves': len(cue.moves),
+                                                 'action': cue.action}
                 if isinstance(self.text,GeminiText) and 'japanese_turn' in generation_decision:
                     speaker['japanese_turn']=generation_decision['japanese_turn']
+                if isinstance(followup,CharacterOpening) and followup.board_question and isinstance(self.text,GeminiText):
+                    speaker['what_if_topic'] = followup.board_question
                 if brief and isinstance(self.text,GeminiText):
                     speaker['brief_opening'] = True
                     if isinstance(followup,CharacterOpening):
-                        if followup.board_question:
-                            speaker['what_if_topic'] = followup.board_question
+                        if offer := getattr(followup, 'offer', None):
+                            speaker['world_offer'] = offer
                         if followup.monologue_style:
                             speaker['monologue_style'] = followup.monologue_style
                         if followup.recent_openings:
@@ -1008,7 +1261,8 @@ class SpeechController:
                     speaker['short_host'] = True
                     self.text.prompt += (
                         '\nFor a Japanese reply to the co-host, sentence one is your answer in 6–12 characters '
-                        'including its final punctuation. For a yes/no question, immediately state your position. '
+                        'including its final punctuation. For a longer English reply, open with a short, '
+                        'standalone sentence or clause ending in punctuation. For a yes/no question, immediately state your position. '
                         'The host submitted text; you received no audio for this message. '
                         'Do not echo the question. ' + generation_decision.get('host_direction', '')
                     )
@@ -1035,8 +1289,53 @@ class SpeechController:
                 plan=generation_decision.get('character_plan')
                 decoder=PublicDecoder(structured=bool(getattr(self.text.stream,'ray_public_output',False)),buffer=buffer,plan=plan,limit=self.s.max_reply_chars,language_routing=bool(voices), expand_wire=getattr(self.text,'expand_studio_output',None)) if self.character else None
                 pending = None
+                call_timing = None
                 def enqueue(sentence):
                     nonlocal pending, speech
+                    if call_timing is not None and isinstance(sentence, PublicOutput) and decoder.structured:
+                        call_timing.setdefault('validated_speech_ms', round((self.clock() - start) * 1000, 3))
+                    if speaker.get('world_offer'):
+                        from ravora.topic_inquiry import breath_groups, from_fact
+                        offer = speaker['world_offer']
+                        if not self.grounding_current(offer) or not isinstance(sentence, PublicOutput):
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_UNAVAILABLE'
+                            return
+                        focus = sentence.speech
+                        inquiry = from_fact(offer.fact)
+                        if focus not in inquiry.questions():
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_ABSTAINED'
+                            return
+                        lang = self.s.language[:2]
+                        capacity = min(6, self.s.max_chunks)
+                        metrics['world_topic_choice'] = focus
+                        account = inquiry_call(offer, 'topic_composition', lambda book:
+                            self.text.write_inquiry(offer,focus,lang,capacity,book))
+                        if not account:
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_NO_ACCOUNT'
+                            return
+                        parts = [p for role in ('noticed','checked','perspective') for p in account[role]]
+                        parts = breath_groups(parts,lang,self.s.max_chunks)
+                        if not parts:
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
+                            return
+                        wording = ('' if lang=='ja' else ' ').join(parts)
+                        if len(wording)>self.s.max_reply_chars:
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
+                            return
+                        metrics['world_topic_review'] = bool(inquiry_call(offer,'topic_thought_check',lambda book:
+                            self.text.review_topic_thought(offer,wording,lang,book,focus=focus)))
+                        if not metrics['world_topic_review']:
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_THOUGHT_UNVERIFIED'
+                            return
+                        metrics['world_topic_inquiry'] = dict(focus=focus,source=offer.fact.citation,
+                                                              observation=inquiry.inspect(focus),parts=parts,
+                                                              checked=account['checked'],perspective=account['perspective'])
+                        metrics['world_topic_reflection'] = wording
+                        sentence = replace(sentence, speech=wording)
+                    if (brief and ground and isinstance(sentence,PublicOutput)
+                            and ground.repeats_board(sentence.speech)):
+                        metrics['initiative_hold'] = 'BOARD_OPENING_DUPLICATE'
+                        return
                     if session_mode and eligible and recall.get('clarified'):
                         return
                     if metrics['first_sentence_ms'] is None:
@@ -1080,12 +1379,21 @@ class SpeechController:
                         if voices:
                             sentence = normalize_name(sentence, target)
                         if not readable(sentence.speech, target):
+                            if speaker.get('world_offer'):
+                                metrics['initiative_hold'] = 'WORLD_TOPIC_LANGUAGE'
+                                return
                             pending = ('repair', target)
+                            return
+                    requested_pace = content_pace or decoder.requested_pace
+                    if voices and requested_pace and not viewer_subject.asked_subject(sentence.speech):
+                        sentence = apply_pace(sentence, requested_pace, target)
+                        if not requested_pace.endswith('_and_answer'):
+                            emit_speech(sentence)
                             return
                     if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
                         emit_speech(sentence)
                         return
-                    if (voices and decoder.structured and not initiative and not (session_mode and eligible)
+                    if (voices and decoder.structured and not initiative and not (ground and ground.bounded(comment)) and not (session_mode and eligible)
                             and (not twitch_viewer or viewer_tone == 'chat')
                             and viewer.startswith(('twitch:','youtube:')) and not isinstance(speech,RecordedReply)):
                         question = viewer_dialogue.reciprocal_question(comment,sentence.speech,target,generation_decision['recent'])
@@ -1101,6 +1409,28 @@ class SpeechController:
                             sentence = PublicOutput(host_text.first_sentence(sentence.speech), sentence.expression, sentence.motion)
                     emit_speech(sentence)
 
+                def apply_pace(sentence, request, language):
+                    nonlocal speech
+                    if not request or not current() or isinstance(speech, RecordedReply):
+                        return sentence
+                    pace = request.removesuffix('_and_answer')
+                    supported = supports_pace(speech, pace)
+                    if supported:
+                        speech = voice_at_pace(speech, pace)
+                    metrics['voice_delivery'] = dict(requested=pace, supported=supported, applied=False, voice=speech.voice)
+                    if not request.endswith('_and_answer'):
+                        generation_decision['pace_only'] = True
+                        if supported:
+                            wording = 'この速さはどうかな？' if language == 'ja' else 'How does this pace sound?'
+                        else:
+                            wording = '速さは今のままだよ。短く話すね。' if language == 'ja' else "My speed is fixed. I can keep it short."
+                        return replace(sentence, speech=wording)
+                    if not supported:
+                        limitation = '速さは今のままだよ。' if language == 'ja' else 'My speed is fixed. '
+                        if len(limitation + sentence.speech) <= self.s.max_reply_chars:
+                            return replace(sentence, speech=limitation + sentence.speech)
+                    return sentence
+
                 def normalize_name(sentence, target):
                     text = normalize_voice_name(sentence.speech, target)
                     if text == sentence.speech:
@@ -1110,6 +1440,14 @@ class SpeechController:
 
                 def checked_memory_output(sentence, language):
                     nonlocal speech
+                    if ground:
+                        if not grounding_current():
+                            raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
+                        original = sentence.speech if isinstance(sentence, PublicOutput) else sentence
+                        wording = ground.check(original, language, comment)
+                        if wording != original:
+                            metrics['conversation_grounding_repaired'] = True
+                            sentence = replace(sentence, speech=wording) if isinstance(sentence, PublicOutput) else wording
                     if 'host_anchor' in generation_decision:
                         from ravora import host_text
                         if host_text.anchored_history(comment, prior(history_count)) != generation_decision['host_anchor']:
@@ -1159,6 +1497,11 @@ class SpeechController:
                 def emit_speech(sentence):
                     nonlocal characters
                     language = metrics.get('tts_route', {}).get('language', fallback)
+                    if live_host and language == 'ja' and not take and not characters and not isinstance(speech, RecordedReply):
+                        answer = host_greeting_reply(comment, sentence.speech)
+                        if answer != sentence.speech:
+                            metrics['host_greeting_echo_removed'] = True
+                            sentence = replace(sentence, speech=answer)
                     safe = role_safe_text(sentence.speech, language)
                     if safe != sentence.speech:
                         sentence = PublicOutput(safe)
@@ -1177,34 +1520,34 @@ class SpeechController:
                         parts = japanese_reply_parts(sentence.speech)
                         if generation_decision.get('choice_lead'):
                             parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
-                        if typed_host or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
+                        short_answer = (getattr(self, 'series_interruption', False) and len(parts) == 2
+                                        and re.search(r'[。！？][」』）]?$', parts[0]))
+                        if typed_host or short_answer or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
                             pieces = parts
                     if initiative and self.program_pcm and decoder.structured:
                         # The complete structured response has passed validation. Each media
                         # segment can now finish independently, including a streaming prefix.
                         pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
                         pieces = pieces[:self.s.max_chunks]
-                    if brief and self.initiative_max_sentences == 1:
-                        # Only one validated, whole sentence is ever submitted to TTS for an opening.
-                        # This leaves all further provider capacity for the next human turn.
-                        if metrics.get('initiative_line_selected'):
-                            return
-                        pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)[:1]
-                        if not pieces:
-                            return
-                        line = pieces[0]
-                        japanese = self.s.language.startswith('ja') or bool(re.search(r'[ぁ-ヿ一-鿿]',line))
-                        if (len(line)>16 if japanese else len(line.split())>6 or len(line)>48):
-                            metrics['initiative_hold'] = 'INITIATIVE_TEXT_TOO_LONG'
-                            return
-                        metrics['initiative_line_selected'] = True
-                    elif brief:
+                    if brief:
                         # Mini-talk mode: up to N short, sentence-interruptible segments.
                         # Long comma-chained clauses are split at natural punctuation so Kanon/Kokoro
                         # segments reliably stay under the per-segment interruptibility budget.
                         max_segs = max(1, int(getattr(self, 'initiative_max_sentences', 3)))
                         selected = int(metrics.get('initiative_lines_selected', 0))
                         if selected >= max_segs:
+                            return
+                        if account := metrics.get('world_topic_inquiry'):
+                            pieces = account['parts']
+                            if ''.join(''.join(pieces).split()) != ''.join(sentence.speech.split()):
+                                metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
+                                return
+                            metrics['initiative_lines_selected'] = len(pieces)
+                            metrics['initiative_line_selected'] = True
+                            for part in pieces:
+                                original_pieces.append(part)
+                                publish('character_action',**sentence.action())
+                                put(PublicOutput(part,sentence.expression,sentence.motion))
                             return
                         raw_pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
                         pieces = []
@@ -1232,6 +1575,9 @@ class SpeechController:
                                 if part and len(pieces) + selected < max_segs:
                                     pieces.append(part)
                         if not pieces:
+                            return
+                        if speaker.get('world_offer') and ''.join(''.join(pieces).split()) != ''.join(sentence.speech.split()):
+                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
                             return
                         metrics['initiative_lines_selected'] = selected + len(pieces)
                         metrics['initiative_line_selected'] = True
@@ -1301,7 +1647,18 @@ class SpeechController:
                         aux.append(thread)
                         thread.start()
                     speaker['before_send']=prepare_voice
-                for delta in self.text.stream(comment,generation_history,**speaker):
+                def stream_reply(purpose, **extra):
+                    nonlocal call_timing
+                    if isinstance(getattr(self.text, 'http', None), GeminiStreamConnection):
+                        call_timing = {'call_id': key, 'purpose': purpose}
+                        metrics.setdefault('gemini_timing', []).append(call_timing)
+
+                        def mark(field):
+                            call_timing[field] = round((self.clock() - start) * 1000, 3)
+                        extra['on_timing'] = mark
+                    return self.text.stream(comment, generation_history, **speaker, **extra)
+
+                for delta in stream_reply('primary'):
                     if not got_response:received(key,'gemini');got_response=True
                     if not current():break
                     if not isinstance(delta,str):raise ProviderError('INVALID_GENERATED_TEXT')
@@ -1330,7 +1687,7 @@ class SpeechController:
                                                    limit=self.s.max_reply_chars, language_routing=bool(voices),
                                                    expand_wire=getattr(self.text,'expand_studio_output',None))
                             started = False
-                            for delta in self.text.stream(comment,generation_history,**speaker,speech_repair_language=target):
+                            for delta in stream_reply('language_repair', speech_repair_language=target):
                                 if not started:
                                     received(key,'gemini')
                                     started = True
@@ -1341,6 +1698,8 @@ class SpeechController:
                                 accepted(key,'gemini')
                                 return
                             result, = repair.feed('',final=True)
+                            if call_timing is not None:
+                                call_timing['validated_speech_ms'] = round((self.clock() - start) * 1000, 3)
                             result = normalize_name(result, target)
                             self.store.call_usage(key,getattr(self.text,'usage',{}))
                             if repair.unsupported_language_requested:
@@ -1352,7 +1711,7 @@ class SpeechController:
                                 guard['outcome'] = 'repaired'
                                 result = checked_memory_output(result, target)
                                 if result is not None:
-                                    emit_speech(result)
+                                    emit_speech(apply_pace(result, content_pace or decoder.requested_pace or repair.requested_pace, target))
                                 return
                             accepted(key,'gemini')
                         except (ProviderError, CharacterError) as exc:
@@ -1432,8 +1791,67 @@ class SpeechController:
                 publish('reaction_unavailable',reaction='neutral')
             finally:semantic_done.set()
         for function in ((generate,) if initiative else (generate,react)):
-            thread=threading.Thread(target=function,daemon=True);thread.start();aux.append(thread)
+            thread=threading.Thread(target=function,daemon=True)
+            if live_host and function is generate:
+                metrics['host_timing']['generate_start'] = time.time()
+            thread.start();aux.append(thread)
         status='completed';code=None
+        prepared_audio = []
+        def recover_reply(reason, voice, text, index, path):
+            # Never replay an audible prefix or re-submit a request of unknown outcome.
+            backup_failed = voice is not speech and metrics.get('tts_failover', {}).get('outcome') == 'failed'
+            if (not twitch_viewer or not getattr(speech, 'local', False)
+                    or index == 0 and metrics.get('first_pcm_ms') is not None
+                    or not (backup_failed or reason.startswith('LOCAL_TTS_HTTP_')
+                            or reason in ('LOCAL_TTS_CONNECTION_FAILED', 'INVALID_TTS_RESULT'))):
+                raise ProviderError(reason)
+            from .spoken_language import split_reply_audio
+
+            def check():
+                if not current() or self.reply_playable is not None and not self.reply_playable():
+                    raise ProviderError('TURN_CANCELLED')
+
+            def render(part, target, adapter=voice, operation='synthesize'):
+                check()
+                job = prepared('tts', operation, dict(characters=len(part), chunk=index,
+                               purpose='reply_notice' if operation == 'read_recording' else 'reply_split'), voice=adapter)
+                if not dispatch(job, 'tts', voice=adapter):
+                    raise ProviderError('TURN_CANCELLED')
+                try:
+                    stamp = adapter.create(part, target)
+                except Exception as error:
+                    failed(job, 'tts', error, voice=adapter)
+                    raise
+                received(job, 'tts')
+                accepted(job, 'tts')
+                check()
+                return stamp
+
+            check()
+            language = metrics.get('tts_route', {}).get('language', fallback)
+            recovery = dict(chunk=index, reason=reason, outcome='unavailable')
+            metrics.setdefault('reply_voice_recovery', []).append(recovery)
+            if not backup_failed and reason == 'LOCAL_TTS_HTTP_500' and language == 'ja' and len(text) >= 36:
+                try:
+                    stamp = split_reply_audio(text, path, render)
+                except (ProviderError, OSError, EOFError, wave.Error) as error:
+                    if str(error) == 'TURN_CANCELLED':
+                        raise
+                    recovery['split_error'] = str(error) if isinstance(error, ProviderError) else type(error).__name__
+                else:
+                    check()
+                    recovery['outcome'] = 'split'
+                    return text, stamp, False
+            # The previous release already has a recorded clarification. It remains
+            # usable if the voice was unavailable during the new clip's warm-up.
+            for kind in ('voice_error', 'clarify'):
+                notice, recording = fixed_reply(kind, language, speech)
+                if isinstance(recording, RecordedReply):
+                    stamp = render(notice, path, recording, 'read_recording')
+                    recovery.update(outcome='recorded_notice', notice=kind)
+                    return notice, stamp, True
+            raise ProviderError(reason)
+
         try:
             while current():
                 try:sentence=sentences.get(timeout=.05)
@@ -1446,15 +1864,24 @@ class SpeechController:
                     if not isinstance(sentence,PublicOutput):raise ProviderError('PUBLIC_OUTPUT_TYPE_REQUIRED')
                     sentence=sentence.speech
                 index=metrics['chunks'];name=f'{turn_id}-{index}.wav';path=self.output/name
-                publish('sentence',index=index,text=sentence)
+                stop_after_notice = False
+                if not twitch_viewer:
+                    publish('sentence',index=index,text=sentence)
                 supplemental = bool(extension and extension.base_count and index >= extension.base_count)
                 if supplemental and extension.skip_reason():
                     metrics['extension']['outcome'] = extension.skip_reason()
                     break
                 if supplemental and isinstance(speech,RecordedReply):
                     speech = voices[metrics['tts_route']['language']]
+                emotions = getattr(self, 'ray_emotions', None)
+                if emotions:
+                    topic = getattr(series, 'current_topic', None)
+                    section = (topic.section or topic.phase) if topic else 'monologue' if initiative else 'reply'
+                    emotions.submit(turn_id, index, sentence, reply[-1] if reply else '', section, cancel,
+                                    news=bool(topic), playable=self.reply_playable)
                 used_voice = speech
-                rendered = series.clips[index] if series else None
+                recap_clip = getattr(self,'aired_reply_clip',None) if public_recap == sentence and index==0 else None
+                rendered = series.clips[index] if series else recap_clip
                 if isinstance(rendered, futures.Future):
                     # The private reading worker renders the tail while the first chunk plays.
                     # Only the turn worker waits. A viewer can retire this turn immediately.
@@ -1463,13 +1890,20 @@ class SpeechController:
                     if not current():
                         break
                     rendered = rendered.result()
+                    if rendered and series and series.article_url and getattr(speech, 'local', False):
+                        # The reading worker renders the next clip during playout. Give each
+                        # completed local clip a bounded wait for its successor. Silence,
+                        # cancellation and remote requests never renew this deadline.
+                        limit = start + min(len(series.clips), self.s.max_chunks) * self.s.turn_timeout
+                        deadline = min(limit, self.clock() + self.s.turn_timeout)
+                        metrics['reading_ready_chunks'] = index + 1
                 cached_failure = None
                 if index==0 and lead_render and sentence==lead_render[0] and speech is lead_render[1]:
                     try:
                         rendered = lead_render[2].result(timeout=max(.001,deadline-self.clock()))
                     except ProviderError as exc:
-                        # Only a known local 503 can switch to the already configured fallback.
-                        if str(exc)!='LOCAL_TTS_HTTP_503' or not getattr(speech,'fallback_voice',None):
+                        # The candidate's provider failure is already in the ledger.
+                        if not twitch_viewer and (str(exc)!='LOCAL_TTS_HTTP_503' or not getattr(speech,'fallback_voice',None)):
                             raise
                         cached_failure = exc
                     if not current():break
@@ -1489,7 +1923,10 @@ class SpeechController:
                                 raise ProviderError('TURN_CANCELLED')
                             if metrics.get('first_pcm_ms') is None:
                                 metrics['first_pcm_ms'] = round((self.clock()-start)*1000,2)
-                            sink(turn_id, sentence, packet)
+                                delivery = metrics.get('voice_delivery')
+                                if delivery and delivery['supported']:
+                                    delivery.update(applied=True, voice=used_voice.voice)
+                            sink(turn_id, getattr(used_voice, 'preview_caption', None) or sentence, packet)
                         options['on_pcm'] = on_pcm
                     try:
                         if cached_failure:raise cached_failure
@@ -1497,8 +1934,8 @@ class SpeechController:
                             _,timing,wav,pcm = rendered
                             path.write_bytes(wav)
                             if pcm is not None and 'on_pcm' in options:options['on_pcm'](pcm)
-                            if not series:
-                                metrics['parallel_lead_used'] = True
+                            if recap_clip:metrics['replayed_aired_audio'] = True
+                            elif not series:metrics['parallel_lead_used'] = True
                         elif supplemental and getattr(speech,'local',False):
                             from concurrent.futures import Future
                             from tempfile import TemporaryDirectory
@@ -1554,36 +1991,83 @@ class SpeechController:
                     if not rendered:received(key,'tts')
                     duration=timing.get('duration',0)
                     if not isinstance(duration,(int,float)) or not 0<duration<=60 or not path.is_file() or path.stat().st_size>12*1024*1024:raise ProviderError('INVALID_TTS_RESULT')
+                    delivery = metrics.get('voice_delivery')
+                    if delivery and delivery['supported']:
+                        delivery.update(applied=True, voice=used_voice.voice)
                     if reservation:self.store.usage_complete(reservation)
-                    metrics['chunks']+=1;metrics['characters']+=len(sentence);reply.append(sentence)
                     if not rendered:accepted(key,'tts')
                 except Exception as exc:
-                    if rendered or key is None:raise
-                    failure = failed(key,'tts',exc,voice=used_voice)
+                    if rendered:raise
+                    if key is None and exc is not cached_failure:raise
+                    failure = str(exc) if key is None else failed(key,'tts',exc,voice=used_voice)
                     if supplemental:
                         metrics['extension'].update(outcome='tts_failed',code=failure)
                         break
-                    raise ProviderError(failure) from None
-                if not current():break
+                    sentence, timing, stop_after_notice = recover_reply(failure,used_voice,sentence,index,path)
+                    duration = timing['duration']
+                    if stop_after_notice and extension:
+                        extension.expired.set()
+                if twitch_viewer:
+                    publish('sentence',index=index,text=sentence)
                 if brief:
+                    if (offer := getattr(followup,'offer',None)) and not self.grounding_current(offer):
+                        metrics['initiative_hold'] = 'WORLD_TOPIC_UNAVAILABLE'
+                        path.unlink(missing_ok=True)
+                        break
+                    if not current():
+                        path.unlink(missing_ok=True)
+                        break
                     # Validate each mini-talk segment WAV before publishing.
                     with wave.open(str(path),'rb') as wav:
                         seconds = wav.getnframes()/wav.getframerate()
                     if seconds > (25 if series else self.initiative_audio_limit):
-                        if index == 0:
+                        if index == 0 or metrics.get('world_topic_inquiry'):
                             metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
+                        path.unlink(missing_ok=True)
                         break
                     duration = seconds
+                metrics['chunks']+=1;metrics['characters']+=len(sentence);reply.append(sentence)
+                if not current():break
                 self.store.record_utterance(turn_id,index,sentence,path,duration)
                 if metrics['first_audio_ready_ms'] is None:metrics['first_audio_ready_ms']=round((self.clock()-start)*1000,2)
-                opening = {'initiative_has_tail': index + 1 < len(series.lines)} if series else {}
-                caption = timing.get('trend_caption',sentence) if series and series.stance=='signal' else sentence
-                publish('audio',**opening,index=index,text=caption,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
+                opening = {}
+                if brief and (series or getattr(self.text.stream, 'ray_public_output', False)) and 'initiative_lines_selected' in metrics:
+                    opening['initiative_has_tail'] = index + 1 < metrics['initiative_lines_selected']
+                caption = timing.get('trend_caption',sentence) if (getattr(series,'stance','') == 'signal' or
+                    (recap_clip and public_ground.aired_revision.startswith('x-signal-'))) else sentence
+                audio_event = dict(**opening,index=index,text=caption,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
+                # Only a boolean travels with this approved audio. Never forward a stored note.
+                recall_result = metrics.get('twitch_recall', {})
+                if (recall_result.get('outcome') == 'selected' and metrics.get('memory_context_prepared')
+                        and not recall_result.get('clarified') and not stop_after_notice):
+                    audio_event['viewer_recalled'] = True
+                if emotions and stop_after_notice:
+                    # Recovery replaced the sentence. Its original pose must never reach the notice.
+                    emotions.take(turn_id, index)
+                if brief and getattr(followup,'offer',None):
+                    # Only metadata waits here. WAVs are already in the turn directory.
+                    # No partial research talk reaches the encoder, and the synthesizer
+                    # is free for a viewer throughout playout.
+                    prepared_audio.append(audio_event)
+                else:
+                    publish('audio',**audio_event)
+                if stop_after_notice:
+                    worker_stop.set()  # Drop the original tail, including any optional continuation.
+                    break
             if cancel.is_set():status='cancelled'
             elif self.clock()>=deadline:raise ProviderError('TURN_DEADLINE')
             elif brief and metrics.get('initiative_hold') and (not reply or (metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG' and metrics['first_audio_ready_ms'] is None)):
                 status,code='held',metrics['initiative_hold']
+            elif (account := metrics.get('world_topic_inquiry')) and len(reply) != len(account['parts']):
+                status,code='held','WORLD_TOPIC_INCOMPLETE_WORDING'
             elif not reply:raise ProviderError('EMPTY_GENERATED_REPLY')
+            elif prepared_audio:
+                if not self.grounding_current(followup.offer):
+                    status,code='held','WORLD_TOPIC_UNAVAILABLE'
+                else:
+                    metrics['world_topic_audio_prepared_ms'] = round((self.clock()-start)*1000,2)
+                    for event in prepared_audio:
+                        publish('audio',**event)
         except Exception as exc:status='failed';code=str(exc) if isinstance(exc,ProviderError) else 'SPEECH_PIPELINE_FAILED'
         finally:
             # Uncertain calls and partial speech are retained, never retried automatically.
@@ -1666,10 +2150,11 @@ class ConversationBridge:
     def claim(self,token,index):
         with self.lock:
             key=(token.get('turn_id'),index)
-            ready=any(e['kind']=='audio' and e['index']==index for e in self.events)
-            if not self.fence.current(token) or key in self.claims or not ready:return False
+            ready=any(e['kind']=='audio' and e['index']==index and e.get('token')==token for e in self.events)
+            if self.cancel_event.is_set() or not self.fence.current(token) or key in self.claims or not ready:return False
             self.controller.store.chunk_claimed(token['turn_id'],index)
-            self.claims.add(key);return True
+            self.claims.add(key)
+            return True
 
     def stop_initiative_tail(self):
         """Stop generating more segments while the already claimed clip keeps the floor."""
@@ -1683,7 +2168,6 @@ class ConversationBridge:
                 self.finished = True
                 return True
             return False
-
 
     def cancel(self):
         with self.lock:

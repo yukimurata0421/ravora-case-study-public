@@ -1,5 +1,5 @@
 """Slot-owned trend collector and RAM-only idle selection."""
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -18,7 +18,7 @@ from ravora.comments import Comment
 from ravora.database import Connection, Database
 from ravora.ray_character import CharacterOpening
 from ravora.settings import read_env
-from ravora.twitch_schedule import JST
+from ravora.twitch_schedule import ARMS, DURATION, JST, PREPARE_SECONDS
 from ravora import world_sources as sources
 from ravora import news_evidence as news
 from ravora import trend_round
@@ -30,6 +30,8 @@ MIGRATIONS = Path(__file__).resolve().parent / 'migrations/world_topics'
 X_MICROS = 10_000
 MAX_SIGNAL_AGE = 4 * 3600
 MAX_DETAIL_AGE = 6 * 3600
+EXPLANATION_PHASES = frozenset(('text', 'quote', 'discussion', 'report', 'brief', 'clarification',
+                                'drawn', 'unmoved', 'talk'))
 
 
 @dataclass(frozen=True)
@@ -49,11 +51,80 @@ class Offer:
     aired_check: str = ''
     aired_language: str = ''
 
+    @property
+    def topic_key(self):
+        return None if self.fact.kind == 'x_signal' else sources.topic_key(self.fact.title)
+
 
 @dataclass(frozen=True)
 class SignalReading(Offer):
     # Kept out of factual lookup, model inputs and semantic recall.
     label: str = field(default='', repr=False)
+    poll: int = field(default=0, compare=False)
+    observed: float = field(default=0, compare=False)
+    members: tuple = field(default=(), repr=False)
+
+    @property
+    def poll_key(self):
+        return f'x-poll-{self.poll}'
+
+
+def spoken_topic_key(opening):
+    article = getattr(opening, 'article_citation', {}) or {}
+    offer = getattr(opening, 'offer', None)
+    if article.get('kind') == 'signal' or getattr(opening, 'stance', '') == 'signal':
+        return None
+    if article:
+        if 'topic_key' in article:
+            return article['topic_key']
+        return sources.topic_key(article.get('trend') or article.get('url'))
+    return offer.topic_key if offer else None
+
+
+def recorded_trend_feature(article, opts):
+    discovery = article.get('discovery')
+    observation = article.get('trend_observation')
+    if observation:
+        from ravora.japanese_trend_program import dated, observation_matches
+        try:
+            source = observation['source']
+            if discovery == 'yahoo_jp_news':
+                from ravora.japanese_news_desk import REPORT, publisher_link
+                url = article.get('url') or ''
+                route = (article.get('retrieval') or {}).get('route')
+                if (not article.get('trend') or url not in (article.get('related_links') or ())
+                        or route not in ('yahoo_search', 'publisher_fallback')
+                        or not (REPORT.fullmatch(url) or route == 'publisher_fallback' and publisher_link(url))):
+                    return False
+                # The desk retains the article's retrieval channel. The trend's
+                # observation supplies its own source, timestamp and rank.
+                discovery = 'google_trends' if source == 'google' else 'x_jp'
+            return (opts.language == 'ja' and opts.google_region == opts.x_region == 'JP'
+                    and bool(dated(observation['at']))
+                    and observation_matches(source, observation.get('rank'), discovery))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return False
+    if discovery == 'yahoo_jp_news':
+        from ravora.japanese_news_desk import PICKUP, REPORT
+        refs = article.get('article_references') or ()
+        return (opts.language == 'ja' and opts.google_region == 'JP' and bool(REPORT.fullmatch(article.get('url') or ''))
+                and len(refs) == 1 and isinstance(refs[0],str) and bool(PICKUP.fullmatch(refs[0])))
+    if discovery == 'google_trends':
+        source, region = 'google', opts.google_region
+    elif discovery == 'x_' + opts.x_region.lower():
+        source, region = 'x', opts.x_region
+    else:
+        return False
+    if article.get(source+'_region') != region or (opts.english_x_features and region != 'US'):
+        return False
+    poll_id, ranks = article.get(source+'_poll'), article.get(source+'_ranks')
+    return (type(poll_id) is int and poll_id > 0 and isinstance(ranks, (tuple, list)) and bool(ranks)
+            and all(type(rank) is int and 1 <= rank <= 50 for rank in ranks))
+
+
+def spoken_phase(opening):
+    article = getattr(opening, 'article_citation', {}) or {}
+    return article.get('kind') or getattr(opening, 'stance', '') or 'talk'
 
 
 @dataclass(frozen=True)
@@ -66,22 +137,35 @@ class Options:
     round_size: int = 0
     read_unverified_names: bool = False
     article_reading: bool = False
-    in_depth_en: bool = False
+    google_news_rss: bool = False
+    monthly_budgets: tuple = ()
     slot_topic_goal: int = 10
+    in_depth_en: bool = False
+    x_archive: str = ""
+
+    @property
+    def in_depth(self):
+        return self.article_reading and (self.language == 'ja' or self.language == 'en' and self.in_depth_en)
 
     @property
     def english_x_features(self):
-        return self.article_reading and self.in_depth_en and self.language == 'en' and self.x_region == 'US'
+        return self.language == 'en' and self.in_depth
 
+    def budget_for(self, month):
+        return dict(self.monthly_budgets).get(month, self.budget)
 
 
 def options(config, slot, env_file):
-    if config.get('enabled') is not True or datetime.fromtimestamp(slot.start,JST).hour not in config.get('hours_jst', (9, 21)):
+    if config.get('enabled') is not True or datetime.fromtimestamp(slot.start,JST).hour not in config.get('hours_jst', ARMS.values()):
         return None
     lang = slot.language
     region = config.get(lang+'_region', {'ja':'JP','en':'US'}[lang])
     x_region = config.get(lang+'_x_region', region)
     budget = config.get('x_monthly_cents', 0)
+    monthly = config.get('x_monthly_cents_by_month', {})
+    if not isinstance(monthly, dict) or any(not isinstance(m, str) or not re.fullmatch(r'[0-9]{4}-(?:0[1-9]|1[0-2])', m)
+                                            or type(cents) is not int or cents < 0 for m, cents in monthly.items()):
+        raise ValueError('topic_configuration')
     if region not in ('JP','US') or x_region not in sources.WOEID or type(budget) is not int or budget < 0:
         raise ValueError('topic_configuration')
     token = os.environ.get('X_BEARER_TOKEN') or read_env(env_file).get('X_BEARER_TOKEN','')
@@ -94,13 +178,17 @@ def options(config, slot, env_file):
     read_articles = config.get('article_reading', False)
     if type(read_articles) is not bool:
         raise ValueError('topic_article_reading')
-    in_depth = config.get('in_depth_en', False)
     goal = config.get('slot_topic_goal', 10)
-    if type(in_depth) is not bool or type(goal) is not int or not 1 <= goal <= 50:
-        raise ValueError('topic_feature_configuration')
-    if in_depth and lang == 'en' and (not read_articles or x_region != 'US'):
-        raise ValueError('topic_feature_requires_us_x_and_articles')
-    return Options(lang, region, x_region, budget*10_000, token,size,read_names,read_articles,in_depth,goal)
+    if type(goal) is not int or not 1 <= goal <= 100:
+        raise ValueError('slot_topic_goal')
+    english_depth = config.get('in_depth_en', False)
+    if type(english_depth) is not bool:
+        raise ValueError('topic_in_depth_en')
+    archive = config.get('ja_x_archive', '') if lang == 'ja' and x_region == 'JP' else ''
+    if not isinstance(archive, str) or archive and not Path(archive).is_absolute():
+        raise ValueError('topic_ja_x_archive')
+    return Options(lang, region, x_region, budget*10_000, token,size,read_names,read_articles,config.get('google_news_rss') is True,
+                   tuple((m, cents * 10_000) for m, cents in monthly.items()), goal, english_depth, archive)
 
 
 def month_of(now):
@@ -110,23 +198,57 @@ def month_of(now):
 def reserve(db, slot, source, region, opts, now):
     """Reserve every attempted paid request before I/O, even after timeout or process loss."""
     db.execute('BEGIN IMMEDIATE')
-    row = db.execute('SELECT due FROM polls WHERE source=? AND region=? ORDER BY started DESC,id DESC LIMIT 1',
+    row = db.execute('SELECT due,outcome FROM polls WHERE source=? AND region=? ORDER BY started DESC,id DESC LIMIT 1',
                      (source,region)).fetchone()
-    if row and now < row[0]:
+    waiting = row is not None and now < row[0]
+    if waiting and (source != 'x' or row[1] != 'budget'):
         return None
     month = month_of(now)
     outcome, cost = 'pending', 0
     interval = 1200 if source == 'google' else 3600
     if source == 'x':
-        cost = X_MICROS
-        used = db.execute('SELECT COALESCE(SUM(reserved),0) FROM polls WHERE month=?', (month,)).fetchone()[0]
-        if not opts.token:
-            outcome, cost = 'no_credentials', 0
-        elif used+cost > opts.budget:
-            outcome, cost = 'budget', 0
+        if not slot - PREPARE_SECONDS <= now < slot + DURATION - PREPARE_SECONDS:
+            return None
+        if opts.x_archive:
+            if db.execute("SELECT 1 FROM polls WHERE source=? AND region=? AND slot=? AND outcome='ok' LIMIT 1",
+                          (source,region,slot)).fetchone():
+                return None
+        else:
+            cost = X_MICROS
+            used = db.execute('SELECT COALESCE(SUM(reserved),0) FROM polls WHERE month=?', (month,)).fetchone()[0]
+            if not opts.token:
+                outcome, cost = 'no_credentials', 0
+            elif used+cost > opts.budget_for(month):
+                outcome, cost = 'budget', 0
+            if waiting:
+                # A local budget denial sent no HTTP request. A newly funded month
+                # may proceed only when every earlier non-budget cooldown has elapsed.
+                if outcome != 'pending' or db.execute(
+                        "SELECT 1 FROM polls WHERE source=? AND region=? AND outcome!='budget' AND due>? LIMIT 1",
+                        (source, region, now)).fetchone():
+                    return None
     row = db.execute('INSERT INTO polls(slot,source,region,started,due,month,reserved,outcome) VALUES(?,?,?,?,?,?,?,?)',
                      (slot,source,region,now,now+interval,month,cost,outcome))
     return row.lastrowid if outcome == 'pending' else None
+
+
+def archived_rankings(directory, slot, region, now):
+    program = datetime.fromtimestamp(slot, JST)
+    path = Path(directory)/(program.strftime('%Y-%m-%d')+'T18.json')
+    snapshot = json.loads(path.read_bytes())
+    observed = datetime.fromisoformat(snapshot['observed_at'])
+    age = slot-observed.timestamp()
+    if (snapshot.get('source') != 'x_api' or snapshot.get('region') != region
+            or snapshot.get('woeid') != sources.WOEID[region] or not 0 < age <= 600
+            or observed.timestamp() > now):
+        raise ValueError('x_archive_wrong_slot')
+    trends = snapshot['trends']
+    if not trends or len(trends) > 10:
+        raise ValueError('x_archive_invalid_list')
+    rows = sources.x_trends(json.dumps({'data':[{'trend_name':t['trend'],'tweet_count':t['volume']} for t in trends]}))
+    if len(rows)!=len(trends) or any(row.rank!=trend['rank'] for row,trend in zip(rows,trends)):
+        raise ValueError('x_archive_invalid_rank')
+    return rows,observed.timestamp()
 
 
 def poll(store, slot, source, region, opts, now, get, *, active=None):
@@ -138,11 +260,15 @@ def poll(store, slot, source, region, opts, now, get, *, active=None):
         with store.connect() as db:
             db.execute("UPDATE polls SET outcome='cancelled_before_send',reserved=0 WHERE id=?",(ticket,))
         return
+    archived = source == 'x' and bool(opts.x_archive)
     try:
-        rows = sources.discover(source, region, opts.token, get)
+        if archived:
+            rows, observed = archived_rankings(opts.x_archive, slot, region, now)
+        else:
+            rows, observed = sources.discover(source, region, opts.token, get), now
     except Exception as exc:
         outcome = f'http_{exc.code}' if isinstance(exc, HTTPError) else type(exc).__name__
-        due = now + (1200 if source == 'google' else 3600)
+        due = now + (60 if archived else 180 if source == 'google' else 3600)
         if isinstance(exc, HTTPError):
             retry = exc.headers.get('Retry-After','') if exc.headers else ''
             if retry.isdecimal():
@@ -166,7 +292,7 @@ def poll(store, slot, source, region, opts, now, get, *, active=None):
             duplicates += int(bool(prior))
             db.execute('INSERT INTO signals VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(poll,term) DO UPDATE SET safety_hold=MAX(signals.safety_hold,excluded.safety_hold)',
                        (ticket,k,r.name,r.rank,r.volume,r.published,json.dumps(r.links),int(r.safety_hold)))
-        db.execute("UPDATE polls SET outcome='ok',items=?,duplicates=? WHERE id=?",(len(rows),duplicates,ticket))
+        db.execute("UPDATE polls SET outcome='ok',items=?,duplicates=?,started=? WHERE id=?",(len(rows),duplicates,observed,ticket))
 
 
 def fact_revision(fact, language):
@@ -210,11 +336,12 @@ def unique_news(offers):
 
 
 class WorldTopics:
-    def __init__(self, path, studio, session, slot, opts, *, get=sources.fetch, clock=time.time, program_stop=None):
+    def __init__(self, path, studio, session, slot, opts, *, get=sources.fetch, clock=time.time, program_stop=None, preroll=False):
         self.path, self.studio, self.session = path, studio, session
         self.slot, self.opts, self.get, self.clock = slot, opts, get, clock
         self.stop = threading.Event()
         self.program_stop = program_stop
+        self.opens_at = slot.start - PREPARE_SECONDS if preroll else slot.start
         self.snapshot = ()
         self.signal_readings = {}
         self.round_candidates = ()
@@ -223,19 +350,31 @@ class WorldTopics:
         self.round_sources = {}
         from ravora.article_reading import ArticleLibrary
         self.article_library = ArticleLibrary()
+        from ravora.english_trend_features import Index
+        self.japanese_announcements = None
+        self.japanese_primary = None
+        self.english_index = Index()
+        self.english_google_index = Index()
+        self.x_feature_decisions = {}
+        self.japanese_news_desk = None
+        self.news_checked_at = None
+        self.news_reports = {}
+        self.x_feature_poll = None
         self.articles = ()
-        self.completed_topics = frozenset()
-        self.feature_decisions = {}
-        if opts.english_x_features:
-            from ravora.english_trend_features import Index
-            self.english_index = Index()
-        self.sky_bulletins = ()
-        self.sky_refresh = 0
-        self.background_articles = {}
-        self.background_attempts = {}
+        self.japanese_program = None
+        self.trend_program = False
+        self.news_rss_signals = ()
+        self.news_rss_due = 0
+        self.news_rss_outcome = None
         self.unavailable_readings = frozenset()
+        self.explained_topics = frozenset()
+        self.feature_units = {}
+        self.heard_feature_sentences = set()
+        self.finished_briefs = set()
+        self.completed_topics = frozenset()
         self.news = news.NewsIndex(get)
-        self.culture = CultureIndex(get)
+        self.wikidata = sources.WikidataReader()
+        self.culture = CultureIndex(get, self.wikidata)
         self.news_dialogue = {}
         self.fixtures = FixtureIndex(get)
         self.conversation_fixtures = {}
@@ -249,25 +388,145 @@ class WorldTopics:
     def close(self):
         self.stop.set()
         self.thread.join(.1)
+        if binder := getattr(self, 'voice_thread', None):
+            binder.join(35)
 
     def active(self):
         return (not self.stop.is_set() and not (self.program_stop and self.program_stop.is_set())
-                and self.slot.start <= self.clock() < self.slot.end)
+                and self.opens_at <= self.clock() < self.slot.end)
+
+    def load_japanese_program(self):
+        if (getattr(self,'japanese_program',None) is not None or not self.opts.in_depth or
+                self.opts.language != 'ja' or self.opts.x_region != 'JP' or
+                datetime.fromtimestamp(self.slot.start,JST).hour != 19):
+            return
+        plan_path = self.path.parent/'ja-programs'/f'{int(self.slot.start)}.json'
+        try:
+            plan = json.loads(plan_path.read_text())
+            if plan.get('replay') is not False or plan.get('generated_at',float('inf')) >= self.slot.start:
+                return
+            from ravora.japanese_program import readings
+            from ravora.japanese_trend_program import SCHEMA as TREND_SCHEMA
+            self.japanese_program = readings(plan,self.slot.start)
+            self.trend_program = plan['schema'] == TREND_SCHEMA
+            self.articles = tuple(a for a, _ in self.japanese_program.values())
+        except FileNotFoundError:
+            return
+        except (OSError, TypeError, KeyError, ValueError, AttributeError) as exc:
+            LOG.warning('Japanese programme held: %s', type(exc).__name__)
+
+    def needs_topics(self):
+        if getattr(self,'japanese_program',None) is not None and not getattr(self,'trend_program',False):
+            return any(key not in self.completed_topics and key not in self.finished_briefs for key in self.japanese_program)
+        return (self.opts.article_reading or self.opts.round_size > 0) and len(self.completed_topics) < self.opts.slot_topic_goal
+
+    def _remember_report(self, subject, article, speech):
+        if self.opts.language != 'ja' or not speech:
+            return
+        from ravora.japanese_news_desk import report_line
+        if report_line(article.get('check') or ''):
+            title, reports = self.news_reports.get(subject, (article.get('title') or '', ()))
+            if len(reports) < 3:
+                self.news_reports[subject] = title, (*reports, speech)
+
+    def acknowledge_topic(self, opening, complete, *, samples=0, rate=48000):
+        subject = spoken_topic_key(opening)
+        if not subject:
+            return False
+        if self.opts.in_depth:
+            article = getattr(opening, 'article_citation', {}) or {}
+            if (subject in self.completed_topics or spoken_phase(opening) != 'discussion'
+                    or not article.get('in_depth') or not article.get('unit_key')
+                    or not recorded_trend_feature(article, self.opts)
+                    or samples <= 0 or rate <= 0):
+                return False
+            units = self.feature_units.setdefault(subject, {})
+            if article['unit_key'] not in units:
+                self._remember_report(subject, article, ''.join(getattr(opening, 'lines', ())))
+            units.setdefault(article['unit_key'],samples/rate)
+            if article.get('brief'):
+                if complete and article.get('brief_end'):
+                    self.finished_briefs.add(subject)
+                self.explained_topics |= {subject}
+                return False
+            if complete:
+                from ravora.article_reading import FEATURE_MIN_SECONDS, FEATURE_MAX_SECONDS
+                complete = FEATURE_MIN_SECONDS <= sum(units.values()) <= self.feature_limit(subject, FEATURE_MAX_SECONDS)
+        if spoken_phase(opening) in EXPLANATION_PHASES:
+            self.explained_topics |= {subject}
+        if complete and subject in self.explained_topics:
+            self.completed_topics |= {subject}
+            return True
+        return False
+
+    def feature_limit(self, subject, default):
+        planned = (getattr(self,'japanese_program',None) or {}).get(subject)
+        return planned[0].planned_minutes*60 if planned else default
+
+    def restore_completed_topics(self, sessions):
+        from ravora.article_reading import recorded_topic_key
+        with Connection(self.studio.path, readonly=True) as db:
+            rows = db.execute("""SELECT u.topic_key,u.phase,u.completed,
+                json_extract(t.metrics,'$.conversation_series.article.topic_key'),
+                json_extract(t.metrics,'$.conversation_series.article.url'),
+                json_extract(t.metrics,'$.conversation_series.article.title'),
+                json_extract(t.metrics,'$.conversation_series.article.in_depth'),
+                json_extract(t.metrics,'$.conversation_series.article.unit_key'),u.clip_samples,s.sample_rate,t.reply,
+                json_extract(t.metrics,'$.conversation_series.article')
+                FROM studio_program_units u JOIN studio_sessions s USING(session)
+                JOIN studio_inputs i USING(turn_id,session)
+                LEFT JOIN conversation_turns t ON t.turn_id=u.turn_id
+                WHERE u.session IN (SELECT value FROM json_each(?)) AND u.topic_key IS NOT NULL
+                AND u.phase!='signal' AND u.clip_samples>0 AND i.status='played'
+                ORDER BY i.played_at""",
+                (json.dumps(sessions),))
+            explained, completed = set(), set()
+            for stored, phase, done, current_key, url, title, deep, unit, samples, rate, reply, raw_article in rows:
+                provenance = json.loads(raw_article) if raw_article else {}
+                if self.opts.in_depth and not recorded_trend_feature(provenance, self.opts):
+                    continue
+                subject = recorded_topic_key(stored,current_key,url,title,us_feature=self.opts.english_x_features)
+                if self.opts.in_depth:
+                    if phase != 'discussion' or not deep or not unit or not rate:
+                        continue
+                    units = self.feature_units.setdefault(subject,{})
+                    if unit not in units:
+                        self._remember_report(subject, provenance, reply)
+                    units.setdefault(unit,samples/rate)
+                    if provenance.get('brief_played'):
+                        self.finished_briefs.add(subject)
+                    if reply:
+                        from ravora.article_reading import feature_sentences
+                        self.heard_feature_sentences.update(feature_sentences(reply,self.opts.language))
+                if phase in EXPLANATION_PHASES:
+                    explained.add(subject)
+                if done:
+                    completed.add(subject)
+            if self.opts.in_depth:
+                from ravora.article_reading import FEATURE_MIN_SECONDS, FEATURE_MAX_SECONDS
+                completed = {k for k in completed if FEATURE_MIN_SECONDS <= sum(self.feature_units[k].values()) <= self.feature_limit(k, FEATURE_MAX_SECONDS)}
+            self.explained_topics |= explained
+            self.completed_topics |= completed & explained
 
     def run(self):
         try:
             self.store = Database(self.path, migrations=MIGRATIONS)
             with self.store.connect() as db:
                 db.execute('INSERT OR IGNORE INTO sessions VALUES(?,?,?,?,?)',
-                           (self.session,self.slot.start,self.opts.language,self.opts.google_region,self.opts.budget))
+                           (self.session,self.slot.start,self.opts.language,self.opts.google_region,
+                            self.opts.budget_for(month_of(self.slot.start))))
+                db.execute('INSERT OR IGNORE INTO slot_goals VALUES(?,?)', (self.slot.start,self.opts.slot_topic_goal))
+                goal, = db.execute('SELECT goal FROM slot_goals WHERE slot=?',(self.slot.start,)).fetchone()
+                self.opts = replace(self.opts, slot_topic_goal=goal)
+                sessions = [row[0] for row in db.execute('SELECT session FROM sessions WHERE slot=? AND language=?',
+                            (self.slot.start, self.opts.language))]
                 # Only observations and negative lookup caches expire. Costs and on-air receipts survive.
-                if self.opts.english_x_features:
-                    self.completed_topics = frozenset(key for key, in db.execute(
-                        'SELECT topic_key FROM feature_completions WHERE slot=? AND language=?',
-                        (self.slot.start,self.opts.language)))
                 cutoff = self.clock()-86400
-                db.execute('DELETE FROM signals WHERE poll IN (SELECT id FROM polls WHERE started<?)',(cutoff,))
+                db.execute("""DELETE FROM signals WHERE poll IN (SELECT id FROM polls WHERE started<?
+                    AND (source!='x' OR region!='JP' OR started<?))""",(cutoff,self.clock()-72*3600))
                 db.execute('DELETE FROM details WHERE checked<?',(cutoff,))
+            self.load_japanese_program()
+            self.restore_completed_topics(sessions)
             if self.active():
                 self.publish_cached(research=False)
             while self.active():
@@ -286,9 +545,10 @@ class WorldTopics:
         # An old RSS publication cannot become current by fetching it again.
         return db.execute("""SELECT s.term,s.name,p.source,s.rank,p.started,s.published,p.id,s.safety_hold,s.links FROM signals s
           JOIN polls p ON p.id=s.poll WHERE p.started BETWEEN ? AND ? AND p.outcome='ok'
+          AND (?=0 OR p.slot=?)
           AND ((p.source='google' AND p.region=? AND s.published BETWEEN ? AND ?)
             OR (p.source='x' AND p.region=?)) ORDER BY p.started DESC,s.rank""",
-          (now-MAX_SIGNAL_AGE,now,self.opts.google_region,now-MAX_SIGNAL_AGE,now,self.opts.x_region)).fetchall()
+          (now-MAX_SIGNAL_AGE,now,self.opts.article_reading,self.slot.start,self.opts.google_region,now-MAX_SIGNAL_AGE,now,self.opts.x_region)).fetchall()
 
     def refresh(self):
         for source,region in [('google',self.opts.google_region),('x',self.opts.x_region)]:
@@ -322,8 +582,11 @@ class WorldTopics:
                 due, _, health = self.culture.catalog[region]
                 self.source_health['culture_'+region] = {'outcome':health,'next_due':due}
             indexed.extend((r,r.valid_until) for r in records)
-            if self.opts.round_size and self.round_candidates and region == self.opts.x_region and context:
-                day = datetime.fromtimestamp(self.round_candidates[0][2],JST).date()
+            edition = self.round_candidates[0] if self.round_candidates and region == self.opts.x_region else None
+            if not edition and region == 'JP' and self.opts.in_depth:
+                edition = next((v['google'] for v in grouped.values() if 'google' in v and self.opts.google_region == region), None)
+            if edition and context:
+                day = datetime.fromtimestamp(edition[2],JST).date()
                 feeds = {'ntv':lambda:trend_round.ntv(self.get,day,context,now),
                          'tv_asahi':lambda:trend_round.series_announcements(self.get,day,context,now),
                          'jra_card':lambda:trend_round.graded_courses(self.get,day,context,now),
@@ -332,7 +595,7 @@ class WorldTopics:
                     'big_ten':lambda:trend_round.championships(self.get,self.round_context,now),
                     'clubs':lambda:trend_round.football(self.get,self.fixtures.read('eng',now),context,self.round_context,now)}
                 for name, load in feeds.items():
-                    marker = (name,self.round_candidates[0][-1])
+                    marker = (name,edition[-1],frozenset(context))
                     cached = self.round_sources.get(name)
                     if research and self.active() and (not cached or cached[0]!=marker or now>=cached[1]):
                         try:
@@ -357,7 +620,7 @@ class WorldTopics:
         result = {}
         for term, offers in matches.items():
             records = list(offers.values())
-            if self.opts.round_size:
+            if self.opts.round_size or self.opts.in_depth and self.opts.language == 'ja':
                 # Present a dated listing as a namesake on the schedule, not as an explanation
                 # of the trend or a claim about another work (e.g. a book of the same name).
                 listings = [o for o in records if o.fact.kind=='broadcast_listing']
@@ -368,47 +631,88 @@ class WorldTopics:
                 result[term] = chosen.fact
         return result
 
-    def replenish_articles(self, primary, now):
-        """The collection thread tops up the unread inventory, one fixed source per refresh."""
-        from ravora.news_followup import BODIES, JMA_GUIDES, background_excerpt
-        primary_urls = {a.edition.url for a in primary}
-        self.background_articles = {url:a for url,a in self.background_articles.items() if a.expires > now}
-        available = (primary_urls | self.background_articles.keys()) - self.unavailable_readings
-        if len(available) < 3 and self.active():
-            topics = JMA_GUIDES if self.opts.language == 'ja' else BODIES
-            topic = next((t for t in topics if self.background_attempts.get(t, 0) <= now), None)
-            if topic is not None:
-                self.background_attempts[topic] = now + 600
-                try:
-                    extra = background_excerpt(self.opts.language, topic, self.get, now, self.slot.end)
-                except (OSError, ValueError):
-                    extra = None
-                if extra:
-                    self.background_articles[extra.edition.url] = extra
-                    self.background_attempts[topic] = self.slot.end
-        return (*primary, *(a for url,a in self.background_articles.items() if url not in primary_urls))
+    def google_news_articles(self, grouped, held, now):
+        from ravora.news_followup import verified_articles
+        region = self.opts.google_region
+        terms = {term:(row[0], min(self.slot.end, (row[3] if row[3] is not None else row[2])+MAX_SIGNAL_AGE))
+                 for term, by_source in grouped.items()
+                 if (row := by_source.get('google') or (by_source.get('x') if self.opts.x_region == region else None))}
+        if now >= self.news_rss_due:
+            with self.store.connect() as db:
+                ticket = db.execute("""INSERT INTO polls(slot,source,region,started,due,month,reserved,outcome)
+                    VALUES(?,'google_news',?,?,?,?,0,'pending')""",
+                    (self.slot.start,region,now,now+1200,month_of(now))).lastrowid
+            try:
+                self.news_rss_signals = sources.news_rss_signals(region, terms, self.get, now)
+                self.news_rss_outcome = 'ok'
+            except (OSError, ValueError, sources.HTTPException, sources.ET.ParseError) as exc:
+                self.news_rss_signals = ()
+                self.news_rss_outcome = type(exc).__name__
+            self.news_rss_due = now + (1200 if self.news_rss_outcome == 'ok' else 180)
+            with self.store.connect() as db:
+                db.execute('UPDATE polls SET outcome=?,items=?,due=? WHERE id=?',
+                           (self.news_rss_outcome,len(self.news_rss_signals),self.news_rss_due,ticket))
+        self.source_health['google_news'] = dict(outcome=self.news_rss_outcome, next_due=self.news_rss_due)
+        signals = [s for s in self.news_rss_signals if sources.key(s[0]) in terms and s[2] > now]
+        articles = list(self.article_library.find(self.opts.language, signals, self.get, now, discovery='google_news',
+                                                 current_only=self.opts.in_depth))
+        if self.opts.in_depth:
+            # Current publisher records are matched and bound to polls in japanese_articles.
+            return articles
+        self.news.refresh(region, now)
+        records = list(self.news.records(region, now))
+        due, listings, _ = self.news.extra.get((region, 'tvmaze'), (0, (), ''))
+        if due > now:
+            records.extend(listings)
+        current = {}
+        for record in records:
+            fact = record.fact
+            if (record.valid_until <= now or fact.kind not in ('tv_listing', 'race_result', 'reported_preview', 'rematch_preview')
+                    or not record.matches(fact.title) or any(record.mentions(name) for name in held)):
+                continue
+            term = sources.key(fact.title)
+            current.setdefault(term, {})[fact.citation] = record
+
+        for name, links, expiry in signals:
+            editions = current.get(sources.key(name), {})
+            if len(editions) != 1:
+                continue
+            record, = editions.values()
+            fact = record.fact
+            rev = fact_revision(fact,self.opts.language)
+            offer = Offer(rev,'news-'+rev,fact,min(expiry,record.valid_until,self.slot.end),1)
+            for article in verified_articles((offer,),articles,now,self.opts.language):
+                articles.append(replace(article, edition=replace(article.edition,date=fact.detail),
+                    trend=name, links=links, discovery='google_news', source_revision=rev,
+                    sentences=(news_line(fact,self.opts.language),), origin='bulletin'))
+        return articles
 
     def publish_cached(self, *, research):
+        self.load_japanese_program()
         now = self.clock()
         with self.store.connect() as db:
             self.source_health = {source:dict(zip(('outcome','started','next_due'),row)) for source,region in
                 [('google',self.opts.google_region),('x',self.opts.x_region)]
                 if (row := db.execute('SELECT outcome,started,due FROM polls WHERE source=? AND region=? '
                                       'ORDER BY started DESC,id DESC LIMIT 1',(source,region)).fetchone())}
-            latest_google = db.execute("SELECT id FROM polls WHERE source='google' AND region=? AND outcome='ok' "
-                                       "ORDER BY started DESC,id DESC LIMIT 1",(self.opts.google_region,)).fetchone() if self.opts.article_reading else None
+            latest_google = db.execute("SELECT id FROM polls WHERE source='google' AND region=? AND slot=? AND outcome='ok' "
+                                       "AND started<=? ORDER BY started DESC,id DESC LIMIT 1",
+                                       (self.opts.google_region,self.slot.start,now)).fetchone() if self.opts.article_reading else None
             latest_x = db.execute("SELECT id FROM polls WHERE source='x' AND region=? AND outcome='ok' "
-                                  "AND started BETWEEN ? AND ? ORDER BY started DESC,id DESC LIMIT 1",
-                                  (self.opts.x_region,now-MAX_SIGNAL_AGE,now)).fetchone() if self.opts.round_size or self.opts.english_x_features else None
+                                  "AND (?=0 OR slot=?) AND started BETWEEN ? AND ? ORDER BY started DESC,id DESC LIMIT 1",
+                                  (self.opts.x_region,self.opts.article_reading,self.slot.start,now-MAX_SIGNAL_AGE,now)
+                                  ).fetchone() if self.opts.round_size or self.opts.article_reading else None
             grouped = {}
             held = set()
             links = {}
             for term,name,src,rank,seen,pub,ticket,safety_hold,refs in self.observations(db,now):
                 if src == 'google':
                     links.setdefault(term, json.loads(refs))
-                if safety_hold:
+                if safety_hold or sources.SENSITIVE_EVENT.search(name):
                     held.add(term)
-                if (self.opts.round_size or self.opts.english_x_features) and src=='x' and latest_x != (ticket,):
+                if self.opts.article_reading and src=='google' and latest_google != (ticket,):
+                    continue
+                if (self.opts.round_size or self.opts.article_reading) and src=='x' and latest_x != (ticket,):
                     continue
                 item = grouped.setdefault(term,{})
                 item.setdefault(src,(name,rank,seen,pub,ticket))
@@ -418,36 +722,51 @@ class WorldTopics:
         def family(term):
             return sources.PROJECT_KEYS.get(term) or sources.ENTITIES.get(term) or term
         vetoes = {family(term) for term in held}
+        if getattr(self,'japanese_program',None) is not None:
+            planned = tuple(a for a, _ in self.japanese_program.values()
+                            if all(family(sources.key(n)) not in vetoes for n in a.event_terms))
+            if not getattr(self,'trend_program',False) or any(
+                    a.topic_key not in self.completed_topics and a.topic_key not in self.finished_briefs
+                    and a.edition.url not in self.unavailable_readings for a in planned):
+                self.articles = planned
+                return
+        us_rows = sorted((v['x'] for v in grouped.values() if 'x' in v),key=lambda r:r[1]) if (
+            self.opts.english_x_features and self.opts.x_region=='US') else []
+        google_rows = sorted((v['google'] for k,v in grouped.items() if 'google' in v
+                              and latest_google == (v['google'][4],) and family(k) not in vetoes),
+                             key=lambda row:row[1])
         if self.opts.english_x_features:
-            rows = sorted((v['x'] for v in grouped.values() if 'x' in v),key=lambda row:row[1])
-            blocked = held | {term for term in grouped if family(term) in vetoes}
-            articles, self.feature_decisions, health = self.english_index.select(
-                rows[:50], blocked, self.get, now, self.slot.end, research and self.active())
-            self.source_health.update(health)
-            self.articles = articles
-            return
+            grouped = {k:v for k,v in grouped.items() if self.opts.x_region=='US' and 'x' in v}
+            held.update(key for key in grouped if family(key) in vetoes)
+            self.round_candidates = ()
         grouped = {k:v for k,v in grouped.items() if family(k) not in vetoes}
-        if self.opts.article_reading and research:
+        articles = self.articles
+        if self.opts.article_reading and research and not self.opts.english_x_features:
             signals = [(row[0], links.get(term, ()), min(row[3]+MAX_SIGNAL_AGE,self.slot.end))
                        for term, sources_by_name in grouped.items() if (row := sources_by_name.get('google'))
                        and latest_google == (row[4],)]
-            originals = self.article_library.find(self.opts.language, signals, self.get, now, discovery='google_trends')
-            if now >= self.sky_refresh:
-                from ravora.news_followup import home_sky
-                try:
-                    self.sky_bulletins = home_sky(self.opts.language,now,self.get)
-                except (OSError,ValueError):
-                    pass
-                self.sky_refresh = now + (3600 if self.sky_bulletins else 300)
-            self.articles = self.replenish_articles((*originals,*(a for a in self.sky_bulletins if a.expires>now)), now)
+            originals = self.article_library.find(self.opts.language, signals, self.get, now, discovery='google_trends',
+                                                  current_only=self.opts.in_depth)
+            if self.opts.google_news_rss and (grouped or not self.opts.in_depth):
+                seen = {a.edition.url for a in originals}
+                additions = self.google_news_articles(grouped, held, now)
+                originals = (*originals, *(a for a in additions if a.edition.url not in seen))
+            articles = originals
         # The X shortlist controls the rundown. A separately observed Google name
         # can still route a candidate to the existing background/fixture resolver.
         google_names = {k:v['google'][0] for k,v in grouped.items() if 'google' in v
                         and (not self.opts.round_size or self.opts.google_region==self.opts.x_region)}
         if self.opts.round_size:
-            grouped, self.round_context = trend_round.shortlist(grouped,self.opts.round_size)
-            self.round_candidates = tuple(v['x'] for v in grouped.values())
-        matches = self.news_matches(grouped, held, now, research)
+            size = 50 if self.opts.in_depth else self.opts.round_size
+            shortlist, self.round_context = trend_round.shortlist(grouped,size)
+            self.round_candidates = tuple(v['x'] for v in shortlist.values())[:self.opts.round_size]
+            if self.opts.in_depth and self.opts.language == 'ja':
+                for term, signals in grouped.items():
+                    row = signals.get('google')
+                    if row and latest_google == (row[4],):
+                        shortlist.setdefault(term, {})['google'] = row
+            grouped = shortlist
+        matches = self.news_matches(grouped, held, now, research) if grouped or not self.opts.in_depth else {}
         leagues = {}
         if research and self.active() and self.opts.x_region in ('JP','US') and any('x' in v for v in grouped.values()):
             league = 'jp' if self.opts.x_region=='JP' else 'eng'
@@ -513,11 +832,11 @@ class WorldTopics:
                 league = route.get(term)
                 lookup_failed = league is not None and leagues[league] is None
                 if league:
-                    matches = [f for f in leagues[league] or () if matches_subject(f, term)]
-                    if len(matches) == 1:
-                        fact = matches[0]
+                    fixtures = [f for f in leagues[league] or () if matches_subject(f, term)]
+                    if len(fixtures) == 1:
+                        fact = fixtures[0]
                 if not fact:
-                    fact = sources.resolve(name,self.opts.language,google_name,self.get,links=links.get(term, ()),now=now)
+                    fact = sources.resolve(name,self.opts.language,google_name,self.get,links=links.get(term, ()),now=now,reader=self.wikidata)
                 outcome = 'verified' if fact else 'abstained'
                 checked, encoded = now, json.dumps(asdict(fact),ensure_ascii=False) if fact else None
                 if lookup_failed and not fact:
@@ -533,7 +852,62 @@ class WorldTopics:
         # Private questions can use another independently indexed fixture before it is aired.
         # Publish immutable values in one assignment. The comment thread never accesses the index or DB.
         refreshed = {league:{(f.entity, f.detail) for f in facts} for league,facts in leagues.items() if facts is not None}
-        self.snapshot = self.offers(grouped,details,now,held,refreshed)
+        offers = self.offers(grouped,details,now,held,refreshed)
+        if self.opts.english_x_features:
+            articles = self.english_articles(us_rows, held, offers, matches, now, research)
+            if self.opts.google_region == 'US' and google_rows:
+                available = any(a.edition.url not in self.unavailable_readings and a.topic_key not in self.completed_topics
+                                for a in articles)
+                if not available or any(a.google_poll for a in self.articles):
+                    extra, _, health = self.english_google_index.select(google_rows, held, self.get, now, self.slot.end,
+                        research and self.active(), discovery='google_trends')
+                    self.source_health.update({'google_'+k:v for k,v in health.items()})
+                    used = {a.topic_key for a in articles}
+                    articles = (*articles, *(a for a in extra if a.topic_key not in used))
+        elif self.opts.in_depth:
+            if research and self.active() and self.opts.language == 'ja':
+                from ravora.japanese_announcements import JapaneseAnnouncements
+                if self.japanese_announcements is None:
+                    self.japanese_announcements = JapaneseAnnouncements()
+                jp_sources = {source for source, region in (('x', self.opts.x_region), ('google', self.opts.google_region))
+                              if region == 'JP'}
+                jp_signals = {term: {s: row for s, row in signals.items() if s in jp_sources}
+                              for term, signals in grouped.items()}
+                official = self.japanese_announcements.find(jp_signals, self.get, now)
+                from ravora.japanese_primary import PrimaryIndex
+                if self.japanese_primary is None:
+                    self.japanese_primary = PrimaryIndex()
+                rows = [v['x'] for v in jp_signals.values() if 'x' in v]
+                discovered = self.japanese_primary.find(rows, self.get, self.active, official)
+                google_official = (replace(a,discovery='google_trends') for a in official
+                                   if 'google' in jp_signals.get(sources.key(a.trend),{}))
+                articles = (*discovered, *google_official, *articles)
+            articles = self.japanese_articles(articles, grouped, matches, offers, now)
+        if self.opts.in_depth and self.opts.language == 'ja' and self.opts.google_region == 'JP':
+            from ravora.japanese_news_desk import Desk
+            if self.japanese_news_desk is None:
+                from ravora.japanese_news_bank import Bank
+                bank = Bank(self.path.parent/'ja-news-bank.sqlite3') if isinstance(self.path, Path) else None
+                self.japanese_news_desk = Desk(bank, self.slot.start, now)
+                if self.opts.x_archive:
+                    # ja_x_archive is x-hourly/hours; Google trends are archived beside it.
+                    self.japanese_news_desk.trend_dir = Path(self.opts.x_archive).parent
+            desk = self.japanese_news_desk
+            done = self.completed_topics | getattr(self, 'finished_briefs', set())
+            try:
+                outcome = desk.refresh(self.get, now, self.slot.end, self.active, done) or 'ok'
+            except (ValueError, OSError, KeyError, TypeError) as exc:
+                outcome = type(exc).__name__
+            news_items = tuple(a for a in desk.items(now, self.slot.start, done) if not any(
+                term and term in sources.key(a.edition.title) for term in held))
+            self.source_health['yahoo_jp_news'] = dict(outcome=outcome, articles=len(news_items))
+            keys = {a.topic_key for a in news_items}
+            articles = (*news_items, *(a for a in articles if a.topic_key not in keys))
+        self.snapshot = offers
+        self.articles = articles
+        if self.japanese_news_desk is not None:
+            healthy = self.source_health.get('yahoo_jp_news', {}).get('outcome') == 'ok'
+            self.news_checked_at = self.japanese_news_desk.checked_at if healthy else None
         entries = {}
         for fact, expires in self.fixtures.recent(now):
             if any(matches_subject(fact, term) for term in held):
@@ -541,6 +915,103 @@ class WorldTopics:
             revision = fact_revision(fact, self.opts.language)
             entries[revision] = Offer(revision, 'calendar-'+revision, fact, min(expires,self.slot.end), 1)
         self.conversation_fixtures = entries
+
+    def japanese_articles(self, articles, grouped, matches, offers, now):
+        from ravora.news_followup import verified_articles
+        # Only records independently matched to a current trend can supply a new feature.
+        by_revision = {}
+        for term, fact in matches.items():
+            if fact.kind in news.KINDS and fact.kind not in ('film_theme','draft_pick') and term in grouped:
+                by_revision.setdefault(fact_revision(fact, 'ja'), []).append(term)
+        originals = [a for a in articles if a.origin in ('article', 'publisher_event', 'wiki_background')]
+        records = verified_articles((o for o in offers if o.revision in by_revision), originals, now)
+        selected = {}
+        selected_terms = set()
+        selected_urls = set()
+        primary = getattr(self,'japanese_primary',None)
+        for article in (*originals, *records):
+            terms = by_revision[article.source_revision] if article.origin == 'verified' else (sources.key(article.trend),)
+            if article.event_terms:
+                terms = tuple(sources.key(n) for n in article.event_terms)
+            if article.topic_key in selected or selected_terms.intersection(terms) or article.edition.url in selected_urls:
+                continue
+            observations = [(source, row) for term in terms for source, row in grouped.get(term, {}).items()]
+            if article.origin in ('publisher_event','wiki_background') and article.discovery_region == 'JP':
+                observations = [(s, r) for s, r in observations
+                                if (self.opts.x_region if s == 'x' else self.opts.google_region) == 'JP']
+            if primary:
+                observations = [(s,r) for s,r in observations if s != 'x' or
+                                not ((hit := primary.results.get((r[4],r[0]))) and hit.reason=='sensitive_event')]
+            if article.event_terms or article.source_revision.startswith('jp_primary:'):
+                observations = [(s,r) for s,r in observations if s == 'x' and r[4] == article.x_poll]
+            if article.origin != 'verified' and article.discovery == 'google_trends':
+                observations = [(s,r) for s,r in observations if s == 'google']
+            if not observations or article.expires <= now:
+                continue
+            source, row = min(observations, key=lambda item: (item[0] != 'x', item[1][1]))
+            name, _, observed, published, ticket = row
+            ranks = tuple(sorted({r[1] for s, r in observations if s == source and r[4] == ticket}))
+            if source == 'x':
+                provenance = dict(google_poll=0, google_observed=0, google_ranks=(),
+                                  discovery='x_'+self.opts.x_region.lower(), discovery_region=self.opts.x_region,
+                                  x_poll=ticket, x_observed=observed, x_ranks=ranks)
+            else:
+                provenance = dict(x_poll=0, x_observed=0, x_ranks=(),
+                                  discovery='google_trends', discovery_region=self.opts.google_region,
+                                  google_poll=ticket, google_observed=observed, google_ranks=ranks)
+            selected[article.topic_key] = replace(article, trend=name,
+                expires=min(article.expires, (published or observed)+MAX_SIGNAL_AGE), **provenance)
+            selected_terms.update(terms)
+            selected_urls.add(article.edition.url)
+        return tuple(selected.values())
+
+    def english_articles(self, observations, held, offers, matches, now, research):
+        from ravora.news_followup import verified_articles
+        from ravora.english_trend_features import recent_offer
+        direct, decisions, health = self.english_index.select(
+            observations, held, self.get, now, self.slot.end, research and self.active())
+        self.source_health.update(health)
+        articles = list(direct)
+        by_name = {sources.key(row[0]):row[1] for row in observations}
+        by_revision = {o.revision:o for o in offers if recent_offer(o.fact,now)}
+        ranks = {}
+        for name, fact in matches.items():
+            revision = fact_revision(fact, 'en')
+            rank = by_name.get(name)
+            if revision in by_revision and decisions.get(rank)=='no_verified_event':
+                ranks.setdefault(revision,[]).append(rank)
+        # Existing current-event providers may have independently recognized a second alias.
+        for candidate in verified_articles((by_revision[k] for k in ranks),(),now,'en'):
+            values = ranks[candidate.discovery]
+            fact = by_revision[candidate.discovery].fact
+            overlaps = [i for i,a in enumerate(articles) if a.edition.url == fact.citation
+                        or a.topic_key == candidate.topic_key
+                        or fact.kind=='tv_listing' and a.edition.publisher=='TVmaze'
+                        and sources.key(a.edition.title.partition(':')[0])==sources.key(fact.title)
+                        or fact.kind in ('rematch_preview','club_fixture','basketball_box')
+                        and len(fact.participants)>=2 and a.edition.date==fact.detail
+                        and all(sources.key(n) in sources.key(a.edition.title) for n in fact.participants[:2])]
+            if len(overlaps)>1:
+                for rank in values:
+                    decisions[rank] = 'ambiguous'
+                continue
+            if overlaps:
+                i, = overlaps
+                values = [*articles[i].x_ranks,*values]
+                articles[i] = replace(articles[i],x_ranks=tuple(sorted(values)))
+            else:
+                observed, poll_id = observations[0][2], observations[0][4]
+                articles.append(replace(candidate,edition=replace(candidate.edition,date=fact.detail),
+                    source_revision=candidate.discovery,discovery='x_us',
+                    x_poll=poll_id,x_observed=observed,x_ranks=tuple(sorted(values)),
+                    expires=min(self.slot.end,candidate.expires,observed+MAX_SIGNAL_AGE)))
+            for n,rank in enumerate(sorted(values)):
+                decisions[rank] = 'same_event' if n else 'matched'
+        self.x_feature_poll = observations[0][4] if observations else None
+        self.x_feature_decisions = decisions
+        spoken = {rank for a in articles for rank in a.x_ranks}
+        self.signal_readings = {k:v for k,v in self.signal_readings.items() if v.rank not in spoken and v.rank<=self.opts.round_size}
+        return tuple(sorted(articles,key=lambda article:min(article.x_ranks)))
 
     def offers(self, grouped, details, now, held=(), refreshed=None):
         cards = {}
@@ -602,11 +1073,14 @@ class WorldTopics:
                     if now < saved[0]:
                         offers.append(Offer(rev,message_id,sources.Fact(**json.loads(saved[1])),saved[0],min(r[2] for r in rows),previous))
             readings = {}
+            checked_polls = set()
             if self.opts.round_size and self.opts.read_unverified_names:
                 for term,signals in grouped.items():
-                    if term in matched or term in blocked:
+                    if 'x' not in signals or term in matched or term in blocked:
                         continue
                     label,rank,seen,_,poll = signals['x']
+                    if rank > self.opts.round_size:
+                        continue
                     label = unicodedata.normalize('NFKC',label)
                     name = label.removeprefix('#').replace('_',' ')
                     if (not sources.safe_title(name) or contains_personal_details(label)
@@ -619,8 +1093,15 @@ class WorldTopics:
                     if main.execute('SELECT 1 FROM comment_inbox WHERE receipt=?',(receipt,)).fetchone():
                         self.taken.add(rev)
                     fact = sources.Fact(rev,'X trends','learning','','https://x.com/explore/tabs/trending','x_signal')
-                    readings[rev] = SignalReading(rev,message,fact,min(seen+MAX_SIGNAL_AGE,self.slot.end),rank,label=label)
-            if not offers and not self.opts.round_size:
+                    reading = SignalReading(rev,message,fact,min(seen+MAX_SIGNAL_AGE,self.slot.end),rank,
+                                            label=label,poll=poll,observed=seen)
+                    if self.opts.language == 'ja' and poll not in checked_polls:
+                        checked_polls.add(poll)
+                        receipt = Comment('ray-initiative',self.session,reading.poll_key,'ray','Ray','',now).receipt
+                        if main.execute('SELECT 1 FROM comment_inbox WHERE receipt=?',(receipt,)).fetchone():
+                            self.taken.add(reading.poll_key)
+                    readings[rev] = reading
+            if not offers and not self.opts.round_size and not self.opts.in_depth:
                 for rev, (record, card) in self.news_dialogue.items():
                     provider = {'tv_listing':'tvmaze','moon_phase':'usno'}.get(card.fact.kind)
                     if not provider or rev in cards:
@@ -638,13 +1119,19 @@ class WorldTopics:
         self.signal_readings = readings
         self.valid_revisions = frozenset(cards)
         if self.opts.round_size:
-            self.round_matches = tuple((s['x'][4],s['x'][1],matched.get(term)) for term,s in grouped.items())
+            self.round_matches = tuple((s['x'][4],s['x'][1],matched.get(term)) for term,s in grouped.items()
+                                       if 'x' in s and s['x'][1] <= self.opts.round_size)
         return tuple(offers)
 
     def current(self, offer):
         if not self.active() or self.clock() >= offer.expires:
             return False
         if isinstance(offer,SignalReading):
+            if offer.members:
+                readings = self.signal_readings
+                now = self.clock()
+                return all((current := readings.get(member.revision)) == member and current.poll == offer.poll
+                           and now < member.expires for member in offer.members)
             latest = self.signal_readings.get(offer.revision)
             # A claimed line remains valid during playout until expiry. A newer
             # checked story or a disappeared trend invalidates it on refresh.
@@ -673,6 +1160,10 @@ class WorldTopics:
         """Use the dialogue resolver's independently matched records for the article's named subject."""
         by_revision = {offer.revision:offer for offer in self.snapshot
                        if offer.fact.citation==article.edition.url and self.current(offer)}
+        if article.source_revision and (entry := self.news_dialogue.get(article.source_revision)):
+            offer = entry[1]
+            if offer.fact.citation == article.edition.url and self.current(offer):
+                by_revision[offer.revision] = offer
         for subject in dict.fromkeys((article.edition.subject,article.trend)):
             if not subject:
                 continue
@@ -681,24 +1172,21 @@ class WorldTopics:
                 by_revision[offer.revision] = offer
         return tuple(by_revision.values())
 
-    def complete_feature(self, article):
-        with self.store.connect() as db:
-            db.execute('INSERT OR IGNORE INTO feature_completions VALUES(?,?,?)',
-                       (self.slot.start,self.opts.language,article.topic_key))
-        self.completed_topics = self.completed_topics | {article.topic_key}
-
     def status(self):
         current = {c.revision for c in self.snapshot if self.current(c)}
         status = dict(state=self.state,sources=self.source_health,eligible=len(current-self.taken))
         if self.opts.article_reading:
             now = self.clock()
+            status['completed_topics'] = len(self.completed_topics)
+            status['topic_goal'] = self.opts.slot_topic_goal
             status['readable_articles'] = sum(a.expires > now for a in self.articles)
             status['unread_articles'] = sum(a.expires > now and a.edition.url not in self.unavailable_readings
                                             for a in self.articles)
+        if self.opts.in_depth:
+            status['remaining_topics'] = max(0,self.opts.slot_topic_goal-len(self.completed_topics))
         if self.opts.english_x_features:
-            status.update(topic_goal=self.opts.slot_topic_goal,completed_topics=len(self.completed_topics),
-                          trend_matches=dict(self.feature_decisions))
-            return status
+            status['x_feature_poll'] = self.x_feature_poll
+            status['x_feature_candidates'] = dict(self.x_feature_decisions)
         if self.opts.round_size:
             first_rank = {}
             rows = []
@@ -714,6 +1202,9 @@ class WorldTopics:
                 else:
                     first_rank[rev] = rank
                     row['status'] = 'claimed' if rev in self.taken else 'eligible' if rev in current else 'unavailable'
+                decision = self.x_feature_decisions.get(rank)
+                if self.opts.english_x_features and decision in ('matched','same_event','ambiguous','safety_hold'):
+                    row['status'] = decision
                 rows.append(row)
             status['round_candidates'] = rows
         return status
@@ -739,7 +1230,7 @@ class WorldTopics:
 
     def choose(self, opening, character, *, exclude=()):
         cards = [c for c in self.snapshot if self.current(c) and c.revision not in self.taken
-                 and c.revision not in exclude]
+                 and c.revision not in exclude and c.topic_key not in self.completed_topics]
         if not cards or not self.active() or opening.greeting:
             return opening
         # Existing character interests influence selection. Every unfamiliar subject keeps a chance.
@@ -750,11 +1241,11 @@ class WorldTopics:
         return TopicOpening(card.fact.category, previous=opening.previous, offer=card)
 
 
-def start(pipeline, slot, config, env_file, path, program_stop):
+def start(pipeline, slot, config, env_file, path, program_stop, *, preroll=False):
     try:
         opts = options(config,slot,env_file)
         if opts:
-            worker = WorldTopics(path, pipeline.inbox.store, pipeline.inbox.session, slot, opts, program_stop=program_stop)
+            worker = WorldTopics(path, pipeline.inbox.store, pipeline.inbox.session, slot, opts, program_stop=program_stop, preroll=preroll)
             worker.thread.start()
             pipeline.world_topics = worker
             return worker
@@ -763,28 +1254,61 @@ def start(pipeline, slot, config, env_file, path, program_stop):
     return None
 
 
-def start_scheduled(pipeline, slot, profiles, config, env_file, path, stop):
+def start_scheduled(pipeline, slot, profiles, config, env_file, path, stop, *, preroll=False):
     """Attach the same background collection and voice preparation to live and private slots."""
     options = config.get('world_topics', {})
-    worker = start(pipeline, slot, options, env_file, path, stop) if isinstance(options,dict) else None
+    worker = start(pipeline, slot, options, env_file, path, stop, preroll=preroll) if isinstance(options,dict) else None
     twitch = config.get('twitch_live', {})
     if twitch.get('conversation_series') is True and getattr(profiles[slot.language][2], 'local', False):
         from ravora.conversation_series import ConversationSeries
         key = 'conversation_series_' + slot.language + '_socket'
         socket = twitch.get(key)
-        if socket:
+        article_first = bool(worker and worker.opts.article_reading)
+        def attach(socket):
+            extra = twitch.get('conversation_series_' + slot.language + '_lookahead_socket')
             try:
-                extra = twitch.get('conversation_series_' + slot.language + '_lookahead_socket')
-                try:
-                    pipeline.series = ConversationSeries(pipeline, profiles[slot.language], preparation_socket=socket,
-                                                         lookahead_socket=extra)
-                except ValueError as exc:
-                    if str(exc) != 'SERIES_LOOKAHEAD_SOCKET_UNAVAILABLE':
-                        raise
-                    LOG.warning('Reading with one preparation voice: %s', exc)
-                    pipeline.series = ConversationSeries(pipeline, profiles[slot.language], preparation_socket=socket)
+                pipeline.series = ConversationSeries(pipeline, profiles[slot.language], preparation_socket=socket,
+                                                     lookahead_socket=extra, article_first=article_first)
+            except ValueError as exc:
+                if str(exc) != 'SERIES_LOOKAHEAD_SOCKET_UNAVAILABLE':
+                    raise
+                LOG.warning('Reading with one preparation voice: %s', exc)
+                pipeline.series = ConversationSeries(pipeline, profiles[slot.language], preparation_socket=socket, article_first=article_first)
+        if getattr(profiles[slot.language][2], 'gpu_required', None) == 'ja':
+            # Reserve room for Whisper, cuFFT and the encoder on the 8 GB card.
+            # A second Kanon process duplicates the entire GPU model. Article
+            # rendering already runs off the frame thread with one lookahead.
+            attach(None)
+        elif socket and (not worker or Path(socket).is_socket()):
+            try:
+                attach(socket)
             except ValueError as exc:
                 LOG.warning('Conversation series unavailable: %s', exc)
+        elif worker and (socket or twitch.get('managed_preparation_voice') is True):
+            from ravora.preparation_voice import local_voice
+            def prepare_voice():
+                if not worker.active():
+                    return
+                try:
+                    if socket:
+                        deadline = time.monotonic()+90
+                        while not Path(socket).is_socket():
+                            if worker.stop.wait(.25) or time.monotonic() >= deadline:
+                                raise TimeoutError('SERIES_PREPARATION_SOCKET_UNAVAILABLE')
+                        if worker.active():
+                            attach(socket)
+                    else:
+                        gpu = slot.language == 'ja' and twitch.get('managed_preparation_voice_ja_gpu') is True
+                        image = twitch.get(f'preparation_image_{slot.language}')
+                        with local_voice(slot.language, worker.stop, gpu=gpu, image=image) as endpoint:
+                            if worker.active():
+                                attach(endpoint)
+                                LOG.info('Slot preparation voice ready: %s', 'CUDA' if gpu else 'CPU')
+                                worker.stop.wait()
+                except Exception as exc:
+                    LOG.warning('Slot preparation voice unavailable: %s', type(exc).__name__)
+            worker.voice_thread = threading.Thread(target=prepare_voice, name='ray-slot-voice', daemon=True)
+            worker.voice_thread.start()
         else:
             LOG.warning('Conversation series needs a separate local synthesis socket: %s', key)
     return worker

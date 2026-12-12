@@ -9,6 +9,7 @@ from ravora.youtube_auth import YouTubeError, publisher_lock
 
 JST = timezone(timedelta(hours=9))
 DURATION = 2*3600
+PREPARE_SECONDS = 120
 START_GRACE = 240   # Covers publisher teardown and Twitch disconnect protection.
 SAMPLE_PERIOD = 300
 DRAIN_SECONDS = 45

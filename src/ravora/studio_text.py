@@ -49,6 +49,7 @@ def submit(program, identifier, text, *, client_clock=None):
     inbox = program.pipeline.inbox
     comment = host_comment(inbox, identifier, value)
     with program.lock:
+        lock_acquired = time.time()
         prior = existing(inbox, comment)
         if prior is None:
             if program.stopped.is_set() or program.slot_draining:
@@ -65,6 +66,7 @@ def submit(program, identifier, text, *, client_clock=None):
                     cache[comment.receipt] = sample
                     if len(cache) > 64:
                         del cache[next(iter(cache))]
+                program.last_host_admission = (comment.receipt, lock_acquired, time.time())
                 program.next_check = 0
                 return {'status': 'queued'}
             prior = existing(inbox, comment)

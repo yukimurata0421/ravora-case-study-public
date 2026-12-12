@@ -6,12 +6,14 @@ extracted source files with hashes. Generated case-study files are also listed.
 
 ## Included
 
-- source-backed SQLite memory, session usage and chat admission across thirty-seven schema migrations;
+- source-backed SQLite memory, session usage and chat admission across forty schema migrations;
 - three-tier retrieval, explicit summary sharing, and revocation;
 - deterministic viewer contact state, daily caps, and qualitative request background;
 - streaming orchestration, input ledgers, and session-bound playback fences;
 - provisional and final transcript reactions with a durable reservation for each stage;
-- phone timing, mouth geometry, and PCM-based video timestamps without avatar assets;
+- phone timing, mouth geometry and PCM-based video timestamps;
+- [Ray v2](../avatar/README.md), its 27 PNG layers, rig, compiled renderer and attribution files;
+- Japanese article preparation, screened desk notes, chat handoff and playback resumption;
 - a registered WebGL face renderer and a masked gaze-frame builder for user-supplied artwork;
 - authored bilingual character interviews, topic selection and viewer-scoped recall of acknowledged replies;
 - reference provider interfaces, offline replays and an optional live studio;
@@ -24,7 +26,7 @@ extracted source files with hashes. Generated case-study files are also listed.
 - bilingual GPU speech workers, language routing, program-onset measurements and a k3s public-player observer;
 - portable, opt-in per-slot, market and publication timers, user-service and launcher examples.
 
-The working tree keeps three media files: the
+The working tree keeps three audio and video recordings: the
 [README conversation](../README.md#see-it-in-30-seconds), a same-audio
 [jaw comparison](../docs/audio-timing.md#current-mouth-and-jaw), and the six-voice
 [audition](../docs/media/voice-audition.m4a), which is the only audio-only file.
@@ -34,10 +36,29 @@ at commit `9af86c6` instead of being kept in the clone.
 ## Excluded
 
 - dotenv secrets, existing databases, raw evidence, caches, and virtual environments;
-- avatar source assets, model weights, raw capture files, private recordings, and renderer vendor bundles;
+- other avatar projects, model weights, raw capture files and private recordings;
 - microphone recordings, personal transcripts and local evaluation directories;
 - host storage identifiers, private project defaults, installed production
   units, operator credentials, and production-only controls.
+
+## Japanese news desk
+
+The [offline preview](../README.md#render-this-preview-offline) uses a fictional story.
+The optional [preparation script](../scripts/prepare_japanese_news.py) reads publisher
+materials and uses an operator-supplied budget ledger. Live preparation can incur
+model charges. The example leaves both the series and article reading disabled.
+The scheduled Japanese 19:00 Ray v2 path checks the avatar renderer and voice
+workers for GPU support and requires the NVIDIA H.264 encoder. The voice setting
+uses 44.1 kHz and a pitch shift of -0.8 semitones. No voice archive is bundled.
+Managed preparation uses a local image ID for each enabled language. Set
+`preparation_image_ja` or `preparation_image_en` under `[twitch_live]` in your own
+configuration. The [worker](../src/ravora/preparation_voice.py) requires Docker,
+the corresponding speech assets under `state/tts` and the repository's
+`scripts` directory. It never pulls an image.
+
+The portable scheduler keeps its own example calendar. Neither the example nor
+the screenshot describes the current state of a channel. For the transition
+rules, see the [playback tests](../tests/test_desk_turns.py).
 
 ## English feature preparation
 
@@ -78,6 +99,8 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
+| 2026-12-12 | Japanese news desk, Ray v2, viewer handoff and offline preview | [Record](validation.json) |
+| 2026-12-08 | English trend stories and measured playback | [Record](history/2026-12-08-english-trend-validation.json) |
 | 2026-12-07 | Interruptible article reading, parallel speech preparation and a playback-bound article card. [Studio guide](../docs/twitch-live.md#scheduled-article-readings) | [Current](validation.json) |
 | 2026-12-02 | Studio recording takes, viewer memory and clarification, scheduled topic boards, chat review, playback recovery and optional invoice totals. | [Record](history/2026-12-02-studio-takes-validation.json) |
 | 2026-11-29 | Typed host comments and per-input program speech timing in the operator console. [Usage](../docs/studio-operations.md#read-live-telemetry) | [Record](history/2026-11-29-studio-telemetry-validation.json) |

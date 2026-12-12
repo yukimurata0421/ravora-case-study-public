@@ -1,5 +1,7 @@
 """Run the same animated canvas as the conversation console, independent of operator tabs."""
 import base64
+from bisect import bisect_right
+from hashlib import sha256
 from contextlib import ExitStack
 import io
 import json
@@ -13,16 +15,113 @@ import threading
 import time
 from urllib.request import urlopen
 
+import av
 from PIL import Image
 import numpy as np
 import websocket
 
-from ravora.live_media import FPS, RATE, SILENCE, Stage
+from ravora.live_media import FPS, RATE, SAMPLES, Stage
 from ravora.settings import SettingsError
 
 
+def bind_program_avatar(server, root, config):
+    """Load only the selected model's pinned public assets at startup."""
+    section = config.get('program_avatar', {})
+    if section.get('renderer') == 'ray-v2':
+        from ravora.ray_v2 import bind
+        return bind(server,root,section)
+    if not section or section.get('renderer') == 'pngtuber':
+        from ravora.pngtuber import pngtuber_binding
+        server.avatar_assets, server.avatar_manifest = pngtuber_binding(root, config)
+        return
+    raise SettingsError('UNKNOWN_PROGRAM_AVATAR')
+
+
+_WINDOW = np.hanning(SAMPLES)
+# At 48 kHz / 30 fps each FFT bin covers 30 Hz.
+_VOWEL_BAND = slice(650 * SAMPLES // RATE + 1, 3400 * SAMPLES // RATE + 1)
+
+
+def mouth_aperture(clip):
+    """Estimate the jaw opening for the dry voice in the current playout frame."""
+    if clip is None:
+        return 0.
+    samples = np.frombuffer(clip.pcm[clip.frame_start:clip.position], dtype='<i2')
+    if not samples.size:
+        return 0.  # The mixer can still be playing reverb.
+    voice = samples.astype(np.float64) / 32768
+    rms = np.sqrt(np.mean(voice ** 2))
+    if rms < .009:
+        return 0.
+    spectrum = np.fft.rfft(voice * _WINDOW[:voice.size], n=SAMPLES)
+    band = np.linalg.norm(spectrum[_VOWEL_BAND]) / SAMPLES
+    # A voiced /m/ can be as loud as its adjacent vowels but carries little
+    # formant energy in this band. Preserve that closure without chopping a held vowel.
+    opening = min(1., max(0., (band/rms - .035) / .29)) * min(1., np.sqrt(rms/.20))
+    if clip.plan:
+        at = (clip.frame_start + samples.size) / (2 * RATE)  # middle sample
+        index = bisect_right(clip.plan_times, at) - 1
+        if index >= 0 and at < clip.plan[index]['end']:
+            key = clip.plan[index]
+            if key['shape'] == 'closed':
+                return 0.
+            opening = float(key.get('amount', 1.)) * (.35 + .65 * opening)
+    return float(min(1., max(0., opening)))
+
+
+def _decode_rgb(encoded):
+    with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
+        return image.convert('RGB')
+
+
+class BustPose:
+    """All mouth crops belong to this exact head pose. Only playout picks the visible crop."""
+    def __init__(self, data):
+        self._load(_decode_rgb(data['image']), data['box'],
+                   _decode_rgb(data['strip']) if data['box'] is not None else None)
+
+    @classmethod
+    def from_atlas(cls, frame, box):
+        width, height = frame.size
+        if (width, height) != (1080, 1240):
+            raise ValueError('INVALID_BUST_ATLAS')
+        strip = None
+        if box is not None:
+            x, y, right, bottom = box
+            w, h = right - x, bottom - y
+            if not (0 < 4*w <= width and 0 < h <= height-width):
+                raise ValueError('INVALID_BUST_MOUTH_CROPS')
+            strip = frame.crop((0, width, 4*w, width+h))
+        pose = cls.__new__(cls)
+        pose._load(frame.crop((0, 0, width, width)), box, strip)
+        return pose
+
+    def _load(self, image, box, strip):
+        self.image = image
+        self.level = None
+        self.mouths = []
+        if box is None:
+            return
+        box = tuple(box)
+        w, h = box[2]-box[0], box[3]-box[1]
+        if (not 0 <= box[0] < box[2] <= self.image.width or
+                not 0 <= box[1] < box[3] <= self.image.height or strip.size != (4*w,h)):
+            raise ValueError('INVALID_BUST_MOUTH_CROPS')
+        self.xy = box[:2]
+        self.mouths = [self.image.crop(box)] + [strip.crop((i*w,0,(i+1)*w,h)) for i in range(4)]
+
+    def present(self, aperture):
+        level = int(aperture * (len(self.mouths)-1) + .5) if self.mouths else 0
+        if level == self.level:
+            return None
+        if self.mouths:
+            self.image.paste(self.mouths[level], self.xy)
+        self.level = level
+        return self.image
+
+
 class ProgramAvatar:
-    def __init__(self, port, run_dir):
+    def __init__(self, port, run_dir, *, software=False):
         self.resources = ExitStack()
         self.clip = None
         self.serial = 0
@@ -30,6 +129,9 @@ class ProgramAvatar:
         self.closed = False
         self.pending = self.finished = self.worker = self.failure = None
         self.rendered = 0
+        self.pose = None
+        self.pose_decoder = None
+        self.video_poses = True
         try:
             binary = next((str(p) for p in (Path('/opt/google/chrome/chrome'),
                           Path('/snap/chromium/current/usr/lib/chromium-browser/chrome')) if p.is_file()),
@@ -44,13 +146,15 @@ class ProgramAvatar:
                     '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
                     '--remote-debugging-port=0', '--user-data-dir='+profile, url]
             env = {k:os.environ[k] for k in ('HOME','PATH','LANG','DISPLAY','XDG_RUNTIME_DIR') if k in os.environ}
-            if Path('/dev/nvidia0').exists():
+            if software:
+                args.extend(['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader'])
+            elif Path('/dev/nvidia0').exists():
                 args.extend(['--enable-gpu', '--use-gl=angle', '--use-angle=gl-egl', '--ignore-gpu-blocklist'])
             proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                     stderr=subprocess.DEVNULL, env=env, start_new_session=True)
             self.resources.callback(self._stop, proc)
             marker = Path(profile)/'DevToolsActivePort'
-            deadline = time.monotonic()+20
+            deadline = time.monotonic()+45
             while time.monotonic() < deadline and proc.poll() is None:
                 if marker.exists():
                     debug = marker.read_text().splitlines()
@@ -67,7 +171,7 @@ class ProgramAvatar:
             self.resources.callback(self.socket.close)
             while time.monotonic() < deadline:
                 self.renderer = self.evaluate('window.programAvatar?.then(a=>a.renderer)')
-                if self.renderer in ('rig','sprites'):
+                if self.renderer in ('rig','sprites','psd2live','ray-v2'):
                     break
                 time.sleep(.05)
             else:
@@ -103,15 +207,25 @@ class ProgramAvatar:
 
     def render(self, frame, stage, clip):
         clip = clip if stage.speaker == 'Ray' else None
-        elapsed = max(0, clip.position-len(SILENCE)) / (2*RATE) if clip else None
+        elapsed = clip.frame_start / (2*RATE) if clip else None
+        bust = self.renderer == 'psd2live'
+        aperture = mouth_aperture(clip) if bust else 0.
+        if self.renderer == 'ray-v2':
+            from ravora.ray_v2 import controls
+            aperture = controls(stage,clip,lead_frames=1)
+            clip = None
         with self.condition:
             if self.failure:
                 raise self.failure
             # Never build a backlog of poses or let GPU readback delay the AAC clock.
-            self.pending = frame, stage, clip, elapsed
+            self.pending = (frame, stage, None if bust else clip, elapsed, aperture)
             self.condition.notify()
             result, self.finished = self.finished, None
-            return result
+        if bust:
+            if result is not None:
+                self.pose = result
+            return self.pose.present(aperture) if self.pose else None
+        return result
 
     def _run(self):
         try:
@@ -121,7 +235,9 @@ class ProgramAvatar:
                     if self.closed:
                         return
                     request, self.pending = self.pending, None
-                image = self.draw(*request)
+                image = self.draw(*request, pipelined=True)
+                if image is None:
+                    continue
                 with self.condition:
                     self.finished = image
                     self.rendered += 1
@@ -129,7 +245,48 @@ class ProgramAvatar:
             with self.condition:
                 self.failure = SettingsError('PROGRAM_AVATAR_DRAW_FAILED')
 
-    def draw(self, frame, stage, clip, elapsed):
+    def draw(self, frame, stage, clip, elapsed, aperture=0., *, pipelined=False):
+        if self.renderer == 'ray-v2':
+            from ravora.ray_v2 import controls
+            values = aperture or controls(stage,clip)
+            args = json.dumps([frame,FPS,*values,pipelined and self.video_poses],allow_nan=False)
+            data = self.evaluate('window.programAvatar.then(a=>a.draw(...'+args+'))')
+            if isinstance(data,str):
+                return _decode_rgb(data)
+            try:
+                if self.pose_decoder is None:
+                    self.pose_decoder = av.CodecContext.create('h264','r')
+                    self.pose_decoder.thread_count = 1
+                decoded, = self.pose_decoder.decode(av.Packet(base64.b64decode(data['packet'],validate=True)))
+                rgba = decoded.reformat(format='rgba')
+                plane = rgba.planes[0]
+                return Image.frombuffer('RGBA',(rgba.width,rgba.height),plane,'raw','RGBA',plane.line_size,1)
+            except (av.FFmpegError,ValueError):
+                self.video_poses = False
+                self.pose_decoder = None
+                return self.draw(frame,stage,clip,elapsed,aperture)
+        if self.renderer == 'psd2live':
+            args = json.dumps([frame, stage.expression, stage.motion, aperture])
+            method = 'nextPose' if pipelined and self.video_poses else 'pose'
+            data = self.evaluate(f'window.programAvatar.then(a=>a.{method}(...{args}))')
+            if data is None:
+                return None
+            if 'packet' not in data:
+                return BustPose(data)
+            try:
+                if self.pose_decoder is None:
+                    self.pose_decoder = av.CodecContext.create('h264', 'r')
+                    self.pose_decoder.thread_count = 1
+                frames = self.pose_decoder.decode(av.Packet(base64.b64decode(data['packet'], validate=True)))
+                decoded, = frames
+                # Own RGB pixels before extracting the jaw crops. A borrowed RGBA
+                # plane can leave short dark lines at the border after reuse.
+                return BustPose.from_atlas(decoded.to_image(), data['box'])
+            except (av.FFmpegError, ValueError):
+                # A fresh JPEG is independent of any lost reference frame.
+                self.video_poses = False
+                self.pose_decoder = None
+                return BustPose(self.evaluate(f'window.programAvatar.then(a=>a.pose(...{args}))'))
         pcm = None
         if clip is not None and clip is not self.clip:
             samples = np.frombuffer(clip.pcm, dtype='<i2')[::2]
@@ -137,8 +294,7 @@ class ProgramAvatar:
         args = json.dumps([frame/FPS, elapsed, stage.expression, stage.motion, pcm])
         data = self.evaluate('window.programAvatar.then(a=>a.draw(...'+args+'))')
         self.clip = clip
-        with Image.open(io.BytesIO(base64.b64decode(data,validate=True))) as image:
-            return image.convert('RGB')
+        return _decode_rgb(data)
 
     def close(self):
         with self.condition:

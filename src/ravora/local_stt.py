@@ -1,4 +1,4 @@
-"""Offline CPU STT in one owned process, with cancellation and a hard deadline."""
+"""Offline local STT in one owned process, with cancellation and a hard deadline."""
 import hashlib
 import io
 import json
@@ -11,13 +11,20 @@ import wave
 
 from ravora.providers import ProviderError
 
+ROOT=Path.cwd()
+MANIFEST = Path(__file__).with_name("stt-model.json")
+
 
 def verify_model(directory):
     path=Path(directory)
+    if not path.is_absolute():path=ROOT/path
     path=path.resolve()
-    if not path.is_relative_to(Path.cwd()/'assets/stt') or not path.is_dir():raise ProviderError('LOCAL_STT_MODEL_MISSING')
+    # Installed releases link the shared assets directory. Only resolve that
+    # boundary; links inside stt must never admit a model outside this tree.
+    stt_root = (ROOT/'assets').resolve()/'stt'
+    if not path.is_relative_to(stt_root) or not path.is_dir():raise ProviderError('LOCAL_STT_MODEL_MISSING')
     try:
-        manifest=json.loads(Path(__file__).with_name('stt-model.json').read_text())
+        manifest=json.loads(MANIFEST.read_text())
         for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
             item=manifest['files'][name];file=path/name
             if file.is_symlink() or not file.is_file() or file.stat().st_size!=item['bytes']:raise ValueError()
@@ -36,13 +43,24 @@ def _worker(pipe,options):
     # No LLM/TTS credential is passed to this process. Prevent implicit hub fetches.
     for name in list(os.environ):
         if any(part in name for part in ('API_KEY','ACCESS_TOKEN','CREDENTIALS_DIRECTORY','STREAM_KEY')):os.environ.pop(name,None)
-    os.environ.update({'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1','CUDA_VISIBLE_DEVICES':''})
+    os.environ.update({'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','OMP_NUM_THREADS':'1','OPENBLAS_NUM_THREADS':'1','MKL_NUM_THREADS':'1'})
+    gpu = options.get('gpu', False)
+    if not gpu:
+        os.environ['CUDA_VISIBLE_DEVICES'] = ''
+    else:
+        os.environ.setdefault('CUDA_MODULE_LOADING', 'LAZY')
     try:
+        if gpu:
+            from ravora.ray_cuda import load_speech_libraries
+            load_speech_libraries()
         from faster_whisper import WhisperModel
         import numpy as np
         started=time.monotonic();path,revision=verify_model(options['model_path'])
-        model=WhisperModel(str(path),device='cpu',compute_type='int8',cpu_threads=1,num_workers=1,local_files_only=True)
-        identity={'engine':'faster-whisper','device':'cpu','compute_type':model.model.compute_type,
+        device, compute = ('cuda', 'int8_float32') if gpu else ('cpu', 'int8')
+        model=WhisperModel(str(path),device=device,compute_type=compute,cpu_threads=1,num_workers=1,local_files_only=True)
+        if gpu and (model.model.device != device or model.model.compute_type != compute):
+            raise ProviderError('LOCAL_STT_CUDA_REQUIRED')
+        identity={'engine':'faster-whisper','device':model.model.device,'compute_type':model.model.compute_type,
             'cpu_threads':1,'model_revision':revision,'load_seconds':round(time.monotonic()-started,4)}
         pipe.send({'ready':True,'identity':identity})
         while True:
@@ -53,7 +71,8 @@ def _worker(pipe,options):
             generator,info=model.transcribe(audio,language=None if language=='auto' else language,
                 beam_size=options.get('japanese_beam_size',1) if language=='ja' else 1,
                 best_of=1,temperature=0.,condition_on_previous_text=False,word_timestamps=True,
-                vad_filter=True,vad_parameters={'threshold':options['vad_probability'],'neg_threshold':options['vad_probability']-.15,
+                # Both paths already have the microphone and RMS gates. Silero here runs on CPU.
+                vad_filter=not gpu,vad_parameters={'threshold':options['vad_probability'],'neg_threshold':options['vad_probability']-.15,
                     'min_speech_duration_ms':options['min_speech_ms'],'min_silence_duration_ms':options['silence_ms'],
                     'speech_pad_ms':options['pad_ms'],'max_speech_duration_s':30},
                 no_speech_threshold=options['no_speech'],log_prob_threshold=options['log_probability'],
@@ -88,7 +107,10 @@ class LocalSTT:
     model_id='faster-whisper-base-int8'
     japanese_beam_size = 1
 
-    def __init__(self,settings,*,japanese_beam_size=1):
+    def __init__(self,settings,*,japanese_beam_size=1,gpu=False):
+        self.gpu = gpu
+        if gpu:
+            self.provider = 'local_cuda'
         if type(japanese_beam_size) is not int or not 1 <= japanese_beam_size <= 5:
             raise ValueError('INVALID_LOCAL_STT_BEAM_SIZE')
         self.japanese_beam_size = japanese_beam_size
@@ -123,7 +145,8 @@ class LocalSTT:
             started=time.monotonic();deadline=started+self.s.stt_timeout
             with wave.open(io.BytesIO(packet.data)) as wav:audio=np.frombuffer(wav.readframes(wav.getnframes()),dtype='<i2').astype(np.float32)/32768
             vad=analyze(audio,self.s.vad_config())
-            diagnostics={'vad':vad.diagnostics,'device':'cpu','compute_type':'int8','cpu_threads':1,'engine_invoked':False}
+            diagnostics={'vad':vad.diagnostics,'device':'cuda' if self.gpu else 'cpu',
+                         'compute_type':'int8_float32' if self.gpu else 'int8','cpu_threads':1,'engine_invoked':False}
             self.usage={'response_model':self.model_id,'local_diagnostics':diagnostics}
             if not len(vad.audio):
                 diagnostics.update({'elapsed_seconds':round(time.monotonic()-started,4),'reason':'RMS_VAD_NO_SPEECH'})
@@ -132,12 +155,14 @@ class LocalSTT:
                 'min_speech_ms':self.s.stt_min_speech_ms,'silence_ms':self.s.stt_silence_ms,'pad_ms':self.s.stt_pad_ms,
                 'no_speech':self.s.stt_no_speech,'log_probability':self.s.stt_log_probability,
                 'compression':self.s.stt_compression,'language_probability':self.s.stt_language_probability,
-                'japanese_beam_size':self.japanese_beam_size}
+                'japanese_beam_size':self.japanese_beam_size,'gpu':self.gpu}
             try:
                 if not self.process or not self.process.is_alive():
                     self._stop();context=mp.get_context('spawn');parent,child=context.Pipe()
                     self.pipe=parent;self.process=context.Process(target=_worker,args=(child,options),name='ravora-local-stt',daemon=True)
                     self.process.start();child.close();ready=self._receive(deadline,cancel);self.identity=ready['identity']
+                if self.gpu and self.identity.get('device') != 'cuda':
+                    raise ProviderError('LOCAL_STT_CUDA_REQUIRED')
                 self.pipe.send((language,vad.audio.tobytes()));value=self._receive(deadline,cancel)
             except (OSError,EOFError):
                 self._stop();raise ProviderError('LOCAL_STT_WORKER_EXITED') from None
@@ -160,6 +185,16 @@ class LocalSTT:
                 # Keep timing/confidence evidence without duplicating words after source expiry.
                 'segments':[{k:([{x:y for x,y in w.items() if x!='word'} for w in v] if k=='words' else v) for k,v in s.items() if k!='text'} for s in segments]})
             return {'text':text,'language':value['language'] if text else 'und','speech':bool(text),'segments':segments}
+
+    def warm_cuda(self):
+        from ravora.stt import AudioPacket
+        if not self.gpu:
+            raise ProviderError('LOCAL_STT_CUDA_REQUIRED')
+        # An offline fixture exercises the kernels before opening the publisher.
+        probe = ROOT/'assets/stt/fixtures/jfk.wav'
+        result = self.transcribe(AudioPacket.parse(probe.read_bytes()), language='en')
+        if not result['speech'] or self.identity.get('device') != 'cuda':
+            raise ProviderError('LOCAL_STT_CUDA_UNAVAILABLE')
 
     def close(self):
         with self.lock:

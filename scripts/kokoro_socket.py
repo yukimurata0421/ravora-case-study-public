@@ -23,6 +23,8 @@ KANON_GAIN = 10 ** (3.5 / 20)
 CUDA_ARENA_LIMIT = 4352 * 1024**2
 SOCKET = Path('/socket/kokoro.sock')
 MODEL = Path('/model')
+CPU = os.environ.get('RAY_PREPARATION_CPU') == '1'
+PROVIDER = 'CPUExecutionProvider' if CPU else 'CUDAExecutionProvider'
 
 
 def waveform(engine, text, voice=VOICE):
@@ -53,10 +55,10 @@ def load_engine():
     options.log_severity_level = 3
     gpu = {'device_id': 0, 'gpu_mem_limit': CUDA_ARENA_LIMIT, 'arena_extend_strategy': 'kSameAsRequested',
            'cudnn_conv_algo_search': 'HEURISTIC', 'cudnn_conv_use_max_workspace': '0'}
-    session = ort.InferenceSession(str(MODEL/'model.onnx'), options, providers=[('CUDAExecutionProvider', gpu)])
+    session = ort.InferenceSession(str(MODEL/'model.onnx'), options, providers=[PROVIDER] if CPU else [(PROVIDER, gpu)])
     session.disable_fallback()
-    if session.get_providers()[0] != 'CUDAExecutionProvider':
-        raise RuntimeError('Kokoro CUDA provider unavailable')
+    if session.get_providers()[0] != PROVIDER:
+        raise RuntimeError('Kokoro requested provider unavailable')
     def style(name):
         data = np.fromfile(MODEL/(name+'.bin'), dtype='<f4')
         if data.size != 510 * 256 or not np.isfinite(data).all():
@@ -75,11 +77,11 @@ def load_engine():
     profile = Path(session.end_profiling())
     try:
         operations = Counter(event['args']['op_name'] for event in json.loads(profile.read_bytes())
-                             if event.get('args', {}).get('provider') == 'CUDAExecutionProvider')
+                             if event.get('args', {}).get('provider') == PROVIDER)
     finally:
         profile.unlink(missing_ok=True)
     if not operations.keys() & {'Conv', 'FusedConv', 'LSTM', 'Gemm', 'MatMul', 'FusedMatMul'}:
-        raise RuntimeError('No CUDA compute kernels in Kokoro warm-up')
+        raise RuntimeError('No compute kernels in Kokoro warm-up')
     return engine, dict(operations)
 
 
@@ -139,16 +141,19 @@ class Synthesis(BaseHTTPRequestHandler):
 if __name__ == '__main__':
     os.umask(0o077)
     engine, operations = load_engine()
-    health = {'model': 'Kokoro-82M-v1.0', 'voice': VOICE, 'provider': 'CUDAExecutionProvider', 'unqualified_voice': VOICE,
+    health = {'model': 'Kokoro-82M-v1.0', 'voice': VOICE, 'provider': PROVIDER, 'unqualified_voice': VOICE,
               'tuning_revision': TUNING_REVISION, 'language': 'en-us',
               'style_weights': {'jf_tebukuro': KANON_BLEND, 'af_heart': 1 - KANON_BLEND},
               'cuda_arena_limit_bytes': CUDA_ARENA_LIMIT, 'warmup_cuda_kernels': sum(operations.values()), 'cuda_ops': operations}
+    if CPU:
+        for key in ('cuda_arena_limit_bytes', 'warmup_cuda_kernels', 'cuda_ops'):
+            health.pop(key)
     SOCKET.unlink(missing_ok=True)
     try:
         with socketserver.UnixStreamServer(str(SOCKET), Synthesis) as server:
             server.engine = engine
             server.health = json.dumps(health).encode()
-            print(f"Kokoro ready on CUDA, voice {VOICE}, {sum(operations.values())} CUDA kernels", flush=True)
+            print(f"Kokoro ready on {PROVIDER}, voice {VOICE}, {sum(operations.values())} kernels", flush=True)
             server.serve_forever()
     finally:
         SOCKET.unlink(missing_ok=True)

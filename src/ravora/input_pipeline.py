@@ -26,11 +26,12 @@ class InputPipeline:
             scope=settings.mode,relationships_enabled=settings.memory_enabled and settings.relationship_enabled)
         self.fixtures=fixtures;self.stop=threading.Event();self.reader=None;self.thread=None
         self.last_source=None
+        self.audience_present = None
         self.audience_size = None
         self.opening_prompt = None
-        self.audience_present = None
         self.world_topics = None
         self.series = None
+        self.program_readings = False
         self.newcomer_wakeup = False
         self._last_viewers = 0
         self.retiring_initiative = None
@@ -93,7 +94,9 @@ class InputPipeline:
                 'fixture_page':getattr(self,'fixture_result',None),'memory_worker':self.bridge.controller.memory_worker.snapshot()}
 
     def audience_allows_initiative(self):
-        return (self.audience_present is None or bool(self.audience_present())) if self.audience_size is None else bool(self.audience_size())
+        if self.audience_size is None:
+            return self.audience_present is None or bool(self.audience_present())
+        return bool(self.audience_size())
 
     def _take_followup(self, character):
         if self.audience_size is None:
@@ -129,13 +132,18 @@ class InputPipeline:
                 series_beat = (self.series.peek() if self.series and self.audience_size and self.audience_allows_initiative()
                                and character.max_initiatives == -1 else None)
                 if not series_beat and (getattr(self.series,'prepared_only',False) or
-                        getattr(getattr(self.world_topics,'opts',None),'english_x_features',False)):
+                                        getattr(self.series,'measuring_feature',False) is True or
+                                        getattr(getattr(self.world_topics,'opts',None),'in_depth',False) is True or
+                                        getattr(self.series,'awaiting_first_article',False)):
                     return {'available':False, 'finished':False}
                 if (not series_beat and (reading := getattr(self.series,'reading',None))
                         and self.series.clock() >= self.series.article_backoff
                         and self.series.article_current(reading.article.edition.url)):
                     return {'available':False, 'finished':False}
                 thread = series_beat or self._take_followup(character)
+                if (not series_beat and self.world_topics and isinstance(thread, CharacterOpening) and not thread.greeting
+                        and not (self.series and getattr(getattr(self.world_topics,'opts',None),'round_size',0))):
+                    thread = self.world_topics.choose(thread, character)
                 offer = getattr(thread, 'offer', None)
                 if not series_beat and isinstance(thread, CharacterOpening) and self.opening_prompt and not offer:
                     if thread.greeting or character.initiatives == 0 or (character.initiatives % 3 == 1):
@@ -150,6 +158,9 @@ class InputPipeline:
                             self.series.claim(series_beat)
                         if offer:
                             self.world_topics.taken.add(offer.revision)
+                            if getattr(offer, 'members', ()):
+                                self.world_topics.taken.add(offer.poll_key)
+                                self.world_topics.taken.update(m.revision for m in offer.members)
                         self.followup_claim = (initiative.receipt,thread)
                         return {'available':True,'finished':False,'comment':comment}
             held=bool(self.reader and self.reader.status=='held')
@@ -193,7 +204,10 @@ class InputPipeline:
                 raise
 
     def _start(self, bridge, receipt, text, viewer, *, prefetched=False, followup=None):
-        if self.series and not followup:
+        # The current article can still reach its final encoder acknowledgement
+        # while the viewer reply is synthesized on the other bridge.
+        preparing_during_article = prefetched and getattr(self.active_followup, 'article_url', '')
+        if self.series and not followup and not preparing_during_article:
             self.series.interrupt(keep_reading=True)
         def bind(token):
             if not self.inbox.bind(receipt,token['turn_id'],prefetched=prefetched):
@@ -204,7 +218,10 @@ class InputPipeline:
                 kind = value['kind']
                 self.inbox.finish(receipt, {'complete':'generated','error':'failed','held':'held'}[kind],
                                   value.get('code'))
-                if kind != 'complete' and self.active_receipt == receipt:
+                # The encoder owns the final disposition of a partial article. It knows
+                # which samples were actually written when the worker reports a failure.
+                defer_reading = self.program_readings and getattr(followup,'article_url','')
+                if kind != 'complete' and self.active_receipt == receipt and not defer_reading:
                     self.active_receipt = None
                     if self.series:
                         self.series.interrupt(keep_reading=followup is None)
@@ -342,7 +359,7 @@ class InputPipeline:
                 path.unlink(missing_ok=True)
             self.retiring_initiative = None
 
-    def cancel(self, reason=None, *, keep_prepared=False):
+    def cancel(self, reason=None, *, keep_prepared=False, completed_chunks=0):
         with self.lock:
             if not keep_prepared:
                 self.discard_prepared(reason or 'interrupted')
@@ -350,7 +367,9 @@ class InputPipeline:
                       and reason in ('human_input_priority','host_interrupt')
                       and self.retiring_initiative is None and self.bridge.worker and self.bridge.worker.is_alive())
             if self.series and (self.active_followup or self.followup_claim):
-                self.series.interrupt(keep_reading=reason in ('human_input_priority', 'host_interrupt'))
+                keep = reason in ('human_input_priority', 'host_interrupt', 'audience_unavailable')
+                progress = dict(completed_chunks=completed_chunks) if completed_chunks else {}
+                self.series.interrupt(keep_reading=keep, **progress)
             self.followup_claim=self.active_followup=None
             self.bridge.cancel()
             if retire:

@@ -28,3 +28,6 @@ assets/pngtuber/
 client_secret*.json
 client.json
 token.json
+
+# Local avatar build dependencies
+avatar/node_modules/

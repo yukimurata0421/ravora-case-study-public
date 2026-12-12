@@ -18,6 +18,8 @@ PUBLIC_MOVIES = {
 
 def payload_files():
     for parent,dirs,files in os.walk(ROOT):
+        if Path(parent) == ROOT/'avatar' and 'node_modules' in dirs:
+            dirs.remove('node_modules')
         dirs[:]=[name for name in dirs if name not in ('.git','__pycache__','build','dist')
                  and not name.startswith('.venv') and not name.endswith('.egg-info')]
         if any((Path(parent)/name).is_symlink() for name in dirs):raise ValueError('SYMLINK_DIRECTORY_IN_PAYLOAD')
@@ -56,8 +58,20 @@ def main():
         if (path.suffix.lower() in private_extensions or path.name in ('.env','settings.json')
                 or relative.startswith(('state/', '.runtime/'))):
             raise ValueError('PRIVATE_ARTIFACT_IN_PAYLOAD')
+        if relative == 'src/ravora/web/live/fonts/PlusJakartaSans.ttf':
+            if path.read_bytes()[:4] != b'\x00\x01\x00\x00':
+                raise ValueError('INVALID_PUBLIC_FONT')
+            continue
         if path.suffix.lower()=='.png':continue
         text=path.read_text()
+        if relative == 'avatar/package-lock.json':
+            # A three-component Node.js engine version can resemble a private address.
+            lock = json.loads(text)
+            for package in lock['packages'].values():
+                engines = package.get('engines', {})
+                if re.fullmatch(r'[0-9.^~<>=| ]+', engines.get('node', '')):
+                    del engines['node']
+            text = json.dumps(lock)
         if any(pattern.search(text) for pattern in forbidden):raise ValueError('PRIVATE_DEFAULT_IN_PAYLOAD:'+relative)
         if path.suffix=='.md':
             if re.search('[\u3040-\u30ff\u3400-\u9fff]',text):raise ValueError('PUBLIC_DOC_LANGUAGE:'+relative)

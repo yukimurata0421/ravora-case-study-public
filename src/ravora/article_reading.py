@@ -7,6 +7,7 @@ import json
 import re
 import unicodedata
 from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
+from zoneinfo import ZoneInfo
 
 from ravora.gemini_memory import INSTRUCTION_LIKE
 from ravora.providers import ProviderError
@@ -28,13 +29,20 @@ class OnAirTopic:
     sentence: int
     focus: str
     source_url: str
-    discovery: str = ''  # feed that surfaced the topic: 'google_trends' or 'google_news'
+    discovery: str = ''
+    section: str = ''  # Display-only distinction within a discussion. Keep the ledger phase intact.
+    desk_note: str = ''
 
     @classmethod
-    def from_article(cls, article, phase, unit, sentence, *, focus='', source_url=''):
+    def from_article(cls, article, phase, unit, sentence, *, focus='', source_url='', check='', desk_note=''):
         e = article.edition
+        section = ''
+        if check.startswith(('ja-news/', 'ja-trend/')):
+            section = check.split('/')[1]
+        elif check.startswith('record/'):
+            section = 'report'
         return cls(e.title, e.publisher, e.url, e.date, e.license, e.terms,
-                   phase, unit, sentence, focus, source_url, article.discovery)
+                   phase, unit, sentence, focus, source_url, article.discovery, section, desk_note)
 
 
 def safe_text(text):
@@ -178,6 +186,25 @@ class Article:
     x_ranks: tuple = ()
     source_sections: tuple = ()
     source_revision: str = ""
+    google_poll: int = 0
+    google_observed: float = 0
+    google_ranks: tuple = ()
+    discovery_region: str = 'US'
+    event_terms: tuple = ()
+    source_dates: tuple = ()
+    wiki_url: str = ""
+    planned_minutes: int = 0
+    trend_observation: tuple = ()
+    # How the source text was obtained, as (name, value) pairs: route ('yahoo_pickup', 'yahoo_search'
+    # or 'publisher_fallback'), why a fallback was used, when it was fetched, and links tried.
+    retrieval: tuple = ()
+    # Digests of source pairs that passed the Japanese trend event review.
+    event_checks: tuple = ()
+
+    @property
+    def us_trend_feature(self):
+        return self.discovery_region == 'US' and self.edition.language == 'en' and bool(self.discovery in ('', 'x_us') and self.x_poll and self.x_ranks
+                    or self.discovery == 'google_trends' and self.google_poll and self.google_ranks)
 
     @property
     def topic_key(self):
@@ -192,9 +219,18 @@ class Article:
                     license=e.license, terms=e.terms, sentence=number,
                     quote=self.sentences[number-1] if 1 <= number <= len(self.sentences) else '',
                     trend=self.trend, discovery=self.discovery, related_links=self.links, article_references=e.references,
-                    **(dict(x_region='US', x_poll=self.x_poll, x_observed=self.x_observed, x_ranks=self.x_ranks,
+                    **(dict(planned_minutes=self.planned_minutes) if self.planned_minutes else {}),
+                    **(dict(wikipedia_revision=self.wiki_url, wikipedia_license='CC BY-SA 4.0') if self.wiki_url else {}),
+                    **(dict(event_terms=self.event_terms, source_dates=self.source_dates) if self.event_terms else {}),
+                    **(dict(trend_observation=dict(zip(('source','at','rank'),self.trend_observation)))
+                       if self.trend_observation else {}),
+                    **(dict(retrieval=dict(self.retrieval)) if self.retrieval else {}),
+                    **(dict(x_region=self.discovery_region, x_poll=self.x_poll, x_observed=self.x_observed, x_ranks=self.x_ranks,
                             source_revision=self.source_revision)
-                       if self.x_poll else {}))
+                       if self.x_poll else {}),
+                    **(dict(google_region=self.discovery_region, google_poll=self.google_poll, google_observed=self.google_observed,
+                            google_ranks=self.google_ranks, source_revision=self.source_revision)
+                       if self.google_poll else {}))
 
 
 def publisher_story_id(url):
@@ -210,6 +246,17 @@ def publisher_story_id(url):
     if re.fullmatch(r'https://news\.xbox\.com/en-us/\d{4}/\d{2}/\d{2}/[a-z0-9-]+/',url):
         return url
     return ''
+
+
+def recorded_topic_key(stored, current_key, url, title, *, us_feature=False):
+    if us_feature and (identity := publisher_story_id(url)):
+        return topic_key(identity)
+    if current_key or not stored or not url:
+        return current_key or stored
+    # Older units keyed articles by their discovery term or URL. Recover the
+    # publisher's subject from the pinned edition or its recorded title.
+    subject = next((e.subject for e in EDITIONS if e.url == url), title)
+    return topic_key(subject) or stored
 
 
 def split_sentences(block, language):
@@ -304,7 +351,7 @@ def wikinews_article(language, page, now, *, direct):
     return replace(edition,references=refs),sentences
 
 
-def lookup_wikinews(language, name, links, get, now):
+def lookup_wikinews(language, name, links, get, now, *, current_only=False):
     host = language+'.wikinews.org'
     direct_title = ''
     for url,_ in links:
@@ -329,22 +376,104 @@ def lookup_wikinews(language, name, links, get, now):
     for page in payload.get('query',{}).get('pages',[]):
         if not direct_title and key(words) not in key(page.get('title','')):
             continue
-        article = wikinews_article(language,page,now,direct=bool(direct_title))
+        if current_only and key(name) not in key(page.get('title','')):
+            continue
+        article = wikinews_article(language,page,now,direct=bool(direct_title) and not current_only)
         if article:
             result.append(article)
     return tuple(result)
+
+
+def collabo_event(url, data, now):
+    """Read only the publisher's dated, structured Japanese event listing."""
+    records = []
+    for raw in re.findall(r'''<script[^>]+type=["']application/ld\+json["'][^>]*>(.*?)</script>''',
+                          data.decode('utf-8'), re.I | re.S):
+        item = json.loads(raw)
+        if isinstance(item, dict):
+            records.extend(item.get('@graph', [item]))
+    pages = [r for r in records if r.get('@type') == 'WebPage' and r.get('url') == url]
+    events = [r for r in records if r.get('@type') == 'Event']
+    if len(pages) != 1 or len(events) != 1:
+        return None
+    published = datetime.fromisoformat(pages[0]['datePublished'])
+    if published.tzinfo is None or not 0 <= now - published.timestamp() < 7*86400:
+        return None
+    event = events[0]
+    place, organizer = event.get('location', {}), event.get('organizer', {})
+    if (event.get('eventStatus') != 'https://schema.org/EventScheduled'
+            or place.get('address', {}).get('addressCountry') != 'JP' or organizer.get('@type') != 'Organization'):
+        return None
+    title, venue, host = event['name'], place['name'], organizer['name']
+    if not all(safe_text(v) and len(v) <= 120 and not SENSITIVE_EVENT.search(v) for v in (title, venue, host)):
+        return None
+    start = datetime.strptime(event['startDate'], '%Y-%m-%d').date()
+    edition = Edition('ja', title, '', title, published.astimezone(ZoneInfo('Asia/Tokyo')).date().isoformat(), 'コラボカフェ', url,
+                      '掲載された開催情報に基づく独自解説', url, ())
+    sections = (('企画名と主催者', f'掲載された企画名は「{title}」。主催者の記載は{host}。',url,edition.publisher),
+                ('開始日と場所', f'掲載上の開始日は{start}、場所の表記は「{venue}」。',url,edition.publisher))
+    return Article(edition,(title,), '', (), published.timestamp()+7*86400,
+                   origin='publisher_event', source_sections=sections)
+
+
+def asahi_program(url, data, now):
+    """Extract the broadcaster's labelled program details, keeping editorial prose local."""
+    from html import unescape
+    html = data.decode('utf-8')
+    if not re.search(r'<link rel="canonical" href="' + re.escape(url) + r'"', html):
+        return None
+    date = re.search(r'<div class="post-date">(\d{4}\.\d{2}\.\d{2})</div>', html)
+    headline = re.search(r'<h1[^>]*>([^<>]+)</h1>', html)
+    body = re.search(r'<div class="post-article wysiwyg-front">(.*?)<div class="post-sns-btns">', html, re.S)
+    if not date or not headline or not body or SENSITIVE_EVENT.search(unescape(headline[1])):
+        return None
+    published = datetime.strptime(date[1], '%Y.%m.%d').replace(tzinfo=ZoneInfo('Asia/Tokyo'))
+    if not 0 <= now - published.timestamp() < 3*86400:
+        return None
+    parser = TextBlocks()
+    parser.feed(body[1])
+    parser.close()
+    if not parser.blocks or any(SENSITIVE_EVENT.search(p) or not safe_text(p) for p in parser.blocks):
+        return None
+    credits = [re.fullmatch(r'※番組情報[：:]『([^『』]{2,60})』\s*(.{1,100})', p) for p in parser.blocks]
+    credits = [m for m in credits if m]
+    if len(credits) != 1:
+        return None
+    title, slot = credits[0].groups()
+    # Accept the recurring slot including any regional exception. A promo or related link isn't a time.
+    if not re.fullmatch(r'毎週[月火水木金土日]曜(?:日)?(?:深夜|午前|午後|よる|あさ)?[0-9０-９]{1,2}[：:時][0-9０-９]{1,2}分?[～〜~]?[、,]\s*テレビ朝日系(?:列)?(?:（※一部地域を除く）)?',slot):
+        return None
+    lead = parser.blocks[0]
+    if title not in lead:
+        return None
+    pub = 'テレ朝POST'
+    sections = [('番組と放送枠', f'番組名は『{title}』。掲載された定時の放送枠は{slot}。',url,pub)]
+    episode = re.search(r'(\d{1,2}月\d{1,2}日（[月火水木金土日]）)の放送', ' '.join(parser.blocks[:3]))
+    if episode:
+        sections.append(('記事が扱う放送回', '記事が扱っている放送回は'+episode[1]+'。',url,pub))
+    group = re.search(r'([2-9])人組[^、。・（）]{0,12}グループ・([\wァ-ヶー]{2,24})（([^（）]{2,72})）',lead)
+    if group:
+        members = group[3].split('・')
+        if len(members)==int(group[1]) and all(re.fullmatch(r'[\wァ-ヶー.]{1,22}', n) for n in members):
+            sections.append(('グループの構成', f'{group[2]}は{group[1]}人組。記載メンバーは'+ '、'.join(members)+'。',url,pub))
+    if len(sections)<2:
+        return None
+    ed = Edition('ja',title,'',title,published.date().isoformat(),pub,url,'放送局掲載の番組情報に基づく独自解説',url,())
+    return Article(ed,(title,), '', (), published.timestamp()+3*86400, origin='publisher_event',source_sections=tuple(sections))
 
 
 class ArticleLibrary:
     def __init__(self):
         self.cache = {}
         self.lookups = {}
+        self.wiki_activity = {}
+        self.events = {}
 
-    def find(self, language, signals, get, now, *, discovery=''):
+    def find(self, language, signals, get, now, *, discovery='', current_only=False):
         signals = [(name,links,expires) for name,links,expires in signals if expires>now
                    and safe_text(name) and not SENSITIVE_EVENT.search(name)]
         articles = []
-        for edition in EDITIONS:
+        for edition in (() if current_only else EDITIONS):
             if edition.language != language:
                 continue
             match = next(((name, links, expiry) for name, links, expiry in signals
@@ -361,18 +490,62 @@ class ArticleLibrary:
                 self.cache[edition.url] = saved, now + (1800 if saved else 120)
             if saved:
                 articles.append(Article(*saved, *match, discovery=discovery))
+        if language == 'ja' and discovery == 'google_trends':
+            self.events = {u:v for u,v in self.events.items() if v[1] > now}
+            seen = set()
+            remaining = 3
+            for name, links, expiry in signals:
+                for url,_ in links:
+                    if url in seen:
+                        continue
+                    if re.fullmatch(r'https://collabo-cafe\.com/events/collabo/[a-z0-9-]{1,160}/', url):
+                        read = collabo_event
+                    elif re.fullmatch(r'https://post\.tv-asahi\.co\.jp/post-[0-9]{1,12}/', url):
+                        read = asahi_program
+                    else:
+                        continue
+                    if url not in self.events and remaining:
+                        remaining -= 1
+                        try:
+                            item = read(url, get(url), now)
+                            self.events[url] = item, now+1200
+                        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                            self.events[url] = None, now+180
+                    item = self.events.get(url, (None, 0))[0]
+                    if item and item.expires > now and len(key(name)) >= 3 and key(name) in key(item.edition.title):
+                        articles.append(replace(item, trend=name, links=tuple(links), discovery=discovery,
+                                                expires=min(item.expires,expiry)))
+                        seen.add(url)
         self.lookups = {k:v for k,v in self.lookups.items() if v[1]>now}
         urls = {a.edition.url for a in articles}
         requests_left = 3
+        # A published article in our 14-day search window requires a page edit.
+        # One regional activity check avoids querying a dormant wiki for every name.
+        active, due = self.wiki_activity.get(language, (False, 0))
+        if signals and now >= due:
+            since = datetime.fromtimestamp(now-15*86400, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+            params = dict(action='query', format='json', list='recentchanges', rcnamespace=0,
+                          rctype='edit|new', rcend=since, rclimit=1, rcprop='timestamp', maxlag=5)
+            try:
+                reply = json.loads(get(f'https://{language}.wikinews.org/w/api.php?'+urlencode(params)))
+                changes = reply['query']['recentchanges']
+                if not isinstance(changes, list):
+                    raise ValueError('wikinews_activity')
+                active, due = bool(changes), now+1800
+            except (OSError, ValueError, KeyError, TypeError):
+                active, due = False, now+180
+            self.wiki_activity[language] = active, due
         for name, links, expires in signals:
-            cache_key = (language,name,tuple(url for url,_ in links))
+            cache_key = (language,name,tuple(url for url,_ in links),current_only)
             cached = self.lookups.get(cache_key)
             if cached is None:
+                if not active and not any(url.startswith(f'https://{language}.wikinews.org/wiki/') for url,_ in links):
+                    continue
                 if not requests_left:
                     continue
                 requests_left -= 1
                 try:
-                    editions = lookup_wikinews(language,name,links,get,now)
+                    editions = lookup_wikinews(language,name,links,get,now,current_only=current_only)
                 except (OSError,KeyError,IndexError,TypeError,ValueError,AttributeError):
                     editions = ()
                 cached = self.lookups[cache_key] = editions, now + 1800
@@ -394,12 +567,15 @@ class Line:
     evidence_sha256: str = ""
     evidence_expires: float = 0
     ray_words: int | None = None
+    source_urls: tuple = ()
+    desk_note: str = ''  # Approved display copy only. Never read or used for grounding.
 
 
 @dataclass(frozen=True)
 class Reading:
     article: Article
     lines: tuple
+    brief: bool = False
 
 
 _ENGLISH_PAUSE = re.compile(
@@ -470,7 +646,7 @@ def speech_parts(text, language, *, max_chunks=8):
         lead = chunks[0]
         groups = breath_groups((lead,), language, 2)
         if len(groups) == 1 and language == 'ja' and len(lead) >= 40:
-            pause = re.search(r'(?:によっては?|に応じて|に対して|とともに|ことから)', lead)
+            pause = re.search(r'(?:によっては?|に応じて|に対して|とともに|ことから|のため(?:には?|(?=[一-龯])))', lead)
             if pause and 12 <= pause.end() <= len(lead) - 12:
                 groups = (lead[:pause.end()], lead[pause.end():])
         # A question mark in a quoted title is not a breath before its closing quote.
@@ -608,34 +784,50 @@ def feature_balance_ok(lines, credit_words=0):
     return words > 0 and 0.15 * words <= personal <= 0.25 * words
 
 
-def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0., *, max_seconds=FEATURE_MAX_SECONDS, credit_words=0):
+def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0., *, max_seconds=FEATURE_MAX_SECONDS, credit_words=0, complete_short=None):
     """Admit only complete, nonrepeated paragraphs fitting the actual voice's time window."""
     import io
     import wave
-    import struct
-    from ravora.media_timing import FPS
+    import numpy as np
     seen = set(heard)
     lines, audio = [], {}
     seconds = elapsed
     if not article.topic_key or seconds >= max_seconds:
         raise EditionHeld(article)
+    allow_brief = (article.origin in ('publisher_event','wiki_background') and article.edition.language == 'ja'
+                   and article.discovery_region == 'JP' and bool(article.event_terms)
+                   and (bool(article.trend_observation) or article.discovery == 'x_jp'
+                        and bool(article.x_poll and article.x_ranks)))
     paragraphs = iter(chapters)
-    while seconds < FEATURE_TARGET_SECONDS or not lines or not feature_balance_ok(lines,credit_words):
+    accepted_chapters = []
+    story = False
+    while article.planned_minutes or story or seconds < FEATURE_TARGET_SECONDS or not lines or not feature_balance_ok(lines,credit_words):
         try:
             chapter = next(paragraphs)
         except StopIteration:
             break
         except ProviderError as exc:
-            if lines and seconds >= FEATURE_MIN_SECONDS and str(exc) == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+            if lines and (allow_brief or seconds >= FEATURE_MIN_SECONDS) and str(exc) == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
                 break
             raise
-        if chapter is None and lines and seconds >= FEATURE_MIN_SECONDS:
-            break
+        if chapter is None and lines:
+            if story and complete_short and seconds < FEATURE_MIN_SECONDS:
+                expanded = complete_short(tuple(accepted_chapters),FEATURE_MIN_SECONDS-seconds)
+                def cached_render(text):
+                    return audio[text] if text in audio else render(text)
+                return measure_feature(article,expanded,cached_render,max_chunks,heard,elapsed,
+                                       max_seconds=max_seconds,credit_words=credit_words)
+            if story or seconds >= FEATURE_MIN_SECONDS and feature_balance_ok(lines,credit_words):
+                break
+        if chapter:
+            story = article.edition.language == 'en' and chapter[0].ray_words is not None
         if not chapter or any(l.kind != 'discussion' or not l.source.startswith('https://')
                               or not l.check or not re.fullmatch('[a-f0-9]{64}',l.evidence_sha256) for l in chapter):
             continue
         facts = [s for line in chapter for s in feature_sentences(line.text,article.edition.language)]
         if not facts or len(set(facts)) != len(facts) or seen.intersection(facts):
+            if story:
+                raise EditionHeld(article)
             continue
         paragraph = {}
         duration = 0.
@@ -649,26 +841,44 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
                     count = wav.getnframes()
                     if wav.getsampwidth()!=2 or wav.getnchannels()!=1 or not count:
                         raise ProviderError('SERIES_FEATURE_PCM_FORMAT')
-                    raw = wav.readframes(count)
-                    if len(raw) != count * 2:
-                        raise ProviderError('SERIES_FEATURE_PCM_FORMAT')
-                    samples = struct.iter_unpack('<h',raw)
-                    onset = next((i for i,(sample,) in enumerate(samples) if abs(sample) >= 33), None)
-                    if onset is None:
+                    pcm = np.frombuffer(wav.readframes(count),dtype='<i2')
+                    signal = np.flatnonzero((pcm>=33) | (pcm<=-33))
+                    if not signal.size:
                         raise ProviderError('SERIES_SILENT_FEATURE')
                     duration += count/wav.getframerate()
                     if index == 0:
                         # The news stage hides full frames preceding the first audible
                         # frame of each turn. Those frames earn no spoken-time credit.
-                        duration -= (onset*FPS//wav.getframerate())/FPS
+                        from ravora.media_timing import FPS
+                        duration -= (int(signal[0])*FPS//wav.getframerate())/FPS
                 paragraph[text] = clip
         else:
             if seconds+duration>max_seconds:
+                if story:
+                    raise EditionHeld(article)
                 continue
             seconds += duration
             seen.update(facts)
             lines.extend(chapter)
+            if story and complete_short:
+                accepted_chapters.append(chapter)
             audio.update(paragraph)
-    if not lines or not FEATURE_MIN_SECONDS <= seconds <= max_seconds or not feature_balance_ok(lines,credit_words):
+            continue
+        if story:
+            raise EditionHeld(article)
+    if article.discovery == 'yahoo_jp_news' and article.edition.language == 'ja':
+        if not (any(line.check.startswith('ja-news/report/') and line.check != 'ja-news/report/trend' for line in lines)
+                and any(line.check.startswith('ja-news/view/') and not line.check.startswith('ja-news/view/answer-')
+                        for line in lines)):
+            raise EditionHeld(article)
+        # A trimmed or repeated paragraph must not leave half an exchange.
+        def exchange(line):
+            return line.check.startswith(('ja-news/question/hook-', 'ja-news/view/answer-')) or bool(
+                re.fullmatch(r'ja-news/question/[0-9]+', line.check))
+        if sum(exchange(line) for line in lines) == 1:
+            lines = [line for line in lines if not exchange(line)]
+        allow_brief = True
+    brief = allow_brief and seconds < FEATURE_MIN_SECONDS
+    if not lines or not (brief or FEATURE_MIN_SECONDS <= seconds <= max_seconds) or not feature_balance_ok(lines,credit_words):
         raise EditionHeld(article)
-    return Reading(article,tuple(lines)),audio
+    return Reading(article,tuple(lines),brief=bool(brief)),audio

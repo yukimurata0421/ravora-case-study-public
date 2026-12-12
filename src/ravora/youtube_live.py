@@ -31,6 +31,17 @@ from ravora.youtube_auth import authorize, ChannelAPI, publisher_lock, YouTubeEr
 ROOT = Path.cwd()
 
 
+def program_profiles(settings, config, *, twitch):
+    from ravora.live_voice import live_reply_profiles
+    profiles = live_reply_profiles(settings,twitch=twitch)
+    if config.get('program_avatar',{}).get('renderer') == 'ray-v2':
+        from ravora.aivis_voice import KanonSpeech
+        voice = profiles['ja'][2]
+        if isinstance(voice,KanonSpeech):
+            voice.enable_ray_v2()
+    return profiles
+
+
 def run(args, *, scheduled=None, operator_stop=None):
     prestart_retry = getattr(args, "prestart_retry", False)
     directory = ROOT / 'state/youtube'
@@ -211,16 +222,21 @@ def run(args, *, scheduled=None, operator_stop=None):
         default_locale = s.voice_input_language if s.voice_profile == 'fast_streaming' else s.language
         if args.host_language is None and language == 'auto' and (args.dell_mic or s.mode == 'cloud'):
             language = default_locale[:2]
+        gpu_slot = (twitch and getattr(scheduled, 'arm', None) == 'ja-19'
+                    and config.get('program_avatar', {}).get('renderer') == 'ray-v2')
         providers = profiles = None
         if s.mode == 'cloud':
             from ravora.live_voice import live_reply_profiles
             from ravora.providers import JevReaction
             if google_speech and s.voice_profile == 'fast_streaming' and not s.tts_key:
                 raise SettingsError('GOOGLE_TTS_API_KEY_REQUIRED_FOR_CHIRP')
-            profiles = live_reply_profiles(s, twitch=twitch)
+            profiles = program_profiles(s, config, twitch=twitch)
             if twitch:
                 from ravora.twitch_voice import warm_twitch_voices
-                warm_twitch_voices(profiles, allow_unavailable=True)
+                if gpu_slot:
+                    from ravora.slot_gpu import validate_launch
+                    validate_launch(profiles, config, args.scene_dir)
+                warm_twitch_voices(profiles, allow_unavailable=not gpu_slot)
             s, text, speech = profiles[default_locale[:2] if language == 'auto' else language]
             providers = text, JevReaction(s), speech
         bridge = ConversationBridge(s, store, audio, TurnFence(), threading.RLock(), providers=providers)
@@ -239,6 +255,10 @@ def run(args, *, scheduled=None, operator_stop=None):
                               initiative_language=scheduled.language if scheduled else None, interrupt_initiatives=bool(scheduled),
                               what_if_board=board, reply_extension=bool(twitch and scheduled))
         program.voice_env_file = args.env
+        if scheduled and profiles:
+            from ravora.ray_emotion import attach
+            attach(stack, pipeline, scheduled, config)
+            program.news_show = bool(config.get('world_topics', {}).get('article_reading'))
         stack.callback(program.close)
         if scheduled and profiles:
             from ravora.world_topics import start_scheduled
@@ -275,13 +295,13 @@ def run(args, *, scheduled=None, operator_stop=None):
             server.dell_mic = DellCapture(device, program.mic, s.stt_max_seconds)
             server.dell_mic.prepare()
             stack.callback(server.dell_mic.close)
-        scene = Scene(args.scene_dir, live=publishing)
+        scene = Scene(args.scene_dir, live=publishing, animated=args.scene_dir is None, slot=scheduled)
         server.scene = scene
         if args.scene_dir is None:
             server.avatar_assets, server.avatar_manifest = {}, None
-            if 'pngtuber' in config:
-                from ravora.pngtuber import pngtuber_binding
-                server.avatar_assets, server.avatar_manifest = pngtuber_binding(args.config.resolve().parent, config)
+            if 'pngtuber' in config or 'program_avatar' in config:
+                from ravora.live_avatar import bind_program_avatar
+                bind_program_avatar(server, args.config.resolve().parent, config)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         stack.callback(thread.join)
@@ -290,6 +310,9 @@ def run(args, *, scheduled=None, operator_stop=None):
             from ravora.live_avatar import ProgramAvatar
             scene.avatar = ProgramAvatar(server.server_port, run_dir)
             stack.callback(scene.avatar.close)
+            if gpu_slot:
+                from ravora.slot_gpu import check_avatar
+                print('JA_SLOT_GPU', check_avatar(scene.avatar), video_encoder, flush=True)
             print('Conversation avatar:', scene.avatar.renderer, flush=True)
             if server.avatar_manifest:
                 print('Avatar model:', server.avatar_manifest['name'], flush=True)
@@ -315,6 +338,8 @@ def run(args, *, scheduled=None, operator_stop=None):
         except Exception:
             raise SettingsError(f'PROGRAM_ENCODER_OPEN_FAILED ({video_encoder})') from None
         stack.callback(writer.close)
+        if pipeline.series and getattr(program, 'news_show', False):
+            pipeline.series.news_writer_opened()
         if not broadcast:
             writer.bgm = bgm
         active_encoder = writer.video.codec_context.name

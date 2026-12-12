@@ -1,0 +1,412 @@
+"""Write today's Yahoo Japan news stories for the Japanese slot before it opens.
+
+Run before the slot using an operator-provided schedule.
+Each run reads the dated top-picks listing, skips pickups already banked for the slot,
+and runs the on-air writer and editor. Accepted stories and their exact responses go to
+``ja-news-bank.sqlite3`` beside the world topics database; the slot loads them at start.
+Model calls use the scheduled monthly reply budget. Each finished call is settled to its measured
+cost; the ledger caps each slot at JA_NEWS_PREP_MICROUSD, after which the pass stops where it is.
+"""
+import argparse
+from dataclasses import replace
+from datetime import datetime, time as daytime
+import fcntl
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import time
+import uuid
+
+
+from ravora.article_reading import EditionHeld
+from ravora.japanese_announcements import JST
+from ravora.japanese_news_bank import Bank
+from ravora.japanese_news_desk import (DEEP_AT, TREND_ARCHIVE, DEEP_MINUTES, SourceBusy, YahooCooldown, deep_suitable,
+                                       paragraphs, prioritize_trends, read_pickup, recent_aliases, recent_links, recent_trends,
+                                       same_event, same_story, todays_pickups, trend_article, trend_key, trend_revision, widen)
+from ravora.providers import ProviderError
+from ravora.twitch_schedule import DURATION
+
+STOP_BEFORE = 90  # The slot's own pre-roll starts 120 s before; leave the bank settled.
+START_BEFORE = 6 * 3600  # Earlier runs would bank the previous night's news for this evening.
+PACE = 1.0  # Seconds between Yahoo requests in one run.
+TREND_SEARCH_LIMIT = 12  # Candidate lookups per run, independent of model calls.
+
+
+def paced(get, interval=PACE, clock=time.monotonic, sleep=time.sleep):
+    """``get`` with at least ``interval`` seconds between the start of consecutive requests."""
+    last = [None]
+    def fetch(url, *args, **kwargs):
+        if last[0] is not None:
+            wait = last[0] + interval - clock()
+            if wait > 0:
+                sleep(wait)
+        last[0] = clock()
+        return get(url, *args, **kwargs)
+    return fetch
+
+
+def slot_start(day, hour):
+    return int(datetime.combine(day, daytime(hour), JST).timestamp())
+
+
+def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=80, log=print, fetch_primary=None,
+            trends=(), max_trends=5, trend_links=None, trend_aliases=None, max_trend_searches=TREND_SEARCH_LIMIT):
+    """One pass. Returns counts. ``ask_for(article)`` returns the budgeted model call.
+
+    ``max_new`` counts stories sent to the writer. The listing is newest first, so a small
+    number per run lets each run take what arrived since the last one before older backfill
+    can spend the slot's short-story budget.
+    """
+    now = clock()
+    if now >= slot - STOP_BEFORE:
+        return dict(status='too_late')
+    if now < slot - START_BEFORE:
+        return dict(status='too_early')
+    yahoo = YahooCooldown()
+    get = yahoo.fetch(get, clock)
+    counts = dict(new=0, ready=0, held=0, unreadable=0, stopped=None)
+    try:
+        listed = todays_pickups(get, now)
+    except SourceBusy as exc:
+        log(f'JA_NEWS_PREP source busy {exc.url} retry_after={exc.retry_after}')
+        counts.update(status='source_busy', stopped='source_busy')
+        listed = []
+    counts['listed'] = len(listed)
+    known = bank.known(slot)
+    ready = bank.summary(slot).get('ready', 0)
+    written = 0
+    banked = [a.edition.title for _, a in (*bank.ready(slot, 0), *bank.deep(slot, 0))]
+    for position, (pickup, title) in enumerate(listed):
+        if pickup in known:
+            continue
+        if written >= max_new or ready + counts['ready'] >= max_ready:
+            counts['stopped'] = 'limit'
+            break
+        if clock() >= slot - STOP_BEFORE:
+            counts['stopped'] = 'deadline'
+            break
+        counts['new'] += 1
+        # Higher in the listing is newer; keep that order on air.
+        order = len(listed) - position
+        meta = {}
+        try:
+            article = read_pickup(pickup, get, clock(), slot + DURATION, meta, fetch_primary)
+        except SourceBusy as exc:
+            # Not unreadable: left unrecorded so the next run (20 minutes) tries it again.
+            counts['new'] -= 1
+            log(f'JA_NEWS_PREP source busy {exc.url} limited={exc.limited} retry_after={exc.retry_after}')
+            if exc.limited:
+                counts['stopped'] = 'source_busy'
+                break
+            continue
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            log(f'JA_NEWS_PREP unreadable {pickup} {type(exc).__name__}')
+            article = None
+        if article is None:
+            bank.record(slot, pickup, order, 'unreadable', reason='no_report')
+            counts['unreadable'] += 1
+            continue
+        written += 1
+        if any(same_story(article.edition.title, t) for t in banked):
+            # Another publisher's pickup of an event already banked: no model call, never aired twice.
+            bank.record(slot, pickup, order, 'held', article, reason='same_event', category=meta.get('category'))
+            counts['held'] += 1
+            continue
+        try:
+            lines = [line for chapter in paragraphs(article, ask_for(article), bank) for line in chapter]
+        except EditionHeld:
+            bank.record(slot, pickup, order, 'held', article, reason='editorial_hold', category=meta.get('category'))
+            counts['held'] += 1
+            log(f'JA_NEWS_PREP held {title}')
+            continue
+        except ProviderError as exc:
+            # Budget or provider trouble: leave the pickup unrecorded so a later run may retry.
+            counts['new'] -= 1
+            counts['stopped'] = 'short_budget' if str(exc) == 'JA_NEWS_PREP_SHORT_LIMIT' else str(exc)
+            log(f'JA_NEWS_PREP stop {exc}')
+            break
+        bank.record(slot, pickup, order, 'ready', article, category=meta.get('category'))
+        banked.append(article.edition.title)
+        counts['ready'] += 1
+        log(f'JA_NEWS_PREP ready {title} lines={len(lines)}')
+    if counts['stopped'] in (None, 'limit', 'source_busy') and trends:
+        counts['trends'] = trend_pass(bank, slot, get, ask_for, trends, banked, clock=clock, limit=max_trends, log=log,
+                                      links=trend_links, aliases=trend_aliases, search_limit=max_trend_searches, yahoo=yahoo)
+        if counts['stopped'] != 'source_busy' and counts['trends']['stopped'] not in (None, 'limit', 'search_limit'):
+            counts['stopped'] = counts['trends']['stopped']
+    if yahoo.until > clock() and counts['stopped'] in (None, 'limit'):
+        counts['stopped'] = 'source_busy'
+    if counts['stopped'] in (None, 'limit', 'short_budget'):
+        counts['deep'] = deepen(bank, slot, ask_for, clock=clock, log=log, get=get)
+    counts['bank'] = bank.summary(slot)
+    return counts
+
+
+def trend_pass(bank, slot, get, ask_for, trends, banked, *, clock, limit, log, links=None, aliases=None,
+               search_limit=TREND_SEARCH_LIMIT, yahoo=None):
+    """Bound discovery separately and revisit a miss when the input changes."""
+    known = bank.known(slot)
+    misses = bank.trend_misses(slot)
+    trends = prioritize_trends(trends, misses, links or {}, publishers_only=bool(yahoo and clock() < yahoo.until))
+    result = dict(searched=0, new=0, ready=0, held=0, unreadable=0, source_busy=0, stopped=None)
+    for row in trends:
+        term, source, observed, rank = row
+        key = trend_key(term)
+        term_links = (links or {}).get(key[6:], ())
+        term_aliases = (aliases or {}).get(key[6:], ())
+        revision = trend_revision(row, term_links, term_aliases)
+        if key in known and (key not in misses or misses[key] == revision):
+            continue
+        if yahoo and not yahoo.allows_trend(term_links, clock()):
+            continue
+        if result['new'] >= limit:
+            result['stopped'] = 'limit'
+            break
+        if result['searched'] >= search_limit:
+            result['stopped'] = 'search_limit'
+            break
+        if clock() >= slot - STOP_BEFORE:
+            result['stopped'] = 'deadline'
+            break
+        order = int(observed.timestamp())
+        result['searched'] += 1
+        try:
+            article = trend_article(term, source, observed, rank, get, clock(), slot + DURATION,
+                                    term_links, aliases=term_aliases)
+        except SourceBusy as exc:
+            log(f'JA_NEWS_PREP source busy {exc.url} limited={exc.limited} retry_after={exc.retry_after}')
+            result['source_busy'] += 1
+            continue
+        except (ValueError, OSError, KeyError, TypeError) as exc:
+            log(f'JA_NEWS_PREP trend unreadable {term} {type(exc).__name__}')
+            article = None
+        if article is None:
+            try:
+                bank.record_trend_miss(slot, key, order, revision)
+            except sqlite3.Error as exc:
+                # The slot may hold the bank as it opens; this run keeps the miss and the next run retries it.
+                log(f'JA_NEWS_PREP trend miss not saved {term} {type(exc).__name__}')
+            known.add(key)
+            misses[key] = revision
+            result['unreadable'] += 1
+            continue
+        if any(same_story(article.edition.title, t) for t in banked):
+            bank.record(slot, key, order, 'held', article, reason='same_event', category='trend')
+            known.add(key)
+            misses.pop(key, None)
+            result['held'] += 1
+            continue
+        result['new'] += 1
+        try:
+            lines = [line for chapter in paragraphs(article, ask_for(article), bank) for line in chapter]
+        except EditionHeld:
+            bank.record(slot, key, order, 'held', article, reason='editorial_hold', category='trend')
+            known.add(key)
+            misses.pop(key, None)
+            result['held'] += 1
+            continue
+        except ProviderError as exc:
+            result['new'] -= 1
+            result['stopped'] = 'short_budget' if str(exc) == 'JA_NEWS_PREP_SHORT_LIMIT' else str(exc)
+            log(f'JA_NEWS_PREP stop {exc}')
+            break
+        bank.record(slot, key, order, 'ready', article, category='trend')
+        known.add(key)
+        misses.pop(key, None)
+        banked.append(article.edition.title)
+        result['ready'] += 1
+        route = dict(article.retrieval).get('route', '')
+        log(f'JA_NEWS_PREP trend ready {term} lines={len(lines)} route={route}')
+        if route == 'publisher_fallback':
+            result['fallback'] = result.get('fallback', 0) + 1
+    return result
+
+
+def decline_all(bank, slot, pickups):
+    for pickup in pickups:
+        bank.decline(slot, pickup)
+
+
+def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chapters=3, log=print, get=None, max_tries=14):
+    """Promote banked stories into the slot's deep dives.
+
+    Stories are taken one per Yahoo category while possible, those already holding more
+    reports first. With ``get``, reports of the same event by other publishers are added
+    from Yahoo News search. A story needs at least two sources, and is promoted only if at
+    least ``min_chapters`` chapters pass the editor, including the opening account and
+    Ray's reasoned view. Otherwise it stays short news. ``max_tries`` bounds one run."""
+    have = len(bank.deep(slot, 0))
+    result = dict(have=have, written=0, declined=0, stopped=None)
+    candidates = [c for c in bank.candidates(slot) if deep_suitable(c[2]) and (get or len(c[2].source_sections) >= 2)]
+    candidates.sort(key=lambda c: -min(len(c[2].source_sections), 2))
+    # Two pickups can lead to the same report; it is tried, and declined, once.
+    twins = {}
+    for pickup, _, article in candidates:
+        twins.setdefault(article.edition.url, []).append(pickup)
+    deep_urls = {a.edition.url for _, a in bank.deep(slot, 0)}
+    candidates = [c for c in candidates if twins[c[2].edition.url][0] == c[0] and c[2].edition.url not in deep_urls]
+    used = bank.deep_categories(slot)
+    ordered = [c for c in candidates if c[1] not in used and not used.add(c[1])]
+    ordered += [c for c in candidates if c not in ordered]
+    for tries, (pickup, category, article) in enumerate(ordered):
+        if have >= count:
+            break
+        if tries >= max_tries:
+            result['stopped'] = 'tries'
+            break
+        if clock() >= slot - STOP_BEFORE:
+            result['stopped'] = 'deadline'
+            break
+        deep = replace(article, planned_minutes=DEEP_MINUTES)
+        try:
+            ask = ask_for(deep)
+            if same_event(deep, [a for _, a in bank.deep(slot, 0)], bank.ask(deep, ask)) >= 0:
+                decline_all(bank, slot, twins[article.edition.url])
+                result['declined'] += 1
+                log(f'JA_NEWS_PREP deep same event {article.edition.title}')
+                continue
+            if get is not None:
+                try:
+                    wider = widen(deep, get, clock(), bank.ask(deep, ask))
+                except SourceBusy as exc:
+                    # Not a one-source story, just an unanswered search: try it again next run.
+                    log(f'JA_NEWS_PREP deep source busy {exc.url} limited={exc.limited}')
+                    if exc.limited:
+                        result['stopped'] = 'source_busy'
+                        break
+                    continue
+                except (ValueError, OSError, KeyError, TypeError):
+                    wider = deep
+                if wider is not deep:
+                    log(f'JA_NEWS_PREP deep sources {len(deep.source_sections)}->{len(wider.source_sections)} {article.edition.title}')
+                    deep, ask = wider, ask_for(wider)
+            if len(deep.source_sections) < 2:
+                decline_all(bank, slot, twins[article.edition.url])
+                result['declined'] += 1
+                log(f'JA_NEWS_PREP deep one source {article.edition.title}')
+                continue
+            chapters = list(paragraphs(deep, ask, bank))
+        except EditionHeld:
+            decline_all(bank, slot, twins[article.edition.url])
+            result['declined'] += 1
+            log(f'JA_NEWS_PREP deep declined {article.edition.title} source verification')
+            continue
+        except ProviderError as exc:
+            result['stopped'] = str(exc)
+            log(f'JA_NEWS_PREP deep stop {exc}')
+            break
+        kinds = {line.check.split('/')[1] for chapter in chapters for line in chapter}
+        names = {line.check.split('/')[2].split('-')[0] for chapter in chapters for line in chapter}
+        if len(chapters) < min_chapters or 'what' not in names or 'ray' not in names or kinds != {'report', 'view'}:
+            decline_all(bank, slot, twins[article.edition.url])
+            result['declined'] += 1
+            log(f'JA_NEWS_PREP deep declined {article.edition.title} chapters={len(chapters)}')
+            continue
+        have += 1
+        bank.promote(slot, pickup, have, deep)
+        result['written'] += 1
+        log(f'JA_NEWS_PREP deep {have} {article.edition.title} chapters={len(chapters)} category={category}')
+    result['have'] = have
+    return result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--hour', type=int, default=19)
+    p.add_argument('--date', type=lambda v: datetime.strptime(v, '%Y-%m-%d').date(), help='slot date (JST); default today')
+    p.add_argument('--state', type=Path, required=True, help='directory holding world_topics.sqlite3')
+    p.add_argument('--account-db', type=Path, required=True, help='conversation.sqlite3 (budget ledger)')
+    p.add_argument('--env-file', type=Path, required=True)
+    p.add_argument('--max-new', type=int, default=5, help='pickups to write in this run')
+    p.add_argument('--max-ready', type=int, default=80, help='banked stories per slot')
+    p.add_argument('--trends', type=Path, default=TREND_ARCHIVE,
+                   help='hourly trend archive (google-hours/ and hours/)')
+    p.add_argument('--max-trends', type=int, default=5, help='trends to write in this run')
+    p.add_argument('--max-trend-searches', type=int, default=TREND_SEARCH_LIMIT, help='trend candidates to search in this run')
+    args = p.parse_args()
+    started = time.monotonic()
+
+    from ravora.budget_status import scheduled_limits
+    from ravora.conversation import MemoryStore
+    from ravora.conversation_series import budgeted_inquiry
+    from ravora.japanese_primary import fetch_public
+    from ravora.providers import GeminiText
+    from ravora.settings import load_settings
+    from ravora.world_sources import fetch
+
+    slot = slot_start(args.date or datetime.now(JST).date(), args.hour)
+    settings = load_settings(args.env_file, mode='cloud', live_studio=True)
+    if not settings.api_enabled or not settings.gemini_key:
+        raise SystemExit('text provider unavailable')
+    settings = replace(settings, monthly_reply_llm_usd=scheduled_limits(settings)['reply_llm_usd'])
+    model = GeminiText(settings)
+    store = MemoryStore(args.account_db)
+    store.scheduled_budget = True
+
+    def ask_for(article):
+        def ask(purpose, prompt, data, schema, tokens, temperature):
+            turn = uuid.uuid4().hex
+            store.start(turn, 'series-preparation:ja', article.topic_key, usage_session=f'ja-news-prep-{slot}')
+            try:
+                value = budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature,
+                                         news_prep_slot=slot)
+            except Exception as exc:
+                store.finish(turn, '', 'held', dict(reason=str(exc) if isinstance(exc, ProviderError) else type(exc).__name__))
+                raise
+            store.finish(turn, '', 'prepared', dict(article_url=article.edition.url, purpose=purpose))
+            return value
+        return ask
+
+    args.state.mkdir(parents=True, exist_ok=True)
+    with (args.state/'.ja-news-prep.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        now = time.time()
+        result = prepare(Bank(args.state/'ja-news-bank.sqlite3'), slot, paced(fetch), ask_for,
+                         max_new=args.max_new, max_ready=args.max_ready, fetch_primary=fetch_public,
+                         trends=recent_trends(args.trends, now), max_trends=args.max_trends,
+                         trend_links=recent_links(args.trends, now), trend_aliases=recent_aliases(args.trends, now),
+                         max_trend_searches=args.max_trend_searches)
+        # The writer and editor have priority. Finish before the 18-minute unit timeout
+        # and before the live newsroom starts. An expression outage cannot hold a story.
+        if (args.hour == 19 and settings.jev_key and settings.jev_model == 'jev-1.14.0'
+                and slot - START_BEFORE <= time.time() < slot - 130):
+            from ravora.ray_emotion import prepare_news
+            try:
+                deadline = min(started + 16*60, time.monotonic() + min(120, slot-time.time()-130))
+                result['expressions_prepared'] = prepare_news(
+                    store, settings, Bank(args.state/'ja-news-bank.sqlite3'), slot, deadline)
+            except Exception as exc:
+                result['expressions_unavailable'] = type(exc).__name__
+    print('JA_NEWS_PREP_RESULT ' + json.dumps(dict(slot=slot, **result), ensure_ascii=False))
+    busy_notice(args.state/'.ja-news-prep-busy.json', slot, result)
+
+
+BUSY_RUNS = 2  # One refused run can be a blip; two in a row (40 minutes) needs a person.
+
+
+def busy_notice(path, slot, result, send=None):
+    """Notify once per slot when Yahoo has rate limited BUSY_RUNS runs in a row."""
+    try:
+        state = json.loads(path.read_text())
+    except (OSError, ValueError):
+        state = {}
+    if state.get('slot') != slot:
+        state = dict(slot=slot, runs=0, notified=False)
+    if 'source_busy' in (result.get('status'), result.get('stopped')):
+        state['runs'] += 1
+    else:
+        state['runs'] = 0
+    if state['runs'] >= BUSY_RUNS and not state['notified']:
+        if send is None:
+            send = lambda message: print(message, file=sys.stderr) is None
+        hour = datetime.fromtimestamp(slot, JST).strftime('%m/%d %H時')
+        state['notified'] = bool(send(f'⚠️ RAVORA: {hour}枠の事前準備がYahoo!に{state["runs"]}回続けて制限されています（429/503）。'
+                                      f'材料: {json.dumps(result.get("bank", {}), ensure_ascii=False)}'))
+    path.write_text(json.dumps(state))
+    return state
+
+
+if __name__ == '__main__':
+    main()

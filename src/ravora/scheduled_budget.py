@@ -17,7 +17,7 @@ def reserve_auxiliary(db, call_id, now):
     month = datetime.fromtimestamp(now,timezone(timedelta(hours=9))).strftime('%Y-%m')
     row = db.execute("""SELECT p.provider,p.operation,a.model FROM provider_calls p JOIN api_usage a USING(id)
         WHERE p.id=? AND p.state='prepared' AND p.attempted=0 AND a.mode='cloud'""",(call_id,)).fetchone()
-    if row and tuple(row)==('jev','reaction','jev-1.14.0'):
+    if row and tuple(row) in (('jev','reaction','jev-1.14.0'), ('jev','chunk_expression','jev-1.14.0')):
         reservation=JEV_RESERVATION
     elif row and tuple(row)==('gemini','extract_memory','gemini-3.5-flash-lite'):
         reservation=MEMORY_RESERVATION

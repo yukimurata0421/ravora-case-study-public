@@ -11,6 +11,49 @@ late audio from that turn. A completed reply becomes eligible for recall from
 SQLite only after playback is acknowledged. You can exercise both paths offline.
 [Reliability checks and commands](#what-this-demonstrates-and-how-to-check-it)
 
+## Ray's news desk
+
+![Ray beside an example article, a separate observation, two chat messages and a spoken caption](docs/media/ray-desk-v2.png)
+
+The Japanese desk keeps Ray's observation separate from the caption. The news
+writer proposes a short observation with the script. The desk hides a missing
+or repeated note. When a viewer gets the floor, Ray looks toward chat and holds
+the next news chunk. If a reply is ready with more than a second of speech left,
+the current chunk fades over two frames. Otherwise Ray finishes the line.
+The player checks the turn and chunk before accepting audio.
+
+### Screen gallery
+
+These 1280 × 720 design references use staged chat and example stories. Each image
+opens at full size. The running compositor can also show a separate desk note,
+as in the preview above.
+
+| [Reading a story](docs/media/ray-desk-v2/ray_desk_v2_news.png) | [Replying with a memory](docs/media/ray-desk-v2/ray_desk_v2_memory.png) |
+| --- | --- |
+| ![Article and reaction](docs/media/ray-desk-v2/ray_desk_v2_news.png) | ![A recalled detail and reply target](docs/media/ray-desk-v2/ray_desk_v2_memory.png) |
+| [Thinking during a host turn](docs/media/ray-desk-v2/ray_desk_v2_creator.png) | [Welcoming a newcomer](docs/media/ray-desk-v2/ray_desk_v2_intro.png) |
+| ![Host conversation](docs/media/ray-desk-v2/ray_desk_v2_creator.png) | ![Introduction with Ray's interests](docs/media/ray-desk-v2/ray_desk_v2_intro.png) |
+
+[Observer Glass](docs/media/ray-desk-v2/ray_desk_v2_tech.png) is a separate
+technical design study. The program renderer uses Ray's Desk.
+
+### Render this preview offline
+
+The article and chat above are fictional. On Linux, install Chrome or Chromium,
+the Noto CJK fonts and a working WebGL driver. Run these commands in a virtual
+environment at the repository root.
+
+```bash
+python3 -m pip install '.[youtube-live]'
+ravora-ray-preview desk.png
+```
+
+The command starts a temporary loopback server, renders one frame and exits.
+It needs no channel, credentials, speech engine or model calls.
+[Inspect the rig and rebuild the browser bundle](avatar/README.md).
+The [studio example](examples/studio-nvenc.toml) selects the packaged Ray v2
+renderer. Live news, speech services and publishing require separate setup.
+
 ## See it in 30 seconds
 
 [![Ray smiling as she answers the second question](docs/images/ray-dinner-conversation.png)](https://github.com/yukimurata0421/ravora-case-study-public/raw/refs/heads/main/docs/media/ray-upper-lip-conversation.mp4)
@@ -181,12 +224,13 @@ details from Japanese and English conversations.
 
 ## Scope
 
-The avatar source assets, private recordings, conversation database and deployment
-environment are excluded from this snapshot.
+This snapshot includes Ray v2's layered artwork, motion code and browser bundle.
+Private recordings, conversation databases, model weights and deployment
+settings stay outside the repository.
 
 The portable slice retains the schema, turn fencing, provider boundaries, mock
 streaming, up to one reservation per reaction stage, character and reply-length policies,
-sharing approvals, and retrieval provenance. Its thirty-seven schema migrations preserve
+sharing approvals, and retrieval provenance. Its forty schema migrations preserve
 earlier reaction attempts and add source-bound contact accounting, dialogue routing,
 session and chat usage ledgers, broadcast timing, coverage and scheduled runs. The reference API adapters
 are available for inspection. The replay commands and console use mock providers
@@ -195,7 +239,7 @@ and ignore dotenv files and inherited API credentials.
 The optional live studio uses an operator's own configuration, credentials
 and output directory. The repository supplies portable user-service examples,
 an offline preview and synthetic fixtures. Operators provide local recognizer
-weights and any portrait or music they want to use.
+weights, music and any alternative portrait they want to use.
 
 The additional retrieved context is capped at eight items and 3,600 serialized
 characters. Short-term conversation history and the system prompt are separate

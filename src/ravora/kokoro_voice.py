@@ -3,10 +3,12 @@ import logging
 import os
 from pathlib import Path
 import re
+import time
 
 from ravora.edge_grpc import pcm_wave
 from ravora.providers import ProviderError
 from ravora.kokoro_profile import RayEnglishProfile
+from ravora.spoken_language import can_stream_reply_parts
 
 
 CONTINUATION_LIMIT = 56
@@ -86,6 +88,7 @@ class KokoroSpeech(RayEnglishProfile):
         self.socket_path = str(socket_path or Path(runtime) / 'ray-kokoro' / 'kokoro.sock')
         self.timeout = settings.timeout
         self.viewer_reply = False
+        self.typed_host_reply = False
         self.preview_caption = None
         self.fallback_voice = None
         fallback = os.environ.get('RAVORA_KOKORO_FALLBACK_SOCKET')
@@ -114,10 +117,13 @@ class KokoroSpeech(RayEnglishProfile):
             return self._pcm(left) + self._pcm(right)
 
     def create(self, text, output, *, on_pcm=None):
-        head = reply_lead(text) if self.viewer_reply else text
+        split_reply = self.viewer_reply or self.typed_host_reply
+        head = reply_lead(text) if split_reply else text
         rest = text[len(head):].strip()
         sound = bytearray()
-        if self.viewer_reply:
+        if self.typed_host_reply and rest:
+            parts = [head, *continuation_parts(rest)]
+        elif self.viewer_reply:
             parts = [*continuation_parts(head), *continuation_parts(rest)]
         else:
             parts = list(request_parts(text))
@@ -125,16 +131,24 @@ class KokoroSpeech(RayEnglishProfile):
         if len(parts) > 2 and on_pcm:
             from ravora.live_overlay import caption_layout
             preview = ' '.join(caption_layout(text)[1][0].split())
+        started = time.monotonic()
+        buffer_until_ready = False
         for index, part in enumerate(parts):
             pcm = self._render_part(part)
             if len(sound) + len(pcm) > 60*48000:
                 raise ProviderError('PROGRAM_AUDIO_TOO_LONG')
             sound.extend(pcm)
-            if on_pcm and (index == 0 or index < len(parts) - 1):
+            if index == 0 and self.typed_host_reply and on_pcm and len(parts) > 1:
+                render_seconds = time.monotonic() - started
+                audio_seconds = len(pcm) / 48000
+                buffer_until_ready = not can_stream_reply_parts(parts, render_seconds / audio_seconds)
+            if on_pcm and not buffer_until_ready and (index == 0 or index < len(parts) - 1):
                 self.preview_caption = preview
                 try:
                     on_pcm(pcm)
                 finally:
                     self.preview_caption = None
+        if buffer_until_ready:
+            on_pcm(bytes(sound))
         Path(output).write_bytes(pcm_wave(sound, 24000))
         return {'source': 'local-kokoro-cuda', 'voice': self.voice, 'duration': len(sound)/48000}

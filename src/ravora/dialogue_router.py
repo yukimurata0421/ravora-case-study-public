@@ -125,7 +125,7 @@ ABOUT_SHOW = re.compile(r"\b(?:what (?:kind|sort) of (?:show|stream)|(?:what is|
                         r"|(?:レイの|この)(?:番組|配信)の(?:設定|趣旨)|どんな(?:番組|配信)に|もしもノートって", re.I)
 
 
-def route_turn(text, history, topics_in, *, initiative=False):
+def route_turn(text, history, topics_in, *, initiative=False, viewer_reply=False):
     """Count consecutive same-subject exchanges in this speaker's acknowledged session history."""
     if initiative:
         return dict(dialogue_policy='RESUME_THREAD', need_knowledge_rag=False)
@@ -201,7 +201,7 @@ def route_turn(text, history, topics_in, *, initiative=False):
         can_continue = (ASSENT.fullmatch(text.strip()) and has_subject
                         and not any(END_OF_TOPIC.search(line) for _,line in last_exchange))
         policy, need = ('CONTINUE_TOPIC' if can_continue else 'EMPATHY'), False
-    elif saturation >= .7 and APPRAISAL.fullmatch(text.strip()):
+    elif not viewer_reply and saturation >= .7 and APPRAISAL.fullmatch(text.strip()):
         policy, need = 'SHIFT_TO_HOOK', False
     return dict(topic_saturation=saturation, need_knowledge_rag=need and (saturation < .7 or explicit_memory_request(text)),
                 dialogue_policy=policy, unspoken_hooks=hooks)

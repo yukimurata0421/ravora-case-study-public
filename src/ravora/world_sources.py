@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from hashlib import sha256
+from http.client import HTTPException
 import html
 import json
 import re
@@ -24,7 +25,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 def fetch(url, token=None):
-    # Callers construct these URLs from constants. Never follow an article or redirect.
+    # Callers constrain destinations. Never follow a redirect or forward a credential.
     headers = {'User-Agent': AGENT}
     if token:
         if urlsplit(url).hostname != 'api.x.com':
@@ -33,14 +34,19 @@ def fetch(url, token=None):
     limit = 2_000_000 if url == 'https://www.ntv.co.jp/program/json/program_list.json' else MAX_BYTES
     deadline = time.monotonic()+5
     data = bytearray()
-    with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=5) as response:
-        while len(data) <= limit:
-            if time.monotonic() >= deadline:
-                raise TimeoutError('source_deadline')
-            chunk = response.read1(min(65536, limit+1-len(data)))
-            if not chunk:
-                return bytes(data)
-            data.extend(chunk)
+    try:
+        with build_opener(NoRedirect()).open(Request(url, headers=headers), timeout=5) as response:
+            while len(data) <= limit:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('source_deadline')
+                chunk = response.read1(min(65536, limit+1-len(data)))
+                if not chunk:
+                    if getattr(response, 'length', 0):
+                        raise OSError('source_incomplete')
+                    return bytes(data)
+                data.extend(chunk)
+    except HTTPException as exc:
+        raise OSError('source_transport') from exc
     raise ValueError('oversize')
 
 
@@ -86,9 +92,9 @@ class Signal:
 
 # Local veto only. Third-party headlines are neither stored nor passed to a model.
 SENSITIVE_EVENT = re.compile(
-    r'\b(?:dead|death|killed|shooting|murder|assault|abuse|rape|accident|evacuation|'
-    r'disaster|war|attack|hostage|suicide|election|lawsuit|allegations?|arrested|cancer|overdose)\b'
-    r'|死亡|死去|訃報|事故|人身|犠牲|逮捕|殺害|性被害|告発|襲撃|戦争|災害|避難|選挙|闘病', re.I)
+    r'\b(?:dead|deaths?|dies|died|killed|shooting|murder|assault|abuse|rape|accident|evacuation|'
+    r'earthquakes?|tsunamis?|flood(?:s|ing)?|wildfires?|terremotos?|food poisoning|disaster|war|attack|hostage|suicide|election|lawsuit|allegations?|arrested|cancer|overdose)\b'
+    r'|食中毒|地震|津波|火災|洪水|事件|容疑|死亡|死去|訃報|事故|人身|犠牲|逮捕|殺害|性被害|告発|襲撃|戦争|災害|避難|選挙|闘病', re.I)
 
 
 def google(data):
@@ -138,6 +144,43 @@ def x_trends(data, woeid=None):
     if items and not rows:
         raise ValueError('invalid_items')
     return rows
+
+
+def news_rss_signals(region, terms, get, now):
+    """Use recent regional headlines only to find independently readable editions."""
+    language, locale = ('ja', 'ja') if region == 'JP' else ('en', 'en-US')
+    data = get('https://news.google.com/rss?' + urlencode(dict(hl=locale, gl=region, ceid=region+':'+language)))
+    if b'\x00' in data or re.search(br'<!\s*(DOCTYPE|ENTITY)', data, re.I):
+        raise ValueError('unsafe_xml')
+    channel = ET.fromstring(data).find('channel')
+    if channel is None:
+        raise ValueError('invalid_rss')
+    # Keep no headline text. An aggregator link never authorizes quoting its publisher.
+    matches = {}
+    patterns = {}
+    for term,(name,expires) in terms.items():
+        if len(term) < 3 or expires <= now:
+            continue
+        pattern = re.escape(term)
+        if term.isascii():
+            pattern = r'(?<![a-z0-9])' + pattern + r'(?![a-z0-9])'
+        patterns[term] = re.compile(pattern)
+    for item in channel.findall('item')[:50]:
+        title = key(html.unescape(item.findtext('title') or '')[:500])
+        url = reference(item.findtext('link'))
+        if not url or SENSITIVE_EVENT.search(title):
+            continue
+        try:
+            published = parsedate_to_datetime(item.findtext('pubDate') or '').timestamp()
+        except (ValueError, TypeError, OverflowError):
+            continue
+        if not now-86400 < published <= now:
+            continue
+        for term,pattern in patterns.items():
+            if term not in matches and pattern.search(title):
+                name, expires = terms[term]
+                matches[term] = (name, ((url,label(item.findtext('source'))),), min(expires,published+86400))
+    return tuple(matches.values())
 
 
 def discover(source, region, token, get=fetch):
@@ -255,12 +298,54 @@ def safe_title(title):
             and not re.search(r'ignore|instruc|prompt|secret|password|credential|token|system|command|admin|output|reveal|execute|override|attack|porn|sex|kill|murder|suicid|nazi|rape|fuck|shit|指示|命令|無視|秘密|パスワード|出力|実行|認証|プロンプト|暴行|殺|自殺|性器|戦争|虐待', title, re.I))
 
 
-def wikidata(get, **params):
-    url = 'https://www.wikidata.org/w/api.php?' + urlencode(dict(format='json', maxlag=5, **params))
-    value = json.loads(get(url))
-    if not isinstance(value, dict) or 'error' in value:
-        raise ValueError('wikidata_error')
-    return value
+class WikidataReader:
+    """Share Action API backoff across trend and culture lookups in one worker."""
+    def __init__(self):
+        self.retry_at = 0.
+
+    def read(self, get, **params):
+        if time.monotonic() >= self.retry_at:
+            url = 'https://www.wikidata.org/w/api.php?' + urlencode(dict(format='json', maxlag=5, **params))
+            value = json.loads(get(url))
+            if not isinstance(value, dict):
+                raise ValueError('wikidata_response')
+            error = value.get('error')
+            if not error:
+                return value
+            if not isinstance(error, dict) or error.get('code') != 'maxlag':
+                raise ValueError('wikidata_error')
+            self.retry_at = time.monotonic() + 180
+        # Use an exact, non-disambiguation encyclopedia page and its published
+        # entity representation. Never relax the lag limit or run a second search.
+        search = params['action'] == 'wbsearchentities'
+        qid = params.get('ids')
+        if qid is None:
+            lang = params['language'] if search else params['sites'].removesuffix('wiki')
+            if lang not in ('ja', 'en'):
+                raise ValueError('wiki_language')
+            title = params['search'] if search else params['titles']
+            query = dict(action='query', format='json', formatversion=2, prop='pageprops',
+                         ppprop='wikibase_item|disambiguation', titles=title, maxlag=5)
+            reply = json.loads(get(f'https://{lang}.wikipedia.org/w/api.php?' + urlencode(query)))
+            if 'error' in reply:
+                raise ValueError('wikipedia_lookup_unavailable')
+            pages = reply['query']['pages']
+            if len(pages) == 1:
+                page = pages[0]
+                props = page.get('pageprops', {})
+                if page.get('ns') == 0 and title_key(page['title']) == title_key(title) and 'disambiguation' not in props:
+                    qid = props.get('wikibase_item')
+        if not isinstance(qid, str) or not re.fullmatch(r'Q[1-9][0-9]{0,11}', qid):
+            return {'search': []} if search else {'entities': {}}
+        if search:
+            return {'search': [{'id': qid, 'label': title}]}
+        data = json.loads(get('https://www.wikidata.org/wiki/Special:EntityData/'+qid+'.json'))
+        entity = data['entities'][qid]
+        if entity.get('id') != qid:
+            raise ValueError('wikidata_identity')
+        if 'sites' in params and title_key(entity.get('sitelinks', {}).get(params['sites'], {}).get('title', '')) != title_key(title):
+            return {'entities': {}}
+        return {'entities': {qid: entity}}
 
 
 def title_key(text):
@@ -268,7 +353,7 @@ def title_key(text):
     return re.sub(r'\s*:\s*', ' ', key(text))
 
 
-def resolve(name, language, google_name, get=fetch, *, links=(), now=None):
+def resolve(name, language, google_name, get=fetch, *, links=(), now=None, reader=None):
     """Unknown X-only terms never leave this process. No publisher text is fetched."""
     normalized = key(name)
     project = PROJECT_KEYS.get(normalized)
@@ -297,6 +382,7 @@ def resolve(name, language, google_name, get=fetch, *, links=(), now=None):
         stamp = datetime.fromisoformat(release['published_at'].replace('Z', '+00:00'))
         return Fact(repo, title, category, f'{tag} ({stamp.date().isoformat()})',
                     f'https://github.com/{repo}/releases/tag/{tag}', 'official_release')
+    wikidata = (reader or WikidataReader()).read
     qid = ENTITIES.get(normalized)
     if not qid:
         if not google_name or not safe_title(google_name):

@@ -1,3 +1,5 @@
+from importlib.util import find_spec
+from unittest import skipUnless
 import random
 import socket
 import threading
@@ -59,6 +61,227 @@ class SeriesTests(unittest.TestCase):
         self.series = ConversationSeries(self.pipe,(self.settings,None,LocalVoice()),model=self.model,clock=lambda:10)
         self.addCleanup(self.series.close)
 
+    @skipUnless(find_spec('numpy'), 'Install the youtube-live extras for audio and video tests.')
+    def test_news_opening_rejects_a_silent_wav(self):
+        with self.series.lock:
+            self.series.awaiting_first_article = True
+            self.series.until = 20
+            self.store.start('silent-opening','series-preparation:en','Read the opening')
+            with self.assertRaisesRegex(ProviderError,'SERIES_SILENT_OPENING'):
+                self.series._render('silent-opening',('Tides rise.',),0,False)
+            self.series.until = 0
+
+    def test_japanese_feature_skips_stale_prefetch_and_editorial_hold(self):
+        from concurrent.futures import Future
+        from unittest.mock import patch
+        from ravora.article_reading import Article, Edition, EditionHeld
+        from ravora.world_topics import Options
+
+        def story(name):
+            edition = Edition('ja', name, '', name, '2026-12-11', '発行元',
+                              'https://example.org/' + name, '', '', ())
+            return Article(edition, (name,), '', (), 200)
+
+        outdated, held, usable = (story(name) for name in ('stale', 'held', 'usable'))
+        self.series.lang = 'ja'
+        self.pipe.world_topics = SimpleNamespace(opts=Options('ja','JP','JP',0,''))
+        pending = Future()
+        pending.set_exception(ProviderError('SERIES_SUPERSEDED'))
+        prepared = object()
+        with self.series.lock, patch.object(self.series, 'current_edition', return_value=True), \
+                patch.object(self.series, '_feature', side_effect=(EditionHeld(held), prepared)) as feature:
+            self.series.until = 20
+            self.assertIs(self.series._prepare_feature((outdated, held, usable), 'prep', 0, False,
+                                                      (outdated, pending)), prepared)
+            self.assertEqual([call.args[0] for call in feature.call_args_list], [held, usable])
+            self.assertEqual(self.series.held_articles, {held.edition.url: held.sentences})
+            self.assertEqual(self.series.article_backoff, 0)
+            self.series.held_articles.clear()
+            voice_error = ProviderError('LOCAL_TTS_HTTP_500')
+            feature.side_effect = (voice_error, prepared)
+            self.assertIs(self.series._prepare_feature((held, usable), 'prep', 0, False, None), prepared)
+            self.assertEqual(self.series.held_articles, {held.edition.url: held.sentences})
+            self.series.held_articles.clear()
+            feature.side_effect = (voice_error, voice_error)
+            with self.assertRaisesRegex(ProviderError, 'LOCAL_TTS_HTTP_500'):
+                self.series._prepare_feature((held, usable, outdated), 'prep', 0, False, None)
+            self.assertFalse(self.series.held_articles)
+            self.series.until = 0
+
+    def test_already_prepared_story_checked_against_completed_news_before_playout(self):
+        from concurrent.futures import Future
+        from unittest.mock import patch
+        from ravora.article_reading import Article, Edition, Line, Reading
+        def story(title,report):
+            edition = Edition('ja',title,'',title,'2026-12-11','発行元','https://example.org/'+title,'','',())
+            return Reading(Article(edition,(report,),'',(),200),(Line('discussion',0,report,check='ja-news/report/0'),))
+        first = '東京市場で日経平均株価が一時二千円下落しました。'
+        repeat = story('東京株安','東京市場で日経平均株価は二千円を超える下落でした。')
+        other = story('金利の動き','国債の利回りが低下しました。')
+        world = self.pipe.world_topics = SimpleNamespace(news_reports={'first':('急落',[first])},
+                                                        finished_briefs=set(),completed_topics=set())
+        self.series.lang = 'ja'
+        self.assertFalse(self.series._repeats_news(repeat))
+        pending = Future()
+        pending.set_result((repeat,{}))
+        world.finished_briefs.add('first')
+        with self.series.lock, patch.object(self.series,'current_edition',return_value=True), \
+                patch.object(self.series,'_feature',return_value=(other,{})) as prepare:
+            reading,_ = self.series._prepare_feature((repeat.article,other.article),'prep',0,False,
+                                                     (repeat.article,pending))
+            self.assertIs(reading,other)
+            self.assertEqual(prepare.call_count,1)
+            self.assertIn(repeat.article.edition.url,world.unavailable_readings)
+
+    @skipUnless(find_spec('numpy'), 'Install the youtube-live extras for audio and video tests.')
+    def test_japanese_synthesis_splits_only_the_failed_clip(self):
+        from unittest.mock import patch
+        import io
+
+        text = '日本語の原稿を、句読点の近くで二つに分けて読めるかどうかを音声で確かめています。'
+        voice = self.series.voice
+        create = voice.create
+        attempts = []
+
+        def synthesize(part, path):
+            attempts.append(part)
+            if part == text:
+                raise ProviderError('LOCAL_TTS_HTTP_500')
+            return create(part,path)
+
+        with self.series.lock, patch.object(voice,'create',side_effect=synthesize):
+            self.series.lang = 'ja'
+            self.series.until = 20
+            self.store.start('split-reading','series-preparation:ja','Read the opening')
+            clips, seconds = self.series._render('split-reading',(text,),0,False)
+            self.series.until = 0
+
+        self.assertEqual(len(attempts),3)
+        self.assertEqual(attempts[1]+attempts[2],text)
+        self.assertEqual((len(clips),seconds),(1,.2))
+        with wave.open(io.BytesIO(clips[0][2]),'rb') as audio:
+            self.assertEqual(audio.getnframes(),4800)
+        with self.store.connect() as db:
+            states = db.execute('SELECT state,code FROM provider_calls ORDER BY prepared').fetchall()
+        self.assertEqual([tuple(row) for row in states], [('failed','LOCAL_TTS_HTTP_500'),('accepted',None),('accepted',None)])
+
+    def test_reading_deadline_follows_completed_local_clips_and_stalls_still_expire(self):
+        from concurrent.futures import Future
+        from ravora.conversation import SpeechController
+        from support import Text, Reaction, wav_bytes
+
+        for delays, expected in (((15, 15, 15, 15, 15), 'complete'), ((15, 45, 1), 'error')):
+            with self.subTest(delays=delays):
+                clock = [100.]
+                voice = LocalVoice()
+                settings = replace(self.settings, turn_timeout=40, memory_enabled=False)
+                controller = SpeechController(settings, self.store, self.store.path.parent,
+                    providers=(Text(), Reaction(), voice), clock=lambda: clock[0])
+                controller.initiative_audio_limit = 6
+                events = []
+                turn = 'long-reading-' + expected
+                clips = []
+                for i in range(len(delays)):
+                    future = Future()
+                    future.set_result((None, {'source':'fixture', 'duration':.01}, wav_bytes(), None))
+                    clips.append(future)
+                beat = SeriesOpening('learning', preparation='reviewed', article_url='https://example.org/tide',
+                    lines=tuple(f'Observation number {i}.' for i in range(len(clips))), clips=tuple(clips))
+                def emit(event):
+                    events.append(event)
+                    if event['kind'] == 'sentence':
+                        clock[0] += delays[event['index']]
+                controller.run('Read the article', 'ray-initiative:test', turn, emit, threading.Event(), followup=beat)
+                self.assertEqual(events[-1]['kind'], expected, events[-1])
+                if expected == 'complete':
+                    self.assertEqual(len([e for e in events if e['kind'] == 'audio']), len(clips))
+                else:
+                    self.assertEqual(events[-1]['code'], 'TURN_DEADLINE')
+
+    @skipUnless(find_spec('av') and find_spec('numpy') and find_spec('PIL') and find_spec('websocket'), 'Install the youtube-live extras for audio and video tests.')
+    def test_first_headline_requires_current_article_and_completed_voice_and_does_not_claim(self):
+        from concurrent.futures import Future
+        from ravora.article_reading import Article, EDITIONS, Line, Reading
+        from ravora.conversation_series import SeriesOpening
+        from ravora.live_media import OnAirTopic
+        article = Article(EDITIONS[-1], ('Tides rise.',), '', (), 200)
+        self.pipe.world_topics = SimpleNamespace(articles=(article,), clock=lambda:10)
+        reading = Reading(article, (Line('text', 1, article.sentences[0]),))
+        topic = OnAirTopic.from_article(article,'text',1,1)
+        future = Future()
+        beat = SeriesOpening('learning', article_url=topic.url, article_index=0, current_topic=topic, clips=(future,))
+        series = self.series
+        with series.lock:
+            series.reading = reading
+            series.ready.append(beat)
+            self.assertIsNone(series.opening_headline())
+            future.set_result(('tts', {}, b'prepared audio', None))
+            headline = series.opening_headline()
+            self.assertEqual((headline.title,headline.phase,headline.sentence), (topic.title,'standby',0))
+            self.assertIsNone(series.active)
+            self.assertEqual(series.read_index,0)
+            self.assertFalse(series.finished_articles)
+            self.pipe.world_topics.clock = lambda:201
+            self.assertIsNone(series.opening_headline())
+            self.assertFalse(series.ready)
+            series.until = 0
+
+    @skipUnless(find_spec('av') and find_spec('numpy') and find_spec('PIL') and find_spec('websocket'), 'Install the youtube-live extras for audio and video tests.')
+    def test_first_failed_unit_keeps_news_gate_for_independent_question(self):
+        from ravora.article_reading import Article, EDITIONS, Line, Reading
+        from ravora.live_media import OnAirTopic
+        article = Article(EDITIONS[-1],('Tides rise.',),'',(),200)
+        self.pipe.world_topics = SimpleNamespace(articles=(article,),clock=lambda:10)
+        series = self.series
+        with series.lock:
+            series.awaiting_first_article = True
+            series.reading = Reading(article,(Line('text',1,'Tides rise.'),
+                                              Line('question',0,'Why does it rise?',check='moon')))
+            series._move_past_failure(SeriesOpening('learning',article_url=article.edition.url))
+            self.assertTrue(series.awaiting_first_article)
+            self.assertEqual(series.read_index,1)
+            topic = OnAirTopic.from_article(article,'question',2,0)
+            beat = SeriesOpening('learning',article_index=1,article_url=topic.url,current_topic=topic,
+                                 clips=(('tts',{},b'prepared audio',None),))
+            series.ready.append(beat)
+            self.assertEqual(series.opening_headline().title,topic.title)
+            self.assertIsNone(series.active)
+            series.until = 0
+
+    def test_news_writer_releases_private_gate_before_first_unit_fails(self):
+        from ravora.article_reading import Article, EDITIONS, Line, Reading
+        from unittest.mock import patch
+        article = Article(EDITIONS[-1],('Tides rise.',),'',(),200)
+        world = self.pipe.world_topics = SimpleNamespace(articles=(article,),clock=lambda:10, signal_readings={})
+        series = self.series
+        with series.lock:
+            series.awaiting_first_article = True
+            series.reading = Reading(article,(Line('text',1,'Tides rise.'),))
+            series.news_writer_opened()
+            series._move_past_failure(SeriesOpening('learning',article_url=article.edition.url))
+            self.assertFalse(series.awaiting_first_article)
+            self.assertIn(article.edition.url,world.unavailable_readings)
+            world.articles = ()
+            with patch.object(series,'_prepare_beat',return_value='next eligible item'):
+                self.assertEqual(series._prepare(None,series.epoch),'next eligible item')
+
+    def test_next_article_uses_three_short_opening_chunks_without_advancing(self):
+        from unittest.mock import Mock, patch
+        from ravora.article_reading import Article, EDITIONS, Line, Reading
+
+        sentences = ('Tides rise.', 'Then they fall.', 'How far?', 'Check the chart.')
+        article = Article(EDITIONS[-1], sentences, '', (), 200)
+        reading = Reading(article, tuple(Line('text', i, s) for i, s in enumerate(sentences, 1)))
+        self.pipe.world_topics = SimpleNamespace(articles=(article,), clock=lambda:10)
+        self.assertTrue(self.series.stage_reading(reading))
+        self.series.lookahead_pool = Mock()
+        with patch.object(self.series, '_valid', return_value=True):
+            self.series._warm_next_intro('https://example.org/previous', 0)
+        submitted = [call.args[2] for call in self.series.lookahead_pool.submit.call_args_list]
+        self.assertEqual(submitted, list(sentences[:3]))
+        self.assertEqual(list(self.series.prepared_readings), [reading])
+        self.assertEqual(self.series.read_index, 0)
+
     def test_completed_news_starts_a_checked_question_on_the_normal_preparation_path(self):
         import json
         from unittest.mock import Mock, patch
@@ -118,6 +341,96 @@ class SeriesTests(unittest.TestCase):
             self.assertEqual(beat.next_question,'')
             question = '何があったの？' if lang=='ja' else 'Why is it trending?'
             self.assertEqual(public_context({'comment':question},(1,'',offer,None),world,2).mode,'unknown_news')
+
+    def test_hung_lead_retries_once_then_remembers_skip_on_slot_restore(self):
+        from concurrent.futures import Future
+        from ravora.article_reading import Article, EDITIONS, Line, Reading
+        tick = [100.]
+        self.series.clock = lambda: tick[0]
+        article = Article(EDITIONS[-1],('A tide report.',),'',(),10000)
+        reading = Reading(article,(Line('text',1,'A tide report.'),))
+        self.pipe.world_topics = SimpleNamespace(articles=(article,),clock=lambda:100.,slot=SimpleNamespace(start=99))
+        with self.series.lock:
+            for n in range(2):
+                self.series.reading = reading
+                beat = SeriesOpening('learning',preparation=f'prep-{n}',article_url=article.edition.url,article_index=0,
+                                     clips=(Future(),),lines=('A tide report.',),reading_key='same-unit')
+                self.series.ready.append(beat)
+                self.assertIsNone(self.series.peek())
+                tick[0] += 60
+                self.assertIsNone(self.series.peek())
+            self.series.until = 0
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT outcome,reason FROM reading_failures ORDER BY recorded_at').fetchall(),
+                             [('retry','LEAD_PROGRESS_TIMEOUT'),('skipped','LEAD_PROGRESS_TIMEOUT')])
+        restored = ConversationSeries(self.pipe,(self.settings,None,LocalVoice()),clock=lambda:100.)
+        self.addCleanup(restored.close)
+        with restored.lock:
+            restored.reading = reading
+            restored.ready.append(beat)
+            self.assertIsNone(restored.peek())
+            self.assertIn('same-unit',restored.skipped_units)
+            self.assertIsNone(restored.reading)
+            restored.until = 0
+
+    def test_japanese_digest_groups_one_poll_and_validates_every_member(self):
+        from ravora.world_topics import SignalReading, WorldTopics
+        from ravora.world_sources import Fact
+        from unittest.mock import patch
+        fact = Fact('signal','X trends','learning','','','x_signal')
+        offers = [SignalReading(str(i),str(i),fact,200, i,label=f'#話題{i}',poll=11,observed=100)
+                  for i in range(1,6)]
+        world = SimpleNamespace(opts=SimpleNamespace(x_region='JP'),taken=set(),snapshot=(),
+            signal_readings={o.revision:o for o in offers},clock=lambda:101,active=lambda:True)
+        world.current = lambda o: WorldTopics.current(world,o)
+        self.pipe.world_topics = world
+        with self.series.lock, patch.object(self.series,'_request',side_effect=AssertionError('unexpected model call')):
+            self.series.lang = 'ja'
+            self.series.until = 20
+            beat = self.series._read_signal(world,offers[0],0,True)
+            self.assertEqual(beat.offer.members,tuple(offers[:3]))
+            self.assertLessEqual(beat.prepared_seconds,30)
+            self.assertNotIn('#話題', str(beat.lines))
+            self.assertIn('#話題3',beat.spoken_lines[0])
+            self.assertIn('9時01分',beat.spoken_lines[0])
+            self.assertIsNone(self.series._available_signal(world,beat,0))
+            del world.signal_readings[offers[1].revision]
+            self.assertFalse(world.current(beat.offer))
+            self.series.until = 0
+
+    def test_digest_shrinks_to_measured_audio_budget(self):
+        from ravora.world_topics import SignalReading
+        from ravora.world_sources import Fact
+        from test_twitch_playout import _wav_bytes
+        from unittest.mock import patch
+        fact = Fact('signal','X trends','learning','','','x_signal')
+        offers = [SignalReading(str(i),str(i),fact,200,i,label=f'#話題{i}',poll=5,observed=100)
+                  for i in range(1,4)]
+        world = SimpleNamespace(opts=SimpleNamespace(x_region='JP'),taken=set(),current=lambda o:True,
+                                signal_readings={o.revision:o for o in offers})
+        def render(text,path):
+            seconds = 24 if '#話題3' in text else 14 if '#話題1' in text else 10
+            path.write_bytes(_wav_bytes(seconds,rate=8000))
+            return dict(source='fixture',duration=seconds)
+        self.pipe.world_topics = world
+        with self.series.lock, patch.object(self.series.voice,'create',side_effect=render):
+            self.series.lang = 'ja'
+            self.series.until = 20
+            beat = self.series._read_signal(world,offers[0],0,False)
+            self.assertEqual(beat.offer.members,tuple(offers[:2]))
+            self.assertEqual(beat.prepared_seconds,24)
+            self.assertIn('話題2',beat.clips[0][1]['trend_caption'])
+            self.assertNotIn('話題3',beat.local_caption)
+            self.series.until = 0
+
+    def test_same_explanation_is_removed_but_new_radar_detail_is_kept(self):
+        from ravora.article_reading import Line
+        line = Line('quote',0,'電波の戻る時間で距離を測ります。覆いの水膜で電波が弱まります。')
+        self.series.lang = 'ja'
+        _, _, first = self.series._remaining_facts(Line('text',1,'電波の戻る時間で距離を測ります。'))
+        self.series.heard_facts.update(first)
+        speech, omit, _ = self.series._remaining_facts(line)
+        self.assertEqual((omit,speech),(1,'覆いの水膜で電波が弱まります。'))
 
     def test_exhausted_writer_budget_still_reads_available_names_without_repeated_requests(self):
         from ravora.world_topics import SignalReading
@@ -297,15 +610,41 @@ class SeriesTests(unittest.TestCase):
             voice = LocalVoice()
             voice.socket_path = str(Path(tmp)/'foreground.sock')
             voice.timeout = 10
-            settings = replace(self.settings,language='ja-JP',turn_timeout=60)
-            prepared = ConversationSeries(self.pipe,(settings,None,voice),model=self.model,preparation_socket=path)
-            self.addCleanup(prepared.close)
-            self.assertEqual(prepared.voice.socket_path,str(path))
-            self.assertNotEqual(voice.socket_path,str(path))
-            self.assertEqual(voice.timeout,10)
-            self.assertEqual(prepared.voice.timeout,45)
-            with self.assertRaisesRegex(ValueError,'SOCKET_UNAVAILABLE'):
-                ConversationSeries(self.pipe,(self.settings,None,prepared.voice),model=self.model,preparation_socket=path)
+            for language in ('ja-JP','en-US'):
+                settings = replace(self.settings,language=language,turn_timeout=60)
+                prepared = ConversationSeries(self.pipe,(settings,None,voice),model=self.model,preparation_socket=path)
+                self.addCleanup(prepared.close)
+                self.assertEqual(prepared.voice.socket_path,str(path))
+                self.assertNotEqual(voice.socket_path,str(path))
+                self.assertEqual(voice.timeout,10)
+                self.assertEqual(prepared.voice.timeout,45)
+                with self.assertRaisesRegex(ValueError,'SOCKET_UNAVAILABLE'):
+                    ConversationSeries(self.pipe,(self.settings,None,prepared.voice),model=self.model,preparation_socket=path)
+
+    @skipUnless(find_spec('av') and find_spec('numpy') and find_spec('PIL') and find_spec('websocket'), 'Install the youtube-live extras for audio and video tests.')
+    def test_new_subtitle_cannot_replace_a_heard_cue_with_an_unspoken_page(self):
+        from ravora.live_media import Stage
+        from ravora.live_program import LiveProgram
+        beat = SeriesOpening('music',preparation='next-topic',listener_card=('Imaginary','strings'))
+        prior = (5,'The square drum sounded hollow.',None,None)
+        witness = SimpleNamespace(lock=threading.RLock(), prefix=None, frame_signal=(40,80),
+                                  token={'turn_id':'next'},viewer_receipt=None,pipeline=SimpleNamespace(active_followup=beat),
+                                  last_signal=(32,5), listener_card=(),card_preparation=None,series_caption=None,on_air_opening=prior,observations=None,
+                                  monitor_history=[],frame=0)
+        LiveProgram.encoded(witness,Stage(speaker='Ray',caption='Imaginary strings can hum.',highlight=(0,9)))
+        self.assertEqual(witness.on_air_opening,prior)
+        witness.frame_signal=(81,100)
+        LiveProgram.encoded(witness,Stage(speaker='Ray',caption='Imaginary strings can hum.',highlight=(10,17)))
+        self.assertEqual(witness.on_air_opening[1],'Imaginary ')
+        self.assertNotIn('strings',witness.on_air_opening[1])
+        self.assertEqual(witness.listener_card,('Imaginary',''))
+        witness.frame_signal=(91,99)
+        LiveProgram.encoded(witness,Stage(speaker='Ray',caption='Imaginary strings can hum.',highlight=(18,21)))
+        self.assertEqual(witness.listener_card,('Imaginary','strings'))
+        witness.frame_signal=(101,120)
+        witness.pipeline.active_followup=SeriesOpening('music',preparation='child',parent='next-topic')
+        LiveProgram.encoded(witness,Stage(speaker='Ray',caption='A future detail.',highlight=(0,1)))
+        self.assertEqual(witness.on_air_opening[1].strip(),'Imaginary strings')
 
     def test_round_orders_independent_facts_once_and_keeps_only_an_independent_successor_after_chat(self):
         from unittest.mock import Mock, patch
@@ -533,7 +872,7 @@ class SeriesTests(unittest.TestCase):
             if purpose in ('series_script','series_script_check'):
                 self.assertIn('20%',prompt)
             if purpose=='series_script':
-                return [dict(check=key,question=question,text=detail+' The announcement puts both details together. One way to follow the description is to read the words in order. Each part gives the listener a different place to start. The first names the work and the second gives a detail about it. A listener can follow these points even after joining halfway through the story.',ray=take,
+                return [dict(check=key,question=question,text=detail+' The announcement puts both details together. One way to follow the description is to read the words in order. Each part gives the listener a different place to start. The first names the work and the second gives a detail about it. A listener can follow these points even after joining halfway through the story. '+take,ray=take,
                              followup=[dict(check=key,move='wish',question='Which of those sounds would I keep?')] if key=='series_themes' else [])
                         for key,question,detail,take in (
                     ('series_themes','Which cue comes first?','Test Show pairs light and sound.','I want to hear the silence between the flashes because the gap leaves me room to imagine the next beat.'),
@@ -584,85 +923,3 @@ class SeriesTests(unittest.TestCase):
             read_outline(rows,['score'],'What moved me?')
         self.assertAlmostEqual(estimated_seconds(['one '*722],'en'),300,delta=1)
         self.assertAlmostEqual(estimated_seconds(['ね'*1718],'ja'),300,delta=1)
-
-    def test_us_trend_prepares_balanced_audio_and_counts_only_the_last_write(self):
-        import json
-        from ravora.article_reading import speech_parts
-        from email.utils import formatdate
-        from ravora.database import Database
-        from ravora.english_trend_features import NEWS_FEEDS
-        from ravora.world_topics import Options, WorldTopics, MIGRATIONS, poll
-        from ravora.twitch_schedule import Slot
-
-        now = 1_800_000_000
-        url = 'https://www.bbc.co.uk/news/articles/abc123'
-        materials = ('glass','stone','silver','copper','marble','oak','paper','clay')
-        descriptions = [f'The manufacturer Northstar shows how the {m} section was built and identifies the material used for that part of the sculpture.'
-                        for m in materials]
-        feed = f'<rss><channel><item><title>Northstar publishes a catalogue</title><link>{url}</link><pubDate>{formatdate(now,usegmt=True)}</pubDate></item></channel></rss>'
-        page = f'<link rel="canonical" href="{url}"><h1>Northstar publishes a catalogue</h1>' + ''.join(
-            '<div data-block="text"><p>'+line+'</p></div>' for line in descriptions)
-        responses = {NEWS_FEEDS['bbc_us_canada'][0]:feed.encode(),url:page.encode()}
-        root = self.store.path.parent
-        opts = Options('en','US','US',10000,'fixture',article_reading=True,in_depth_en=True,slot_topic_goal=1)
-        world = WorldTopics(root/'topics.db',self.store,'fixture',Slot(now,'en'),opts,
-                            get=responses.__getitem__,clock=lambda:now)
-        world.store = Database(world.path,migrations=MIGRATIONS)
-        names = [dict(trend_name=name) for name in ('Unconfirmed','Northstar')]
-        poll(world.store,now,'x','US',opts,now,lambda *_:json.dumps(dict(data=names)).encode())
-        world.publish_cached(research=True)
-        article, = world.articles
-        self.assertEqual((article.x_ranks,world.feature_decisions[1]),((2,),'no_verified_event'))
-        self.pipe.world_topics = world
-
-        requests = []
-        def ask(turn,purpose,prompt,data,*_):
-            requests.append(purpose)
-            if purpose == 'feature_write':
-                return [dict(heading=m,primary=i,supporting=[],speech=descriptions[i],ray=f"I'd look closer at the {m} first.")
-                        for i,m in enumerate(materials)]
-            if purpose == 'feature_evidence_review':
-                return [dict(paragraph_index=i,ray=row['ray'],edits=[]) for i,row in enumerate(data['paragraphs'])]
-            self.fail(purpose)
-        self.series._request = ask
-        rendered = []
-        def synthesize(line,path):
-            rendered.append(line)
-            with wave.open(str(path),'wb') as wav:
-                wav.setparams((1,2,1000,0,'NONE','none'))
-                wav.writeframes(b'\x00\x02'*23000)
-            return dict(duration=23)
-        self.series.voice.create = synthesize
-        with self.assertRaisesRegex(ProviderError,'REQUIRES_AUDIO'):
-            self.series._prepare(None,0,text_only=True)
-        self.assertFalse(rendered)
-
-        self.series.demand()
-        heard = []
-        while not world.completed_topics:
-            with self.series.lock:
-                self.assertTrue(self.series.lock.wait_for(lambda:self.series.ready or self.series.error,timeout=10))
-                self.assertFalse(self.series.error,(requests,len(rendered),rendered[-2:]))
-                beat = self.series.peek()
-                self.assertIsNotNone(beat)
-                self.series.claim(beat)
-                if not heard:
-                    selected = self.series.reading.lines
-                    ratio = sum(line.ray_words or 0 for line in selected) / sum(len(line.text.split()) for line in selected)
-                    self.assertTrue(.15 <= ratio <= .25)
-                    self.assertEqual(selected[0].kind,'source')
-                    self.assertEqual(selected[0].source,url)
-                self.assertEqual(beat.prepared_seconds,len(beat.clips)*23)
-                self.assertTrue(all(isinstance(clip,tuple) for clip in beat.clips))
-                heard.extend(beat.lines)
-                before_last = beat.article_index < len(self.series.reading.lines)-1
-                self.assertEqual(self.series.article_written(beat),not before_last)
-                self.series.finish(beat)
-        self.assertEqual(requests,['feature_write','feature_evidence_review'])
-        self.assertEqual(heard,rendered)
-        self.assertTrue(300 <= 23*(len(heard)-len(speech_parts(selected[0].text,'en',max_chunks=self.settings.max_chunks))) <= 600)
-        with world.store.connect() as db:
-            self.assertEqual(db.execute('SELECT topic_key FROM feature_completions').fetchall(),[(article.topic_key,)])
-        self.assertEqual(world.status()['completed_topics'],1)
-        with self.assertRaisesRegex(ProviderError,'WAITING_FOR_REVIEWED_READING'):
-            self.series._prepare(None,self.series.epoch)

@@ -110,6 +110,8 @@ def recording_path(voice, text):
 def recorded(voice, text):
     if not getattr(voice, 'local', False) or voice.voice != KANON or text not in public_lines():
         return voice
+    if getattr(voice,'ray_v2',False):
+        return voice_assets.ray_v2_recording(voice,text)
     return voice_assets.read_recording(voice, text, recording_path(voice, text))
 
 

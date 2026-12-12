@@ -182,6 +182,7 @@ class PrestartTests(unittest.TestCase):
         with (patch.dict(os.environ,env,clear=True), redirect_stdout(io.StringIO()),
               patch.object(youtube_live.signal,'signal'), patch('ravora.live_media.SIZE',(160,96)),
               patch('ravora.live_media.Scene',return_value=scene),
+              patch('ravora.twitch_voice.warm_twitch_voices', autospec=True),
               patch('requests.Session.request',side_effect=AssertionError('unexpected HTTP request')),
               patch('ravora.twitch_schedule_api.prepare_channel',side_effect=channel),
               patch('ravora.twitch_ack.TwitchPeer._resolve'), patch('ravora.twitch_audience.TwitchAudience'),

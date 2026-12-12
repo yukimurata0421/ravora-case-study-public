@@ -300,7 +300,7 @@ class ScheduledInputPriorityTests(unittest.TestCase):
         from ravora.ray_character import public_fixture
         class Verbose:
             def stream(self, comment, history):
-                yield public_fixture('Here is a much longer thought for today.')
+                yield public_fixture('Here is an extraordinarily runaway single monologue sentence that keeps going on and on well beyond twenty two English words without stopping anywhere soon at all.')
             stream.ray_public_output = True
         self.program.bridge.controller.text = Verbose()
         self.obs.audience(time.time(),'live','stream',1)

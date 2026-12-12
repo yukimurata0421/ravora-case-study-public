@@ -14,6 +14,8 @@ class RayEnglishProfile:
 
     def _pcm(self, text):
         conn = UnixConnection(self.socket_path, self.timeout)
+        if required := getattr(self, 'gpu_required', None):
+            conn.gpu_required = required
         try:
             conn.request('POST', '/synthesis', json.dumps({'text': text, 'voice': self.style}).encode(),
                          {'Content-Type': 'application/json'})

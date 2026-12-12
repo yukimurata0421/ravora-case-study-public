@@ -15,9 +15,13 @@ bgm_volume_db = -24.0
 [twitch_live]
 video_encoder = "h264_nvenc"
 conversation_series = false
-# Supply absolute paths to your own local workers before enabling the series.
-# conversation_series_ja_socket = "/run/user/1000/reading-ja/voice.sock"
-# conversation_series_ja_lookahead_socket = "/run/user/1000/reading-ja-ahead/voice.sock"
+# The Japanese 19:00 Ray v2 slot requires CUDA and the managed preparation voice.
+managed_preparation_voice = true
+managed_preparation_voice_ja_gpu = true
+# To enable managed reading, pin your own local image ID for each language.
+# preparation_image_ja = "sha256:<64 lowercase hex digits>"
+# preparation_image_en = "sha256:<64 lowercase hex digits>"
+# Optional local English reading workers.
 # conversation_series_en_socket = "/run/user/1000/reading-en/voice.sock"
 # conversation_series_en_lookahead_socket = "/run/user/1000/reading-en-ahead/voice.sock"
 
@@ -26,7 +30,7 @@ enabled = false
 article_reading = false
 in_depth_en = false
 slot_topic_goal = 10
-hours_jst = [9, 21]
+hours_jst = [11, 19]
 x_monthly_cents = 0
 
 [youtube_live.metadata]
@@ -34,3 +38,7 @@ title = "Live Chat with Ray | {date}"
 description = "Send a question in the live chat. Ray replies aloud with captions."
 default_language = "en"
 tags = ["Ray", "VTuber"]
+
+[program_avatar]
+renderer = "ray-v2"
+bundle_sha256 = "fba79d09c92c85dc5189ee6ea637b1e14688141dc5ad68a686440bf81acf40a2"

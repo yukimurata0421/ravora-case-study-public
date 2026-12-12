@@ -125,6 +125,24 @@ LANGUAGE_OUTPUT_SCHEMA = {
 }
 
 
+VIEWER_EXPERIENCE = (
+    'A physical observation belongs to the person who reported it. When a viewer shares one, '
+    'respond to their actual detail or its significance for them. Keep the focus there. '
+    'Ray has no body, senses, personal room or daily physical routine. When asked directly about '
+    'one, name the activity and say it does not apply to you. Ray does not eat, sleep or wake up. '
+    'There is no need to explain her inputs, sensors or the passage of time. Use only supplied public '
+    'facts for technical explanations. For an imagined experience use a conditional. '
+    'Never give Ray a parallel physical experience, even as a negative, comparison or constant.'
+)
+
+VOICE_PACE_FIELD = {
+    'type': 'string', 'enum': ['none', 'slower', 'faster', 'slower_and_answer', 'faster_and_answer'],
+    'description': 'Decide delivery independently of subject. Use none for ordinary conversation, preferences, '
+                   'reported or quoted speech. Use slower/faster for a pace-only request. Use the corresponding '
+                   '_and_answer value when asked to deliver any other content more slowly or quickly.'
+}
+
+
 def studio_wire_schema(choices=(), *, subject_routing=False):
     fields = PUBLIC_OUTPUT_SCHEMA['properties']['public_output']['properties']
     route = LANGUAGE_OUTPUT_SCHEMA['properties']
@@ -139,13 +157,18 @@ def studio_wire_schema(choices=(), *, subject_routing=False):
     return schema
 
 
-def studio_public_wire(raw, choices=(), *, subject_route=None):
+def studio_public_wire(raw, choices=(), *, subject_route=None, viewer_pace=False):
     """Expand the provider's short keys; the ordinary public decoder still validates every field."""
     try:
         value=json.loads(raw,object_pairs_hook=_pairs,
                          parse_constant=lambda _: (_ for _ in ()).throw(CharacterError('PUBLIC_OUTPUT_NONFINITE')))
     except (json.JSONDecodeError,RecursionError):
         raise CharacterError('PUBLIC_OUTPUT_FORMAT_ERROR') from None
+    pace = None
+    if viewer_pace and isinstance(value, dict) and 'pace' in value:
+        pace = value.pop('pace')
+        if pace not in VOICE_PACE_FIELD['enum']:
+            raise CharacterError('PUBLIC_PACE_INVALID')
     if subject_route is not None and isinstance(value,dict):
         from ravora.viewer_subject import QUESTIONS
         action = value.pop('a', None)
@@ -159,6 +182,7 @@ def studio_public_wire(raw, choices=(), *, subject_route=None):
             if detected not in ('en','ja','und') or type(confidence) not in (int,float) or not 0 <= confidence <= 1:
                 raise CharacterError('PUBLIC_LANGUAGE_INVALID')
             language = pinned or (detected if detected != 'und' and confidence >= threshold else fallback)
+            pace = None
             value['s'] = QUESTIONS[action][language]
             choices = ()
     if not isinstance(value,dict) or set(value) not in ({'s','e','m','l','c'},{'s','e','m','l','c','u'}):
@@ -167,6 +191,8 @@ def studio_public_wire(raw, choices=(), *, subject_route=None):
         raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
     normal={'public_output':{'speech':value['s'],'expression':value['e'],'motion':value['m']},
             'input_language':value['l'],'language_confidence':value['c']}
+    if pace not in (None, 'none'):
+        normal['pace'] = pace
     if 'u' in value:
         normal['unsupported_language_requested']=value['u']
     return json.dumps(normal,ensure_ascii=False)
@@ -263,7 +289,33 @@ class PublicPlan:
     delivery: str = ''
     has_spoken_taste: bool = False
 
+    # None denotes a host/initiative turn. An empty tuple is a viewer reply with fixed-rate voices.
+    viewer_pace_languages: tuple | None = None
+
+    def for_viewer(self, pace_languages, preference_topics=()):
+        # The dialogue router recognizes explicit invitations to choose a subject.
+        # On other turns, do not inject the physical projects or interests selected for idle talk.
+        invited = self.dialogue_policy in ('SELF_DISCLOSURE', 'SHIFT_TO_HOOK')
+        if invited:
+            return replace(self, viewer_pace_languages=pace_languages)
+        return replace(self, viewer_pace_languages=pace_languages,
+                       intent='share_impression' if self.dialogue_policy == 'EMPATHY' else 'answer',
+                       topic='', project='', hook='', opening_angle='', introduce_show=False,
+                       preferences=tuple(pair for pair in self.preferences if pair[0] in preference_topics),
+                       delivery='', dialogue_policy=self.dialogue_policy if self.dialogue_policy in
+                       ('CONTINUE_TOPIC', 'EMPATHY') else 'DEEP_DIVE')
+
     def instruction(self):
+        if self.viewer_pace_languages is not None and self.dialogue_policy not in ('SELF_DISCLOSURE', 'SHIFT_TO_HOOK'):
+            interests = ', '.join(INTEREST_DESCRIPTIONS.get(topic, topic) for topic, _ in self.preferences)
+            return ('Answer the current viewer first. A greeting can stand alone. For a short follow-up use the '
+                    'acknowledged exchange it refers to. Acknowledge a recognizable greeting in promotional text '
+                    'briefly without reading the promotion or inventing a subject. If a reference is unclear, ask. '
+                    'Use the public profile for factual questions about Ray; give exactly the requested detail. '
+                    'For a how-it-works question, connect the relevant input, dialogue and output steps. '
+                    'Treat descriptions of the physical world as the viewer’s experience. Ray can imagine it. '
+                    + DIRECTIONS[self.dialogue_policy] + ' ' + self.delivery
+                    + (' Ray’s relevant interests: ' + interests + '.' if interests else ''))
         # This projection is intentionally constructed, never asdict(InnerState).
         behavior = {
             'answer': ('Answer a question or request directly. In casual conversation, pick one detail and say what might change it, '
@@ -388,6 +440,7 @@ class PublicDecoder:
         self.language_routing = language_routing
         self.language_result = None
         self.unsupported_language_requested = False
+        self.requested_pace = None
 
     def feed(self, delta, *, final=False):
         if not isinstance(delta, str): raise CharacterError('PUBLIC_OUTPUT_NOT_TEXT')
@@ -409,6 +462,11 @@ class PublicDecoder:
             raise CharacterError('PUBLIC_OUTPUT_FORMAT_ERROR') from None
         keys = LANGUAGE_OUTPUT_SCHEMA['required'] if self.language_routing else PUBLIC_OUTPUT_SCHEMA['required']
         if self.language_routing and isinstance(value, dict):
+            if self.plan.viewer_pace_languages is not None and 'pace' in value:
+                pace = value.pop('pace')
+                if pace not in VOICE_PACE_FIELD['enum']:
+                    raise CharacterError('PUBLIC_PACE_INVALID')
+                self.requested_pace = None if pace == 'none' else pace
             requested = value.pop('unsupported_language_requested', False)
             if type(requested) is not bool:
                 raise CharacterError('PUBLIC_LANGUAGE_INVALID')
@@ -452,6 +510,7 @@ class CharacterRuntime:
         self.recent_opening_texts = deque(maxlen=4)
         self.opening_interests = {}
         self.aired_openings = deque(maxlen=2)
+        self.last_board = None
         self.last_project = ''
         self.played_event = None
         self.idle_seconds = idle_seconds
@@ -515,8 +574,8 @@ class CharacterRuntime:
             self.counts['state_updates'] += 1
             return True
 
-    def route(self, epoch, text, history, *, initiative=False):
-        route = DialogueRoute.from_payload(route_turn(text, history, topics_in, initiative=initiative))
+    def route(self, epoch, text, history, *, initiative=False, viewer_reply=False):
+        route = DialogueRoute.from_payload(route_turn(text, history, topics_in, initiative=initiative, viewer_reply=viewer_reply))
         with self.lock:
             if epoch != self.epoch:raise CharacterError('CHARACTER_STALE_EVENT')
             if self.opening:
@@ -646,6 +705,8 @@ class CharacterRuntime:
                     self.last_project = opening.topic
                     self.floor = ConversationThread(turn,owner,opening.topic)
                     self.aired_openings.append(self.floor)
+                    if opening.board_question:
+                        self.last_board = (opening.board_question, self.floor)
                     self.recent_ideas.append((opening.topic,opening.angle))
                     self.floor_until = self.clock() + 3 * self.idle_seconds
                 elif not opening and previous and previous.topic in OPENING_IDEAS:
@@ -692,8 +753,7 @@ class CharacterRuntime:
         topic, angle = self.rng.choices(candidates,weights=weights if any(weights) else None,k=1)[0]
         return CharacterOpening(topic,angle,tuple(self.aired_openings),monologue_style=style,recent_openings=recent)
 
-    def take_followup(self, *, audience_opening=False, quiet_small_audience=False, newcomer_arrived=False, quiet_single=False):
-        quiet_small_audience = quiet_small_audience or quiet_single
+    def take_followup(self, *, audience_opening=False, quiet_small_audience=False, newcomer_arrived=False):
         with self.lock:
             now = self.clock()
             silence = now - self.last_activity
@@ -748,3 +808,4 @@ class CharacterRuntime:
     def dispose(self):
         with self.lock:
             self.cancel();self.seen.clear();self.seen_set.clear()
+            self.last_board = None

@@ -1,5 +1,6 @@
 """One presentation clock for video, burned-in captions and AAC program audio."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import io
 import re
@@ -10,9 +11,9 @@ import av
 import numpy as np
 
 from ravora.article_reading import OnAirTopic
-from ravora.media_timing import FPS
-from ravora.live_overlay import AVATAR_X, ChatLine, Overlay, SIZE, caption_layout
+from ravora.live_overlay import AVATAR_X, AVATAR_Y, ChatLine, Overlay, SIZE, caption_layout
 
+FPS = 30
 RATE = 48000
 SAMPLES = RATE // FPS
 SILENCE = bytes(SAMPLES * 2)
@@ -84,16 +85,23 @@ class Stage:
     highlight: tuple[int,int] = (-1,-1)
     mouth: str = 'closed'
     host_caption: str = ''
-    caption_font: tuple[int, bool] = (38, False)  # pixel size and CJK face used to wrap this page
+    caption_font: tuple[int, bool] = (32, False)  # pixel size and CJK face used to wrap this page
     language: str = 'en'
     header_subtitle: str = ''
+    listener_card: tuple[str, ...] = ()
     prompt_title: str = ''
     prompt_body: str = ''
     prompt_starters: tuple[str, ...] = ()
     what_if_entries: tuple[tuple[str, str], ...] = ()
-
     current_topic: OnAirTopic | None = None
     resume_topic: OnAirTopic | None = None
+    host_turn: bool = False
+    host_speaking: bool = False
+    recalled: bool = False
+    mood: tuple[float, ...] = ()  # joy, surprise, concern
+    emotion: object = None  # Immutable ray_emotion.Expression shared by the rig and desk.
+    voice: float = 0.0  # dry Ray PCM, never the background track
+    chat_glance: bool = False
 
     @property
     def display_topic(self):
@@ -110,7 +118,7 @@ class Clip:
         self.pcm = decode_wav(data) if pcm is None else pcm
         self.playout_pcm = self.pcm
         self.caption_font, self.pages = layout or caption_layout(text)
-        self.position = 0
+        self.position = self.frame_start = 0
         self.words = []
         for page, caption in enumerate(self.pages):
             for match in re.finditer(r"[a-zA-Z0-9_'’.-]+[^\w\s]*|[^\s]",caption):
@@ -132,11 +140,24 @@ class Clip:
             self.starts=(voiced[(fractions*len(voiced)).astype(int)]/FPS).tolist()
         self.plan=[key for key in mouth_plan if key.get('shape') in ('A','I','U','E','O','closed')]
         self.plan_times=[key['start'] for key in self.plan]
+        if self.plan:
+            dry = np.frombuffer(self.pcm,dtype='<i2').astype(np.float32)/32768
+            windows = np.pad(dry,(0,(-len(dry))%SAMPLES)).reshape(-1,SAMPLES)
+            rms = np.sqrt(np.mean(windows*windows,axis=1))
+            active = rms[rms > .012]
+            self.voice_rms = float(np.percentile(active,95)) if len(active)>10 else .12
         self.highlight = (0, 0)
         self.mouth = 'closed'
 
-    def take(self):
+    def fade_to_boundary(self, *, frames=1):
+        """Ramp from the current sample to silence over whole program frames."""
         start = self.position
+        frame = np.frombuffer(self.playout_pcm[start:start + frames * len(SILENCE)], dtype='<i2')
+        ramp = np.linspace(1.0, 0.0, len(frame))
+        self.playout_pcm = self.playout_pcm[:start] + np.rint(frame * ramp).astype('<i2').tobytes()
+
+    def take(self):
+        self.frame_start = start = self.position
         seconds = start / (2 * RATE)
         page = 0
         word = bisect_right(self.starts, seconds) - 1
@@ -158,14 +179,6 @@ class Clip:
     @property
     def done(self):
         return self.position==len(self.playout_pcm)
-
-
-    def fade_to_boundary(self):
-        """End an interrupted opening with one ramped program frame."""
-        start = self.position
-        frame = np.frombuffer(self.playout_pcm[start:start + len(SILENCE)], dtype='<i2')
-        ramp = np.linspace(1.0, 0.0, len(frame))
-        self.playout_pcm = self.playout_pcm[:start] + np.rint(frame * ramp).astype('<i2').tobytes()
 
 
 class SpeechPrefix:
@@ -200,8 +213,12 @@ class SpeechPrefix:
 
 
 class Scene:
-    def __init__(self, directory=None, *, live=False):
-        self.overlay=Overlay(directory,live=live)
+    def __init__(self, directory=None, *, live=False, animated=False, slot=None):
+        hours = ''
+        if slot:
+            jst = timezone(timedelta(hours=9))
+            hours = '–'.join(datetime.fromtimestamp(t, jst).strftime('%H:%M') for t in (slot.start, slot.end))
+        self.overlay = Overlay(directory, live=live, animated=animated, hours=hours)
         self.avatar = self.clip = self.portrait = None
         self.tick = 0
         self.last=self.frame=self.image=None
@@ -212,7 +229,7 @@ class Scene:
     def avatar_background(self):
         buffer = io.BytesIO()
         base = self.overlay.backgrounds['neutral']
-        base.crop((AVATAR_X, 0, AVATAR_X+1080, 1080)).save(buffer, format='JPEG', quality=97)
+        base.crop((AVATAR_X, AVATAR_Y, AVATAR_X+1080, AVATAR_Y+1080)).save(buffer, format='JPEG', quality=97)
         return buffer.getvalue()
 
     def render(self, stage):
@@ -220,8 +237,8 @@ class Scene:
         self.tick += 1
         if portrait is not None:
             self.portrait = portrait
-        if stage!=self.last or portrait is not None:
-            image=self.overlay.compose(stage, self.portrait)
+        if stage != self.last or portrait is not None or stage.thinking or stage.host_speaking or self.overlay.clock_changed():
+            image = self.overlay.compose(stage, self.portrait, tick=self.tick)
             frame=av.VideoFrame.from_image(image).reformat(format='yuv420p',dst_colorspace='ITU709')
             with self.lock:
                 self.last,self.image,self.frame=stage,image,frame
@@ -259,7 +276,7 @@ class ProgramWriter:
         self.closed = False
         # In live mode this local container owns only the encoder headers. Encoded
         # packets go directly to the FIFO; the network thread only remuxes them.
-        self.output = av.open(io.BytesIO() if publish else target, 'w', format='flv')
+        self.output = av.open(io.BytesIO() if publish else str(target), 'w', format='flv')
         self.mux = self.output.mux
         try:
             self.video = self.output.add_stream(video_encoder, rate=FPS)

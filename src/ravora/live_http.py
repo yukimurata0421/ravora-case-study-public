@@ -20,6 +20,15 @@ class LiveHandler(Handler):
         files.update({'/overlay':(live/'overlay.html','text/html; charset=utf-8'),
                       '/overlay.js':(live/'overlay.js','application/javascript'),
                       '/overlay.css':(live/'overlay.css','text/css; charset=utf-8')})
+        model = getattr(self.server, 'program_model', None)
+        if model and path in model:
+            self.guard(api=False)
+            self.reply(200, *model[path])
+            return
+        if model and path == '/avatar-background.jpg':
+            self.guard(api=False)
+            self.reply(200,self.server.scene.avatar_background(),'image/jpeg')
+            return
         if getattr(self.server, 'avatar_assets', None) is not None:
             files.update({'/program-avatar':(live/'avatar.html','text/html; charset=utf-8'),
                           '/program-avatar.js':(live/'avatar.js','application/javascript')})

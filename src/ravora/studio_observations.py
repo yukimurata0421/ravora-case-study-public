@@ -137,6 +137,23 @@ class StudioObservations:
         self._enqueue('UPDATE studio_inputs SET ready_at=COALESCE(ready_at,?) WHERE turn_id=? AND session=?',
                       (stamp, turn, self.session))
 
+    def open_program_unit(self, turn, beat, stamp):
+        from ravora.world_topics import spoken_phase, spoken_topic_key
+        article = getattr(beat, 'article_citation', {}) or {}
+        topic = spoken_topic_key(beat)
+        phase = spoken_phase(beat)
+        self._enqueue('INSERT INTO studio_program_units(turn_id,session,topic_key,phase,sentence,opened) VALUES(?,?,?,?,?,?)',
+                      (turn,self.session,topic,phase,article.get('sentence'),stamp))
+
+    def brief_played(self, turn):
+        self._enqueue("""UPDATE conversation_turns SET metrics=json_set(metrics,
+                         '$.conversation_series.article.brief_played',json('true'))
+                         WHERE turn_id=? AND json_extract(metrics,'$.conversation_series.article.brief_end')=1""",(turn,))
+
+    def close_program_unit(self, turn, samples, completed):
+        self._enqueue('UPDATE studio_program_units SET clip_samples=?,completed=? WHERE turn_id=? AND session=?',
+                      (samples,int(completed),turn,self.session))
+
     def first_signal(self, turn, previous_turn, sample, stamp):
         self._enqueue('UPDATE studio_inputs SET previous_turn=?, first_sample=?, first_written=? WHERE turn_id=? AND session=?',
                       (previous_turn, sample, stamp, turn, self.session))

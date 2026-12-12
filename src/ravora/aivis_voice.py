@@ -15,7 +15,7 @@ import urllib.parse
 import wave
 
 from ravora.providers import ProviderError
-from ravora.spoken_language import japanese_reply_parts
+from ravora.spoken_language import can_stream_reply_parts, japanese_reply_parts
 
 
 KANON_STYLE = 1325133120
@@ -38,6 +38,9 @@ class UnixConnection(http.client.HTTPConnection):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.settimeout(self.timeout)
         self.sock.connect(self.socket_path)
+        if required := getattr(self, 'gpu_required', None):
+            from ravora.slot_gpu import verify_peer
+            verify_peer(self.sock, required)
 
 
 class KanonSpeech:
@@ -57,13 +60,30 @@ class KanonSpeech:
         self.tail_socket = (tail if tail and Path(tail).is_absolute()
                             and Path(tail).resolve() != Path(self.socket_path).resolve() else None)
 
+    pace_factor = 1.0
+    sample_rate = 24000
+    ray_v2 = False
+
+    def enable_ray_v2(self):
+        from ravora.ray_v2_voice import RATE
+        self.ray_v2 = True
+        self.sample_rate = RATE
+        # Aivis delivers the whole WAV at once. Claim it with its mora plan
+        # instead of submitting it as a 24 kHz streaming preview.
+        self.streams_program_pcm = False
+
+    def with_pace(self, factor):
+        voice = copy(self)
+        voice.pace_factor = factor
+        return voice
+
     def can_release_lead(self, parts):
-        if len(parts) != 2 or self.warm_render_ratio is None:
-            return False
-        return self.warm_render_ratio * len(parts[1]) <= 0.8 * len(parts[0])
+        return len(parts) == 2 and can_stream_reply_parts(parts, self.warm_render_ratio)
 
     def _post(self, endpoint, params, body, limit):
         conn = UnixConnection(self.socket_path, self.timeout)
+        if required := getattr(self, 'gpu_required', None):
+            conn.gpu_required = required
         try:
             conn.request('POST', endpoint + '?' + urllib.parse.urlencode(params),
                          body=body, headers={'Content-Type': 'application/json'})
@@ -107,22 +127,24 @@ class KanonSpeech:
                 paths.append(directory/Path(output).name)
             with ThreadPoolExecutor(max_workers=1) as pool:
                 second = pool.submit(tail._single, parts[1], paths[1], None, 'tail')
-                self._single(parts[0], paths[0], None, 'lead')
-                second.result()
+                lead = self._single(parts[0], paths[0], None, 'lead')
+                stamps = (lead,second.result())
             audio = bytearray()
             for path in paths:
                 with wave.open(str(path)) as wav:
-                    if len(audio) + 2*wav.getnframes() > 60*48000:
+                    if len(audio) + 2*wav.getnframes() > 60*2*self.sample_rate:
                         raise ProviderError('PROGRAM_AUDIO_TOO_LONG')
                     audio.extend(wav.readframes(wav.getnframes()))
             final = Path(tmp)/'joined.wav'
             with wave.open(str(final), 'wb') as wav:
-                wav.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
+                wav.setparams((1, 2, self.sample_rate, 0, 'NONE', 'not compressed'))
                 wav.writeframes(audio)
             final.replace(output)
         if on_pcm:
             on_pcm(bytes(audio))
-        return {'source':'local-aivis-pair', 'voice':self.voice, 'duration':len(audio)/48000}
+        from ravora.ray_v2_voice import join_plans
+        return {'source':'local-aivis-pair', 'voice':self.voice, 'duration':len(audio)/(2*self.sample_rate),
+                'mouth_plan':join_plans(stamps)}
 
     def _single(self, text, output, on_pcm, part='whole'):
         filename = Path(output).name
@@ -155,29 +177,53 @@ class KanonSpeech:
             raw_query = self._timed_post('/audio_query', dict(params, text=text), b'', 512 * 1024, timing)
             timing['stage'] = 'query_decode'
             query = json.loads(raw_query)
+            if self.pace_factor != 1.0:
+                query['speedScale'] = query.get('speedScale', 1.0) * self.pace_factor
             query['outputSamplingRate'] = 24000
             query['outputStereo'] = False
             # Only the first viewer clip needs a fast onset. Let the engine preserve
             # the phonemes and natural pauses, including those between sentences.
-            if self.viewer_reply and (on_pcm is not None or timing.get('part') == 'lead'):
+            if self.ray_v2:
+                from ravora.ray_v2_voice import configure, pitch_down, mouth_plan
+                configure(query,self.pace_factor)
+            elif self.viewer_reply and (on_pcm is not None or timing.get('part') == 'lead'):
                 padding = query.get('prePhonemeLength')
                 if isinstance(padding, (int, float)) and padding > .01:
                     query['prePhonemeLength'] = .01
-            wav = self._timed_post('/synthesis', params, json.dumps(query).encode(), WAV_LIMIT, timing)
+            limit = 60*self.sample_rate*2 + 4096
+            wav = self._timed_post('/synthesis', params, json.dumps(query).encode(), limit, timing)
+            plan = []
             timing['stage'] = 'wav_decode'
             with wave.open(io.BytesIO(wav)) as f:
                 frames = f.getnframes()
-                if ((f.getframerate(), f.getnchannels(), f.getsampwidth()) != (24000, 1, 2)
-                        or not 0 < frames <= 60 * 24000):
+                if ((f.getframerate(), f.getnchannels(), f.getsampwidth()) != (self.sample_rate, 1, 2)
+                        or not 0 < frames <= 60 * self.sample_rate):
                     raise ProviderError('INVALID_TTS_RESULT')
                 pcm = f.readframes(frames)
                 if len(pcm) != 2 * frames:
                     raise ProviderError('INVALID_TTS_RESULT')
-        except (TypeError, ValueError, EOFError, wave.Error) as exc:
+            if self.ray_v2:
+                import numpy as np
+                timing['stage'] = 'pitch'
+                started = time.perf_counter_ns()
+                samples = pitch_down(np.frombuffer(pcm,dtype='<i2'), gpu=getattr(self, 'gpu_required', None) == 'ja')
+                frames = len(samples)
+                if frames > 60*self.sample_rate:
+                    raise ProviderError('PROGRAM_AUDIO_TOO_LONG')
+                plan = mouth_plan(query,samples)
+                pcm = samples.tobytes()
+                output_wav = io.BytesIO()
+                with wave.open(output_wav,'wb') as f:
+                    f.setparams((1,2,self.sample_rate,0,'NONE','not compressed'))
+                    f.writeframes(pcm)
+                wav = output_wav.getvalue()
+                timing['pitch_plan_ms'] = round((time.perf_counter_ns()-started)/1_000_000,3)
+        except (TypeError, ValueError, KeyError, AttributeError, EOFError, wave.Error) as exc:
             raise ProviderError('INVALID_TTS_RESULT') from exc
         timing['stage'] = 'wav_write'
         Path(output).write_bytes(wav)
         if on_pcm:
             timing['stage'] = 'pcm_callback'
             on_pcm(pcm)
-        return {'source': 'local-aivis-cuda', 'voice': self.voice, 'duration': frames / 24000}
+        return {'source': 'local-aivis-cuda', 'voice': self.voice, 'duration': frames / self.sample_rate,
+                'mouth_plan':plan}

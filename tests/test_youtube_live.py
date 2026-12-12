@@ -808,7 +808,7 @@ class LiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'program.flv'
             clip = Clip('Host', '聞こえますか？', microphone_wav())
-            writer = ProgramWriter(path, Scene())
+            writer = ProgramWriter(path, Scene(animated=True))
             try:
                 writer.write(Stage(), SILENCE)
                 while not clip.done:
@@ -824,7 +824,7 @@ class LiveTests(unittest.TestCase):
                 patch_means = []
                 for frame in source.decode(video=0):
                     pixels = frame.to_ndarray(format='gray')
-                    patch_means.append((pixels[884:965, 105:570] > 180).sum())
+                    patch_means.append((pixels[978:1025, 85:550] > 180).sum())
                 self.assertEqual(len(patch_means), 17)
                 self.assertEqual(patch_means[0], 0)
                 self.assertGreater(max(patch_means[1:-1]), 400)
@@ -1094,15 +1094,87 @@ class LiveTests(unittest.TestCase):
                 inbox._remove(db,'youtube','stream','0')
             self.assertNotIn(messages[0].receipt,[r[0] for r in inbox.display_comments(messages[0].receipt)])
 
+    def test_article_card_leads_the_column_and_names_the_show_step(self):
+        from PIL import ImageDraw
+        from ravora.live_media import OnAirTopic
+        from ravora.live_overlay import AMBER, CARD_HEIGHT, COLUMN_TOP, ChatLine, Overlay
+
+        overlay = Overlay(animated=True)
+        article = 'https://www.nikkei.com/article/a'
+
+        def topic(phase, focus='', source=article, discovery='google_trends'):
+            return OnAirTopic('日銀、追加利上げを検討', '日本経済新聞', article, '2026-12-06', '', '',
+                              phase, 2, 4, focus, source, discovery)
+
+        def painted(call, *args):
+            with patch.object(ImageDraw.ImageDraw, 'text', autospec=True,
+                              side_effect=ImageDraw.ImageDraw.text) as draw:
+                result = call(*args)
+            return result, [c.args[2] for c in draw.call_args_list]
+
+        cases = (('text', '', article, '読む'), ('quote', '', article, '読む'),
+                 ('reaction', '負担が増える', article, '感想'),
+                 ('question', '負担はどこまで？', 'https://www.boj.or.jp/x', '疑問'),
+                 ('discussion', '比べる相手は？', 'https://news.google.com/rss/articles/b', '感想'))
+        for phase, focus, source, chosen in cases:
+            with self.subTest(phase=phase):
+                stage = Stage(language='ja', current_topic=topic(phase, focus, source))
+                with patch.object(ImageDraw.ImageDraw, 'rounded_rectangle', autospec=True,
+                                  side_effect=ImageDraw.ImageDraw.rounded_rectangle) as pills:
+                    card, rows = painted(overlay._article, stage)
+                steps = [t for t in rows if t in ('読む','感想','疑問')]
+                self.assertCountEqual(steps, ('読む','感想','疑問'))
+                colors = [c.args[3] for c in pills.call_args_list[1:4]]
+                self.assertEqual([text for text, color in zip(steps,colors) if color == AMBER], [chosen])
+                self.assertIn('Google Trends RSS', rows)
+                self.assertIn('日本経済新聞', ''.join(rows))
+                self.assertNotIn('Google News RSS', rows)
+                self.assertEqual('出典 boj.or.jp' in ''.join(rows), phase=='question')
+                self.assertNotIn('news.google.com', ''.join(rows))
+                if focus:
+                    self.assertIn(focus, ''.join(rows))
+                # Article focus and sentence position belong in the article card.
+                # This legacy fixture has no independently reviewed desk note.
+                self.assertIsNone(overlay._note(stage))
+                if phase == 'text':
+                    self.assertIn('4文目', ''.join(rows))
+                self.assertLess(COLUMN_TOP + card.height + 21 + CARD_HEIGHT, 852)
+
+        for discovery, expected in [('google_news','Google News RSS'), ('yahoo_jp_news','Yahoo!ニュース'),
+                                    ('x_jp','X · JP'), ('','')]:
+            _, rows = painted(overlay._article, Stage(language='ja', current_topic=topic('text',discovery=discovery)))
+            if expected:
+                self.assertIn(expected, rows)
+            self.assertEqual('Google News RSS' in rows, discovery=='google_news')
+            self.assertNotIn('Google Trends RSS', rows)
+
+        chat = tuple(ChatLine(f'Viewer {i}', f'Message {i}') for i in range(6))
+        stage = Stage(language='ja', chat=chat, selected=1, replying=True, resume_topic=topic('text'),
+                      prompt_title='通常の雑談のお題')
+        _, rows = painted(overlay._article, stage)
+        self.assertIn('返答のあと、本文に戻ります（4文目から）', rows)
+        self.assertNotIn('読む', rows)
+        _, rows = painted(overlay._article, replace(stage, resume_topic=replace(topic('discussion'),sentence=0)))
+        self.assertNotIn('文目から', ''.join(rows))
+        _, rows = painted(overlay._article, replace(stage, current_topic=topic('return'), resume_topic=None))
+        self.assertIn('本文に戻ります', rows)
+        _, rows = painted(overlay._chat, stage)
+        self.assertEqual([r for r in rows if r.startswith('Message')], ['Message 1', 'Message 5'])
+        self.assertIn('返信中', rows)
+        self.assertNotIn(stage.prompt_title, rows)
+        _, invitation = painted(overlay._chat, replace(stage, chat=(), selected=-1))
+        self.assertEqual(''.join(invitation), '気になったことがあれば、チャットでひと言どうぞ')
+        self.assertEqual(overlay.compose(stage).size, (1920, 1080))
+
     def test_busy_chat_draws_reply_target_and_latest_below_topic(self):
         from itertools import groupby
         from ravora.live_overlay import ChatLine, Overlay
 
-        overlay = Overlay()
+        overlay = Overlay(animated=True)
         chat = tuple(ChatLine('Ray fan', text) for text in (
-            '本棚を整理するときは、好きな色で並べたい？それとも新しく買った順番で並べたい？',
+            '10秒だけ戻れるボタン、レイなら言い間違いを直すのに使う？ゲームのミスをやり直すのに使う？',
             'One', 'Two', 'Three', 'Four',
-            'Would you spend a quiet afternoon building a model or painting a picture?',
+            'Ray, would you rather watch a meteor shower or go to a live concert?',
         ))
 
         def tiles(stage):
@@ -1123,8 +1195,7 @@ class LiveTests(unittest.TestCase):
                     actual = tiles(stage)
                     newest = tiles(replace(stage, chat=chat[-1:], selected=0 if selected == 5 else -1))
                     self.assertTrue(actual[-1] == newest[-1], 'latest card is missing or clipped')
-                    if title:
-                        self.assertTrue(actual[0] == newest[0], 'topic banner missing')
+                    self.assertEqual(len(actual), 2)
                     if selected >= 0:
                         active = tiles(replace(stage, chat=(chat[selected],), selected=0))[-1]
                         self.assertTrue(active in actual, 'reply card or REPLYING badge missing')
@@ -1154,7 +1225,7 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual((stage.prompt_title, stage.language), (slot.prompt_title, 'ja'))
                 overlay = Overlay()
                 def banner(view):
-                    return overlay.compose(view).crop((64, 181, 625, 245)).tobytes()
+                    return overlay.compose(view).crop((807, 108, 1872, 440)).tobytes()
                 japanese_frame = banner(stage)
                 self.assertNotEqual(banner(replace(stage, language='en')), japanese_frame)
                 self.assertNotEqual(banner(replace(stage, prompt_title='')), japanese_frame)
@@ -1171,7 +1242,7 @@ class LiveTests(unittest.TestCase):
         long = Clip('Ray','今日は音声を確認しています。'*30,pcm=SILENCE*90)
         self.assertGreater(len(long.pages),1)
         self.assertEqual(''.join(long.pages).replace('\n',''),'今日は音声を確認しています。'*30)
-        self.assertTrue(all(len(page.splitlines())<=5 for page in long.pages))
+        self.assertTrue(all(len(page.splitlines())<=3 for page in long.pages))
         shown = []
         while not long.done:
             caption, _ = long.take()
@@ -1183,7 +1254,7 @@ class LiveTests(unittest.TestCase):
         (size, cjk), pages = caption_layout(mixed)
         rows = [row for page in pages for row in page.splitlines()]
         self.assertEqual(''.join(rows), mixed)
-        self.assertTrue(all(font(size, True, cjk).getlength(row) <= CAPTION_WIDTH for row in rows))
+        self.assertTrue(all(font(size, False, cjk).getlength(row) <= CAPTION_WIDTH for row in rows))
 
     def test_long_reply_fits_one_readable_page_during_speech_and_after_playout(self):
         from PIL import ImageDraw
@@ -1192,21 +1263,21 @@ class LiveTests(unittest.TestCase):
 
         jp = '私は星座を見ていると、同じ星の並びが船にも鳥にも見えるのが面白い。人によって見つける形が違うでしょう。線を一本引き直すだけで、新しい物語が始まりそうなところが好きなんだ。'
         en = 'I keep seeing a little ship between those stars. Turn the map sideways and the deck becomes a wing. I wonder whether two people could draw the same sky and tell completely different stories about it.'
-        overlay = Overlay()
+        overlay = Overlay(animated=True)
         for text in ('短い返事。', jp, en):
             with self.subTest(text=text[:8]):
                 prefix = SpeechPrefix(text)
                 self.assertTrue(prefix.single_page)
                 style, (page,) = prefix.layout
-                self.assertEqual(style[0] == 38, text == '短い返事。')
-                face = font(style[0], True, style[1])
+                self.assertEqual(style[0], 32)
+                face = font(style[0], False, style[1])
                 rows = page.splitlines()
                 self.assertTrue(all(face.getlength(line) <= CAPTION_WIDTH for line in rows))
                 self.assertEqual(('' if style[1] else ' ').join(rows), text)
                 for stage in (Stage('Ray', page, caption_font=style), Stage(previous=page, caption_font=style)):
                     with patch.object(ImageDraw.ImageDraw, 'text', autospec=True) as draw:
                         overlay._subtitles(stage)
-                    self.assertEqual([call.args[2] for call in draw.call_args_list], ['RAY', *rows])
+                    self.assertEqual([call.args[2] for call in draw.call_args_list], ['Chat', 'RAY', *rows])
 
     def test_live_microphone_mute_discards_queue_and_fences_late_packets(self):
         now = [4.0]

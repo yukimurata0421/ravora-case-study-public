@@ -67,6 +67,15 @@ class LoopingMusic:
                     self.failed.add(index)
         self.track = None
 
+    def prime(self):
+        """Keep the first decoded stereo block for frame zero of the waiting scene."""
+        with self.lock:
+            if not self.gain():
+                return False
+            if not self.pending.size:
+                self.pending = next(self.blocks, self.pending)
+            return bool(self.pending.size)
+
     def gain(self):
         return 0.0 if self.volume_db == MUTE_DB else 10 ** (self.volume_db / 20)
 

@@ -170,6 +170,13 @@ def select(db, inbox, now):
         chosen, lane, opportunity = first, 'first', 'first'
     else:
         chosen, lane = pool[0], 'open'
+        # Only break near ties in the open lane. Preserve the oldest ticket's waiting bound.
+        thread = getattr(inbox, 'on_air_thread', None)
+        if thread and 'open' in unused and len(pool) > 1 and now-chosen.waiting_since < 2:
+            import time
+            stamp = time.monotonic()
+            chosen = next((c for c in pool if c.waiting_since-chosen.waiting_since <= .75
+                           and thread.matches(c.text, stamp)), chosen)
         opportunity = 'open' if 'open' in unused else unused[0]
     db.execute("""INSERT OR IGNORE INTO chat_candidates(receipt,waiting_since,ticket)
                   VALUES(?,?,?)""", (chosen.receipt,chosen.waiting_since,chosen.ticket))

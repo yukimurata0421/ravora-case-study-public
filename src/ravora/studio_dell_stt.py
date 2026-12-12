@@ -1,5 +1,6 @@
 """Dell hands-free calibration on the untrimmed 16 kHz recognizer input."""
 from functools import wraps
+from importlib import reload
 import io
 import math
 import threading
@@ -61,7 +62,9 @@ def configure(program, voice):
     current = program.stt
     replacement = None
     if getattr(current, 'japanese_beam_size', 1) != beam:
-        replacement = local_stt.LocalSTT(current.s, japanese_beam_size=beam)
+        if not hasattr(local_stt.LocalSTT, 'japanese_beam_size'):
+            reload(local_stt)  # The previous slot release already imported the old worker.
+        replacement = local_stt.LocalSTT(current.s, japanese_beam_size=beam, gpu=getattr(current, 'gpu', False))
     handsfree = program.handsfree
     submit = getattr(handsfree.submit, 'studio_original_submit', handsfree.submit)
     handsfree.submit = metered_submit(submit, threshold) if threshold is not None else submit
@@ -69,3 +72,19 @@ def configure(program, voice):
         program.stt = replacement
         if current.process:
             threading.Thread(target=current.close, name='retire-studio-stt', daemon=True).start()
+
+
+def at_idle(program, voice):
+    if not program.ingress.acquire(blocking=False):
+        return False
+    try:
+        handsfree = program.handsfree
+        with handsfree.condition:
+            if handsfree.processing or handsfree.pending is not None or handsfree.utterance is not None:
+                return False
+            configure(program, voice)
+    finally:
+        program.ingress.release()
+    print(f"DELL_STT_APPLIED japanese_beam={getattr(program.stt, 'japanese_beam_size', 1)} "
+          f"confirm_dbfs={voice.get('dell_stt_confirm_dbfs')}", flush=True)
+    return True

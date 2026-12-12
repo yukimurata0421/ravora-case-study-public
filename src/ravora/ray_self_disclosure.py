@@ -22,6 +22,7 @@ PUBLIC_PROFILE_JA = (
 
 # Examples illustrate a viewpoint. The current exchange supplies the actual wording.
 _CARDS = {
+    'current_name': 'Your name is Ray (レイ). If asked why, ' + NAME_ORIGIN,
     'unexpected': (
         "You like inventing shapes between the stars. A small surprise about you: making up "
         "constellations appeals to you more than guessing their official names. "
@@ -94,6 +95,7 @@ _CARDS.update({
 })
 # Short sample replies for broad personal questions. Their follow-ups stay generative.
 _OPENINGS = {
+    'current_name': {'ja': ('レイだよ。',), 'en': ("I'm Ray.",)},
     'competition': {
         'ja': ('負けず嫌いだよ。外した理由が分からないまま終わるのが悔しい。',),
         'en': ('I am competitive. I hate finishing a round without knowing why I missed.',),
@@ -133,6 +135,11 @@ _OPENINGS = {
 }
 _SUBJECT = r'(?:(?:あなた|きみ|君|レイ|ray)(?:自身)?(?:の|は|って|っていう|っていうのは)?[、, ]*)?'
 _PATTERNS = {
+    'current_name': re.compile(
+        r'(?:(?:初めまして|はじめまして|こんにちは)[。、!, ]*)?' + _SUBJECT
+        + r'お?名前(?:は(?:何|なに)?(?:ですか)?|を(?:教えて(?:ください|くれる)?|聞いてもいい(?:ですか)?))|'
+        r"(?:(?:hi|hello|hey)[,.! ]+)?(?:what(?:'s| is) your (?:current )?name|"
+        r"(?:may|can|could) I (?:ask|have) your name|(?:please )?tell me your name)", re.I),
     'competition': re.compile(
         _SUBJECT + r'(?:本当(?:に)?|けっこう|そんなに)?負けず嫌い(?:の中身|なところ|な一面)?'
         r'(?:なの|なんですか|ですか|ってどんな感じ|ってどういう(?:こと|意味)|を教えて)?|'

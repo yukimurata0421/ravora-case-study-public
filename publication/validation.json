@@ -1,45 +1,71 @@
 {
-  "status": "PASS_PUBLIC_ENGLISH_TREND_FEATURES",
-  "validated_at_jst": "2026-12-08T09:31:33+09:00",
-  "scope": "Offline checkout and installed wheel tests use synthetic publisher records, editorial responses and local audio. The English integration test drives the encoder acknowledgement callback and checks that only the final written unit completes a topic.",
+  "status": "PASS_PUBLIC_RAY_DESK_V2",
+  "validated_at_jst": "2026-12-12T14:10:42+09:00",
+  "scope": "Final offline installed-package checks, synthetic studio inputs and local loopback preview. A preliminary startup test generated local voice-cache files. The final test stubs this warmup and no cache files are included.",
   "checks": {
     "python_version": "3.14.4",
-    "checkout_with_media": {
-      "discovered": 843,
-      "passed": 842,
-      "skipped": 1,
-      "errors": 0,
-      "failures": 0
+    "installed_with_media": {
+      "discovered": 1089,
+      "passed": 1087,
+      "skipped": 2,
+      "failures": 0,
+      "errors": 0
     },
-    "installed_wheel_with_media": {
-      "discovered": 843,
-      "passed": 842,
-      "skipped": 1,
-      "errors": 0,
-      "failures": 0
-    },
-    "topic_suite_without_optional_dependencies": {
-      "discovered": 87,
-      "passed": 84,
-      "skipped": 3,
-      "errors": 0,
-      "failures": 0
-    },
-    "browser_module_tests_passed": 14,
-    "installed_cli_replays_passed": [
-      "replay"
+    "media_skips": [
+      "optional gRPC voice dependencies",
+      "optional phone alignment"
     ],
-    "wheel_payload_entries_matched_against_source_and_install": 202,
-    "wheel_sha256": "0c024368ca10766b31b3af1a50a6157e305475b80891523141560a1ba087fc99",
-    "allowlisted_files": 397,
-    "file_digests_verified": 395,
-    "unexpected_files": 0,
-    "broken_local_links": 0,
-    "private_defaults_found": 0,
-    "secret_scan_findings": 0
+    "installed_without_media": {
+      "discovered": 957,
+      "passed": 823,
+      "skipped": 134,
+      "failures": 0,
+      "errors": 0
+    },
+    "external_socket_guard_rejections": 0,
+    "cli": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "character_interview_matches_fixture": true,
+    "node_media_tests": {
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0
+    },
+    "wheel": {
+      "sha256": "6f0b4bdaeff88e7adbf3885c67a5823a3930a6c35d1a03b5aa3024d66bd9759d",
+      "package_files_compared": 265
+    },
+    "ray_v2": {
+      "layer_pngs": 27,
+      "manifest_files": 29,
+      "review_stills": 5,
+      "preview_size": [
+        1920,
+        1080
+      ],
+      "render_device": "NVIDIA GeForce GTX 1070",
+      "browser_bundle_sha256": "d236802969716695486941453e14e9243f2c3845c98d6e449bd3d58ad9442ca2",
+      "clean_build_matches_packaged_script": true,
+      "node_version": "22.14.0",
+      "npm_major": 10
+    },
+    "publication": {
+      "files": 492,
+      "hashes": 490,
+      "unexpected_files": 0,
+      "private_defaults": 0,
+      "broken_local_links": 0,
+      "secret_scan_findings": 0
+    }
   },
   "included_private_databases_or_recordings": false,
   "new_inference_api_calls": 0,
-  "new_live_broadcast": false,
-  "earlier_validation_preserved": "publication/history/2026-12-07-article-playout-validation.json"
+  "started_broadcast": false,
+  "production_deployment": false,
+  "previous_validation": "publication/history/2026-12-08-english-trend-validation.json"
 }

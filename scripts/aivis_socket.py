@@ -10,6 +10,7 @@ import urllib.parse
 
 
 SOCKET = Path('/socket/kanon.sock')
+CPU = os.environ.get('RAY_PREPARATION_CPU') == '1'
 STYLE = 1325133120
 SPEAKER = 'b1ca560f-f212-4e67-ab7d-0a4f5afb75a8'
 
@@ -72,7 +73,7 @@ async def main():
         (log_dir / name).symlink_to('/dev/null')
     log_dir.chmod(0o555)
     engine = await asyncio.create_subprocess_exec('/engine/run', '--host', '127.0.0.1', '--port', '10101',
-        '--use_gpu', '--disable_sentry', '--disable_mutable_api',
+        *(() if CPU else ('--use_gpu',)), '--disable_sentry', '--disable_mutable_api',
         stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()
@@ -93,12 +94,12 @@ async def main():
         await asyncio.to_thread(warm)
         providers = [p for p in Path('/proc').glob('[0-9]*/maps')
                      if (p.parent/'comm').read_text().strip() == 'run']
-        if not any('libonnxruntime_providers_cuda' in p.read_text() for p in providers):
+        if not CPU and not any('libonnxruntime_providers_cuda' in p.read_text() for p in providers):
             raise RuntimeError('CUDA provider unavailable')
         SOCKET.unlink(missing_ok=True)
         server = await asyncio.start_unix_server(relay, path=SOCKET)
         async with server:
-            print('Kanon normal ready (CUDA, style 1325133120)', flush=True)
+            print(f'Kanon normal ready ({"CPU" if CPU else "CUDA"}, style {STYLE})', flush=True)
             await asyncio.wait([asyncio.create_task(engine.wait()), asyncio.create_task(stopping.wait())],
                                return_when=asyncio.FIRST_COMPLETED)
             if not stopping.is_set():

@@ -189,7 +189,7 @@ class PlaybackTests(unittest.TestCase):
                     ready.set()
                     return {'duration': .01, 'source': 'synthetic'}
 
-            def respond(_url, _headers, payload):
+            def respond(_url, _headers, payload, *, on_timing=None):
                 self.assertTrue(ready.wait(3))
                 self.assertEqual(packets, [])
                 schema = payload['generationConfig']['responseJsonSchema']

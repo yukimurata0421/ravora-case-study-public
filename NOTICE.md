@@ -8,9 +8,15 @@ author's [airband_ai VAD filter](https://github.com/yukimurata0421/airband_ai/bl
 The [upstream readme](https://github.com/yukimurata0421/airband_ai/blob/3cbfacca54554f4ae2229a23dcafbbb59e1be41a/readme.md)
 declares an MIT license.
 
-The snapshot contains no original avatar, model weights, private recordings,
-conversation database, credentials, or operational evidence bundle. It does not
-redistribute third-party character-rendering bundles or the development RMS speech filter. The live studio uses the speech filter in the separately installed recognition library.
+The Ray v2 character artwork and motion code are included for inspection and
+local reproduction. The repository grants no separate redistribution license
+for the character. See the [browser bundle notices](src/ravora/web/live/ray-v2/THIRD_PARTY.txt)
+for PixiJS and its dependencies. Plus Jakarta Sans is included under the
+[SIL Open Font License](src/ravora/web/live/fonts/OFL.txt).
+
+The snapshot excludes model weights, private recordings, conversation databases,
+credentials and raw operational evidence. The live studio uses the speech filter
+in the separately installed recognition library.
 
 Optional libraries and SDKs are installed separately and retain their upstream
 licenses. The local speech binding is reference code and does not bundle a speech

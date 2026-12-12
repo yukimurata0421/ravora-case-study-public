@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "English features from corroborated US X trends with reviewed personal reactions and measured speech.",
+  "source_state": "Ray v2 news desk, article preparation, separate desk notes, chat handoff, speech and layered avatar preview.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -11,12 +11,11 @@
     "credentials",
     "existing conversation databases",
     "raw operational evidence",
-    "avatar source assets and private recordings",
+    "private recordings and unselected artwork",
     "model weights",
-    "third-party renderer bundles",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-12-08T09:31:19+09:00",
+  "updated_at_jst": "2026-12-12T14:10:42+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -25,6 +24,13 @@
       "source_sha256": "e0a68c023e9ebde293139b1b88eb3e93956ce92f1fa8eef80ba02338f5476dad",
       "sha256": "27c2e9ff72271ecf7d0824ec56be2b08a82f2a8f0051e0a98ec24f331fe4ad74",
       "note": "Portable conversation studio, playback, observation or configuration."
+    },
+    {
+      "path": ".gitattributes",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "51db2349c1abbd3634bd3463e13763575e376d189449615ab07ae15b47815900",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": ".github/workflows/ci.yml",
@@ -37,22 +43,100 @@
       "path": ".gitignore",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "8ce2630d56823b6e9ce47e196fc2dcf691338d8cb127fe0a8c9a34a760af516f",
-      "note": "Keep operator-supplied music out of the public payload."
+      "sha256": "c8b2700cf17c4f0b958907c8d430c4d2002309dbfa84e5455038ba1d6ff6fd30",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": "NOTICE.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b8a0b1aa4552979a8bea7f8a5a1b38e3a1018cab53e7171684891f886884a51a",
-      "note": "RMS VAD source attribution and public artifact licensing."
+      "sha256": "b19e104513347fc138646edb77c74e760be4e2ed023acc353b251d95b7e2ebc5",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "77c48267ce524265013f5757739becd40db6a97f7c43da6321a51749a1a63f41",
-      "note": "Public guide, package regression or preserved validation record."
+      "sha256": "54c2300f000038c8fb06072293001fd7f23c40fb59597f64edf385abec513510",
+      "note": "Public documentation, dependency metadata or preserved validation record."
+    },
+    {
+      "path": "avatar/README.md",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "aa9fc8ebd726f264a31bf86c66d54964fbe2db53a15b90790ca1fbc585c2290e",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/package-lock.json",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/package-lock.json",
+      "source_sha256": "b4ab2cd4947c42f964ec2f66ad5c3289437ba516c5635191a41ca1384e9519ca",
+      "sha256": "b4ab2cd4947c42f964ec2f66ad5c3289437ba516c5635191a41ca1384e9519ca",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/package.json",
+      "kind": "adapted",
+      "source": "ray-avatar-v2/web/package.json",
+      "source_sha256": "cbd564c758eb30760c1aa09b749d8a3dc3f5cd74e811aea7a1a06bb9461313a1",
+      "sha256": "fe7bc5d500f8c4368f601fbaeeb28f815c02cb27fe4cba83aa2a0dfe33a33652",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/src/physics.ts",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/src/physics.ts",
+      "source_sha256": "3f742d66a63397e92bdbe62325787b4d11481832de8f4785233f5b827b4443db",
+      "sha256": "3f742d66a63397e92bdbe62325787b4d11481832de8f4785233f5b827b4443db",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/src/presets.ts",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/src/presets.ts",
+      "source_sha256": "ff4166e75cbb32d37a3684e25e0630ce96e6fd15c1fcb111a9c8a09b6fe1dad7",
+      "sha256": "ff4166e75cbb32d37a3684e25e0630ce96e6fd15c1fcb111a9c8a09b6fe1dad7",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/src/program.ts",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2.ts",
+      "source_sha256": "d9036b31ecd763ff37812c95f54d3f764508e39f5ad74bc59216ddf30eb04296",
+      "sha256": "d9036b31ecd763ff37812c95f54d3f764508e39f5ad74bc59216ddf30eb04296",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/src/rig.ts",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/src/rig.ts",
+      "source_sha256": "b03b3a2d1768293e9f227960342c964b4825c7c4f707b53d3572a5a68d255350",
+      "sha256": "b03b3a2d1768293e9f227960342c964b4825c7c4f707b53d3572a5a68d255350",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/src/types.ts",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/src/types.ts",
+      "source_sha256": "77ec3c85370957871858d8abf76b8888f3096e0fb5eb3bae1f75b840ea2b6c7c",
+      "sha256": "77ec3c85370957871858d8abf76b8888f3096e0fb5eb3bae1f75b840ea2b6c7c",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/tsconfig.json",
+      "kind": "copied",
+      "source": "ray-avatar-v2/web/tsconfig.json",
+      "source_sha256": "cc099ec2648c5200b6b05ab41c13ba6d3f61fc65d6511b54c80764cd2ee1b246",
+      "sha256": "cc099ec2648c5200b6b05ab41c13ba6d3f61fc65d6511b54c80764cd2ee1b246",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "avatar/vite.config.mjs",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "91581741322ee81477bbd00c62867ab33d61111c628e65a0c2ef95b0499768f1",
+      "note": "Ray v2 rig, browser build or verified layer assets."
     },
     {
       "path": "deploy/k3s/ray-monitor/Dockerfile",
@@ -179,6 +263,53 @@
       "source": "case-study",
       "sha256": "b8ec598585427fa4d4a1dffe5867e267e210255de798bccca1a60bf30d15b8cc",
       "note": "Public guide, package regression or preserved validation record."
+    },
+    {
+      "path": "docs/media/ray-desk-v2.png",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "6cfb9df73a7c460879a28c46a9675a1a4806fef915f7b845bb9437baecbbd7d5",
+      "note": "Fictional program preview rendered with packaged Ray v2 artwork."
+    },
+    {
+      "path": "docs/media/ray-desk-v2/ray_desk_v2_creator.png",
+      "kind": "copied",
+      "source": "design/screen-redesign-20261212/ray-desk-v2/ray_desk_v2_creator.png",
+      "source_sha256": "566bfa410744540077c236f339bad9fc7ab8970a6b9d765dfe794050772f8420",
+      "sha256": "566bfa410744540077c236f339bad9fc7ab8970a6b9d765dfe794050772f8420",
+      "note": "Ray v2 design reference with staged chat for layout review."
+    },
+    {
+      "path": "docs/media/ray-desk-v2/ray_desk_v2_intro.png",
+      "kind": "copied",
+      "source": "design/screen-redesign-20261212/ray-desk-v2/ray_desk_v2_intro.png",
+      "source_sha256": "6b56bbacef7d8d54484227afa9ec91e50abf6a4609e13c3adb10d05679e9d8eb",
+      "sha256": "6b56bbacef7d8d54484227afa9ec91e50abf6a4609e13c3adb10d05679e9d8eb",
+      "note": "Ray v2 design reference with staged chat for layout review."
+    },
+    {
+      "path": "docs/media/ray-desk-v2/ray_desk_v2_memory.png",
+      "kind": "copied",
+      "source": "design/screen-redesign-20261212/ray-desk-v2/ray_desk_v2_memory.png",
+      "source_sha256": "19c99cc427d4bfde6c078ea51d2d67507fbe56aa3d684f3ba1dfebd6fa39601f",
+      "sha256": "19c99cc427d4bfde6c078ea51d2d67507fbe56aa3d684f3ba1dfebd6fa39601f",
+      "note": "Ray v2 design reference with staged chat for layout review."
+    },
+    {
+      "path": "docs/media/ray-desk-v2/ray_desk_v2_news.png",
+      "kind": "copied",
+      "source": "design/screen-redesign-20261212/ray-desk-v2/ray_desk_v2_news.png",
+      "source_sha256": "8bcd2266e596242ede78b32be9867c998eb003326e6bfc78b7637c09faf197a9",
+      "sha256": "8bcd2266e596242ede78b32be9867c998eb003326e6bfc78b7637c09faf197a9",
+      "note": "Ray v2 design reference with staged chat for layout review."
+    },
+    {
+      "path": "docs/media/ray-desk-v2/ray_desk_v2_tech.png",
+      "kind": "copied",
+      "source": "design/screen-redesign-20261212/ray-desk-v2/ray_desk_v2_tech.png",
+      "source_sha256": "7aefacf39bc76de29b2d400a0266616bf789febcd1d80a3fa1b1784c4446705f",
+      "sha256": "7aefacf39bc76de29b2d400a0266616bf789febcd1d80a3fa1b1784c4446705f",
+      "note": "Ray v2 design reference with staged chat for layout review."
     },
     {
       "path": "docs/media/ray-mouth-before-after-comparison.mp4",
@@ -340,8 +471,8 @@
       "path": "examples/studio-nvenc.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "178cff0726201f947d9add38dafae00880409239015acef1ef63df71ef0e00f9",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "sha256": "86797df977f75cfffddb86443143716ba9e12e13e0241a970e553d88591933bd",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": "examples/systemd/ray-kanon-tts.service",
@@ -447,8 +578,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "a83786ef8829c862ce1c5642b36878720256e4351ec3e13195974646dc629111",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "sha256": "e1c2743154681ee9199b900215ef18184920fd0dd9a17b75894439b4997b6ab9",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -664,6 +795,13 @@
       "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
+      "path": "publication/history/2026-12-08-english-trend-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "b277501f2485e8d32551e36f76b7b01fdc4c7c2f05c96f820c1960c0707e629a",
+      "note": "Public documentation, dependency metadata or preserved validation record."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -682,8 +820,8 @@
       "path": "pyproject.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "217f8af6255d237a63148c6b3dab4fae8588380386bdc9a77f9b0abcbcfe2205",
-      "note": "Public studio packaging, configuration, usage guide or preserved validation record."
+      "sha256": "472d10357701c5be59ce0891457c21a9f63eeaf42884e2bfcf599e4d9bb75ce3",
+      "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
       "path": "scripts/Start-RayLive.ps1",
@@ -696,9 +834,9 @@
       "path": "scripts/aivis_socket.py",
       "kind": "copied",
       "source": "scripts/aivis_socket.py",
-      "source_sha256": "2f2084d6f45142ef7dbbbf9e42730849d591f2b5bfcbacdec047eff0ba1c629b",
-      "sha256": "2f2084d6f45142ef7dbbbf9e42730849d591f2b5bfcbacdec047eff0ba1c629b",
-      "note": "Local GPU voice workers, configuration or per-turn speech routing for the Twitch studio."
+      "source_sha256": "59549167bb3e1cc7148549c19cff98d5dcb9233c615da4c95d96498586b68a95",
+      "sha256": "59549167bb3e1cc7148549c19cff98d5dcb9233c615da4c95d96498586b68a95",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "scripts/collect_ray_public.py",
@@ -748,9 +886,9 @@
       "path": "scripts/kokoro_socket.py",
       "kind": "copied",
       "source": "scripts/kokoro_socket.py",
-      "source_sha256": "0f405c8f2815992a2b93d3c3834f28158c1d046d6e3d51798d1d1bcef508ad68",
-      "sha256": "0f405c8f2815992a2b93d3c3834f28158c1d046d6e3d51798d1d1bcef508ad68",
-      "note": "Local GPU voice workers, configuration or per-turn speech routing for the Twitch studio."
+      "source_sha256": "fbf02fcb909b7ac50c57e90a9c5f406b0ba4f59b98a70921434622990dffcd3b",
+      "sha256": "fbf02fcb909b7ac50c57e90a9c5f406b0ba4f59b98a70921434622990dffcd3b",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "scripts/measure_face_midline.py",
@@ -774,6 +912,14 @@
       "source_sha256": "59a9579b438648a667aff31659e2dc8d6f0eb8558daa5c84eb756c5d6aef55ce",
       "sha256": "d13037ff39d0c6a19b02b2de115593796adadbee04a016e3be913b16dfbcf1c7",
       "note": "Portable conversation studio, playback, observation or configuration."
+    },
+    {
+      "path": "scripts/prepare_japanese_news.py",
+      "kind": "adapted",
+      "source": "scripts/prepare_japanese_news.py",
+      "source_sha256": "9eefbd7a8b92aaf018834ab7f3e8310728d7d4fb47a97b099701b609fb6c9743",
+      "sha256": "5c226b91fea6fd7b66469d0d6b7f948633ac5becee66717c4da48faaefd2a6c0",
+      "note": "Portable news preparation with local diagnostics and no notification endpoint."
     },
     {
       "path": "scripts/ray-studio-console.sh",
@@ -829,8 +975,8 @@
       "path": "scripts/validate_public.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "c7344034a9d15c72dac072a03339511ef3f87ba93f020a6182c2836ed857a14a",
-      "note": "Reject newly supported raw capture and runtime file types in the payload."
+      "sha256": "2139cc3f834044ab31819e819641936841ddcb6eb3a9ebf371e1ab7243b9d889",
+      "note": "Check the pinned font, public files, hashes, path defaults and documentation links."
     },
     {
       "path": "scripts/youtube_live.py",
@@ -859,17 +1005,17 @@
       "path": "src/ravora/aivis_voice.py",
       "kind": "copied",
       "source": "src/ravora/aivis_voice.py",
-      "source_sha256": "2b5d57f650302f4292fb77b7ceff87d86913052cc56d68eade0c818c58edf6b1",
-      "sha256": "2b5d57f650302f4292fb77b7ceff87d86913052cc56d68eade0c818c58edf6b1",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "b015512114d4a017b85fdd94edda96dac6ec966e9ae030e42c17b2f95926ad30",
+      "sha256": "b015512114d4a017b85fdd94edda96dac6ec966e9ae030e42c17b2f95926ad30",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/article_reading.py",
       "kind": "adapted",
       "source": "src/ravora/article_reading.py",
-      "source_sha256": "da8d5b8621abf43bfd5f752d475734b96be0f0446b86fb87c88efab31432162c",
-      "sha256": "849c60ef5ec7bae00ac0db04db42bfbaae25006f508a76d8b4ccdca6cf4cea6a",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "af6f4c8c39dd90cda782eb0ae4528b90ea8eefa6649ea06d47d6c8251d8b062a",
+      "sha256": "23fdafccbcbd4eb34048288e10bbe5b186bb7010db03eb529e874c6ab9d8b830",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/budget_status.py",
@@ -898,9 +1044,9 @@
       "path": "src/ravora/chat_selection.py",
       "kind": "copied",
       "source": "src/ravora/chat_selection.py",
-      "source_sha256": "4820e67c5f7dd7c876c9c22de38e213921decfb0a6535cb662263157c503f3e9",
-      "sha256": "4820e67c5f7dd7c876c9c22de38e213921decfb0a6535cb662263157c503f3e9",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "364655193ee948be75496dab568a0c1fffa159d99380daa173aed88b4a10b590",
+      "sha256": "364655193ee948be75496dab568a0c1fffa159d99380daa173aed88b4a10b590",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/comments.py",
@@ -922,9 +1068,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "99010d10e1e577577427404beb9c970b3b8cdfb69da88abe256c29162e7c6c2a",
-      "sha256": "dec89555a34ff17c4bdcb262afaddb0a28314c9032eadcb91a74c48f6395edc7",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "8a9b35c20d3374900f2b332eb52df6bc470654a53125fca495f6176c33339843",
+      "sha256": "cf9c468d24291ed6ae83d68db30fafc203e5938923990ba6aff67f0216a8d4e1",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -946,17 +1092,17 @@
       "path": "src/ravora/conversation_series.py",
       "kind": "adapted",
       "source": "src/ravora/conversation_series.py",
-      "source_sha256": "21bd240ed351ec18ae25d052823ddbaf9cdaada93c7a56250df6b0e338fe6fa1",
-      "sha256": "89cedf59da97b932d980bb9a1c5178cab2bfdcb9f1decdcc879f8744264be15f",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "fd7737477e5f40b0b3a76932bf58abca1788bc85a1dcda48cebe15419fdd3f18",
+      "sha256": "f6e7d504e18519270058ca57e8c347319724b923d14e6aa528cb755090a543b2",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/culture_evidence.py",
       "kind": "copied",
       "source": "src/ravora/culture_evidence.py",
-      "source_sha256": "aee4b716ea486480fc3497c321fdcc06158186285ef56848f330ca8a76558d89",
-      "sha256": "aee4b716ea486480fc3497c321fdcc06158186285ef56848f330ca8a76558d89",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "e22580a62006a66c5da1f6da527453e581c07cbd095cca04cd98a83c8f8c4ec7",
+      "sha256": "e22580a62006a66c5da1f6da527453e581c07cbd095cca04cd98a83c8f8c4ec7",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/database.py",
@@ -994,9 +1140,9 @@
       "path": "src/ravora/dialogue_router.py",
       "kind": "copied",
       "source": "src/ravora/dialogue_router.py",
-      "source_sha256": "1ee18ea9232b0e4eb0c8fd63da966dd862c0cdb42569d8d26022b7b9bd77f7ae",
-      "sha256": "1ee18ea9232b0e4eb0c8fd63da966dd862c0cdb42569d8d26022b7b9bd77f7ae",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "26314fdd27263fb22a929bdbf7fe97c207273749e5cc4a9aaaa47608cdd9865e",
+      "sha256": "26314fdd27263fb22a929bdbf7fe97c207273749e5cc4a9aaaa47608cdd9865e",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/early_reaction.py",
@@ -1016,11 +1162,11 @@
     },
     {
       "path": "src/ravora/english_trend_features.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/english_trend_features.py",
-      "source_sha256": "75114aa3610e675cb12e1ee8a65d129a45a812c09d367b14ba3d58d2d752c32a",
-      "sha256": "2aa1fe7af84b6b42801b7b95cf2f276994fbfd4283aef88ddd2988801d474a70",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "0575503aae2c4c71b3ab075c804692b4920c162b4b047c4fe1aacd278100e279",
+      "sha256": "0575503aae2c4c71b3ab075c804692b4920c162b4b047c4fe1aacd278100e279",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/fast_voice.py",
@@ -1058,17 +1204,17 @@
       "path": "src/ravora/host_text.py",
       "kind": "copied",
       "source": "src/ravora/host_text.py",
-      "source_sha256": "078a03913b2b61c24cf01a0e7430fe3d4b39ffb209f0667e8a3972d80aa75c59",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
-      "sha256": "078a03913b2b61c24cf01a0e7430fe3d4b39ffb209f0667e8a3972d80aa75c59"
+      "source_sha256": "2122406899367d23d723f6c0976f957030434c8d83b6e38c5f99a6e5e40273f9",
+      "sha256": "2122406899367d23d723f6c0976f957030434c8d83b6e38c5f99a6e5e40273f9",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/input_pipeline.py",
       "kind": "adapted",
       "source": "src/ravora/input_pipeline.py",
-      "source_sha256": "081d56f99e67fe5b412bde3006c0a841e7638b0ab4fb157a410587809da82ba9",
-      "sha256": "534c98c9768b25c8da1c20ed21fb1c9e104571ed9df60d5cdb6d3a1b3c2113b5",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "6332c446b0c80c0347bc8c47abda3b2fb714fba8adae782f5411374ca869eafc",
+      "sha256": "574fb2011315259903c674a75f498136f7feb9381a597b4fe498d9f2c2790b74",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/input_records.py",
@@ -1079,36 +1225,172 @@
       "note": "Adapted to the portable archive without host tooling or original media."
     },
     {
+      "path": "src/ravora/japanese_announcements.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_announcements.py",
+      "source_sha256": "7e40311ec88549d2a67595e6ca619451fb3d920079cc59f7ed73e135a32a0a01",
+      "sha256": "7e40311ec88549d2a67595e6ca619451fb3d920079cc59f7ed73e135a32a0a01",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_claim_search.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_claim_search.py",
+      "source_sha256": "8297e9fc1a7d1244362c0e306b9ef8259aaa3f54b03b646cc69681bed74fa875",
+      "sha256": "8297e9fc1a7d1244362c0e306b9ef8259aaa3f54b03b646cc69681bed74fa875",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_editorial_angles.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_editorial_angles.py",
+      "source_sha256": "77131be9051d413d2bdda118a7225d1481c9a332c0e90002fe7bcf756662e37f",
+      "sha256": "77131be9051d413d2bdda118a7225d1481c9a332c0e90002fe7bcf756662e37f",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_entry.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_entry.py",
+      "source_sha256": "2f63719512e464650c3ced4e8ced35bbc32c554a667a717a59efdd6e235b3e3e",
+      "sha256": "2f63719512e464650c3ced4e8ced35bbc32c554a667a717a59efdd6e235b3e3e",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_event.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_event.py",
+      "source_sha256": "1115e40416b6a205d6f10ff3f98d3d48c2392766f8a995a4efc8ab7dc6bfd731",
+      "sha256": "1115e40416b6a205d6f10ff3f98d3d48c2392766f8a995a4efc8ab7dc6bfd731",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_followup.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_followup.py",
+      "source_sha256": "423ff9abffab3fb64a6ae5fe78e47b987fb79696926add061a7937cbc9f5ab47",
+      "sha256": "423ff9abffab3fb64a6ae5fe78e47b987fb79696926add061a7937cbc9f5ab47",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_issuer_details.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_issuer_details.py",
+      "source_sha256": "84db424b032ed649a055571edc83ab4fe78cd9668a2b294aff09d17b4af19851",
+      "sha256": "84db424b032ed649a055571edc83ab4fe78cd9668a2b294aff09d17b4af19851",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_linked_activity.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_linked_activity.py",
+      "source_sha256": "4ef853593a30be105bfcc6da4fe0856074b4f7a28da9b23c64bc62a251ce586c",
+      "sha256": "4ef853593a30be105bfcc6da4fe0856074b4f7a28da9b23c64bc62a251ce586c",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_manuscript.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_manuscript.py",
+      "source_sha256": "ca7ae0c363bc9b99dc83edad2318029fffb3ae8b951d0b032ad16e283dc90b2d",
+      "sha256": "ca7ae0c363bc9b99dc83edad2318029fffb3ae8b951d0b032ad16e283dc90b2d",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_news_bank.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_bank.py",
+      "source_sha256": "b9ed16d69d45f93ee9855da97a3c56d341e06ee843174315dfe30dd3826bb02a",
+      "sha256": "b9ed16d69d45f93ee9855da97a3c56d341e06ee843174315dfe30dd3826bb02a",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_news_desk.py",
+      "kind": "adapted",
+      "source": "src/ravora/japanese_news_desk.py",
+      "source_sha256": "e5288e9f2bf660b8c40cec1237a864c756cbddcafe4c61650e34b2fbffe727f1",
+      "sha256": "94be7e978b215bd182a0f25e33671bb28539956e4a90a01b0b744062627dd599",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_perspective.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_perspective.py",
+      "source_sha256": "85d5a7acf0b969826074f6f04be342ffe76dd93af139c26b1b2949fe15831e3a",
+      "sha256": "85d5a7acf0b969826074f6f04be342ffe76dd93af139c26b1b2949fe15831e3a",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_primary.py",
+      "kind": "adapted",
+      "source": "src/ravora/japanese_primary.py",
+      "source_sha256": "5199953e75b00630f416d433c8fed44c1784bca7f5a3339951c7df9cfd3d102f",
+      "sha256": "1d00086c1169daeb6c8b7f5c95efbb3bf0bf46ce59826666da5205813e34d679",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_program.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_program.py",
+      "source_sha256": "ecab5c3db7f5f352d97c95a104bbd54975bd3efefdf2c5553f3d15e1943e4c1d",
+      "sha256": "ecab5c3db7f5f352d97c95a104bbd54975bd3efefdf2c5553f3d15e1943e4c1d",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_shared_links.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_shared_links.py",
+      "source_sha256": "b720ea7a62efb3a3cd2c72acc1e4129da12d05bc73f2d518d5ea30d715d28661",
+      "sha256": "b720ea7a62efb3a3cd2c72acc1e4129da12d05bc73f2d518d5ea30d715d28661",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_trend_program.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_trend_program.py",
+      "source_sha256": "d35c6735085cd316840a3f3253baef8ff3897feca11f4d9202c9de9754ea5c98",
+      "sha256": "d35c6735085cd316840a3f3253baef8ff3897feca11f4d9202c9de9754ea5c98",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/japanese_wikipedia.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_wikipedia.py",
+      "source_sha256": "7bcaa656f268f79be4ffa92272a24a55e5b711a99fd11cf71b867446b151130f",
+      "sha256": "7bcaa656f268f79be4ffa92272a24a55e5b711a99fd11cf71b867446b151130f",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
       "path": "src/ravora/kokoro_profile.py",
       "kind": "copied",
       "source": "src/ravora/kokoro_profile.py",
-      "source_sha256": "754d1825bba2f22a1b4e0fd2edc7c04c9c05ad5d7dd567068414048339c73009",
-      "sha256": "754d1825bba2f22a1b4e0fd2edc7c04c9c05ad5d7dd567068414048339c73009",
-      "note": "Local GPU voice workers, configuration or per-turn speech routing for the Twitch studio."
+      "source_sha256": "68956132a133b76d3cf94101a8c176096ba6d8176e245755b069fc48d6950cc4",
+      "sha256": "68956132a133b76d3cf94101a8c176096ba6d8176e245755b069fc48d6950cc4",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/kokoro_voice.py",
       "kind": "copied",
       "source": "src/ravora/kokoro_voice.py",
-      "source_sha256": "b6eacac7e8821d22989830d569739ee6e30865cd9cc8cee19e169372d7353cd3",
-      "sha256": "b6eacac7e8821d22989830d569739ee6e30865cd9cc8cee19e169372d7353cd3",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "8e11e436147f80735520f081cc1018c54ba0e704baa265a5b7bcc5b491f71137",
+      "sha256": "8e11e436147f80735520f081cc1018c54ba0e704baa265a5b7bcc5b491f71137",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_avatar.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/live_avatar.py",
-      "source_sha256": "94c45031f29da3db1d4836d3bec9505fafb62b0f61ad410fc3f286024aba2cc1",
-      "sha256": "94c45031f29da3db1d4836d3bec9505fafb62b0f61ad410fc3f286024aba2cc1",
-      "note": "Exact source snapshot."
+      "source_sha256": "dc2a5216f642ae825222df21dbde483ad1946a4721e67bfccda76da501ccf778",
+      "sha256": "c093dd9348ca5fbcdec459c09e7dc2b1d62668f38c739aa2d8ca53ddea7e5e8e",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_bgm.py",
       "kind": "adapted",
       "source": "src/ravora/live_bgm.py",
-      "sha256": "e2bb83ae4943db5cc9c88503893ca5a3b09e1ad333f5b8b14a98e5aa20f72aa2",
-      "source_sha256": "af74b0b39020cc4ede2e7d91277b6f1782363a632944d349f225c76e26325e24",
-      "note": "Studio runtime or synthetic regression port from the development snapshot."
+      "source_sha256": "1a882694bbd3aa0c4cabfd78a7f354c0093eaf8cc67dd621404296a4b929e39b",
+      "sha256": "1bbd7c8624edac374a584dbf9c0dff6b533540ce52bccba027a294f11f033749",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_dell_mic.py",
@@ -1130,17 +1412,17 @@
       "path": "src/ravora/live_http.py",
       "kind": "adapted",
       "source": "src/ravora/live_http.py",
-      "sha256": "4d2979ba7f21329a2b18d71810f992af0871f63b1489e75a486e2b3c2bf40f7e",
-      "source_sha256": "b888b5cf490da2445f7ec2ecac16a374b9708baf37a51eed0ff1fdf7b81e446c",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "f1a18c821f2f64dba56e4d683996247cc15d0df0022c023e0357bedb0348fea2",
+      "sha256": "ca335fa80736b15a81332dcb0a503cba6da6be4fec8fe8157651086888a1c30d",
+      "note": "Serve only manifest-verified Ray v2 assets for the browser renderer."
     },
     {
       "path": "src/ravora/live_media.py",
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
-      "source_sha256": "45c42edb20524ce34817d0bbdbc652d4b3457a246b7340120c2a0bc0e5ac4181",
-      "sha256": "f7b577bb54964ff76b81eb5105d77432246e736b0a2c7849d8b5c2abfcb41030",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "6a7bcd1dbf57ed69b70f7901b8a47527534302e55b300b628fc73e8b2650c76d",
+      "sha256": "e0b1db7c3978f9482c0d414a8c06a80b1f04f4baaca6cccc988625265c4e2da4",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1162,17 +1444,17 @@
       "path": "src/ravora/live_overlay.py",
       "kind": "adapted",
       "source": "src/ravora/live_overlay.py",
-      "source_sha256": "a5cc0d97f170062b8a30b3f5cb1c1a84fbf70f1f0dfe2338d973413567b4d14a",
-      "sha256": "2b9c40814340f2949e22c1a13e63b35265631e33824e942d2ff2d7440c1d732c",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "6ddbf3cfc02ee34e0967f4836a059176333ee89b9279072aad7d96cf9e8c64bd",
+      "sha256": "39f6e6adc020763f595874beecdb4047775ea5c95c4c19a2dc7eafd9f3d7d2a5",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "9763150e00bf7dff88332c7a8089901fecf17b41525a70898914dbbd88faf6ba",
-      "sha256": "c003d771d6a6126cc777a8943f10be4036f819b49aa57cd06f2d7b79dd0ced93",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "803d79b7fdb3b51d2045dac06058b6e74a76e0818fdd84975901bbe6b5e617b9",
+      "sha256": "7cc06a9d256998ce91c63d0af44721d576f99167fbe32390390047d97295b814",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -1210,9 +1492,9 @@
       "path": "src/ravora/local_stt.py",
       "kind": "adapted",
       "source": "src/ravora/local_stt.py",
-      "source_sha256": "03c436088fb34ea26282dbac9795389940aa75b16eb270390ccf2c1d2df806de",
-      "sha256": "417c0652b67b87b5179fb0d762f87403e5ea3160ead84a15c12ecc4f7588beec",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "8020cee9065eedc524b0724d7a7ee156e219115bfc21d00ac92ec4dd4ed15125",
+      "sha256": "6fe40ec892af94d73d3642183c36fded99c1dcf1e339a7a26ebfdaa7abf8167a",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/marked_speech.py",
@@ -1550,6 +1832,30 @@
       "sha256": "4f6408b53582e663d4f8372253a838f83f0c8b215ad3b41208571cf9c32d924b"
     },
     {
+      "path": "src/ravora/migrations/038_twitch_topic_endings.sql",
+      "kind": "copied",
+      "source": "migrations/038_twitch_topic_endings.sql",
+      "source_sha256": "e48d0cfa9892dfa79d34fc68b4b5d9afff5f421e8e2cc10df43dfbd0efdccd55",
+      "sha256": "e48d0cfa9892dfa79d34fc68b4b5d9afff5f421e8e2cc10df43dfbd0efdccd55",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/migrations/039_studio_program_units.sql",
+      "kind": "copied",
+      "source": "migrations/039_studio_program_units.sql",
+      "source_sha256": "9081c7971bdcdc4d02cc5e8e4243fec6e29a5749063a3de7c61a9412117e7c12",
+      "sha256": "9081c7971bdcdc4d02cc5e8e4243fec6e29a5749063a3de7c61a9412117e7c12",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/migrations/040_reading_failures.sql",
+      "kind": "copied",
+      "source": "migrations/040_reading_failures.sql",
+      "source_sha256": "4e686b4930023fe85cadce4a8730426912a536211424782ada972677697d9351",
+      "sha256": "4e686b4930023fe85cadce4a8730426912a536211424782ada972677697d9351",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
       "path": "src/ravora/migrations/world_topics/001_topics.sql",
       "kind": "copied",
       "source": "migrations/world_topics/001_topics.sql",
@@ -1565,6 +1871,14 @@
       "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
+      "path": "src/ravora/migrations/world_topics/003_slot_goal.sql",
+      "kind": "copied",
+      "source": "migrations/world_topics/002_slot_goal.sql",
+      "source_sha256": "4085c974c7a463f621f11a3c7e3b69d2656c492cd59473bc75dd6eb30c282cd9",
+      "sha256": "4085c974c7a463f621f11a3c7e3b69d2656c492cd59473bc75dd6eb30c282cd9",
+      "note": "Renumbered to preserve the earlier public feature migration."
+    },
+    {
       "path": "src/ravora/news_evidence.py",
       "kind": "copied",
       "source": "src/ravora/news_evidence.py",
@@ -1574,11 +1888,11 @@
     },
     {
       "path": "src/ravora/news_followup.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/news_followup.py",
-      "source_sha256": "6a72fa70c8df80ae35b696df9f046600c089a250f7a270511e04dbdca1cfc0e2",
-      "sha256": "aa00d8233287dbd747e280d3d80811a47dc2dd8a2c39f44010ab075bb929d140",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "1fd53657ed08460f057f2a5855f4372db17de98b29652e0f65a1ad4b29aece13",
+      "sha256": "1fd53657ed08460f057f2a5855f4372db17de98b29652e0f65a1ad4b29aece13",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/observation_site.py",
@@ -1587,6 +1901,14 @@
       "source_sha256": "e15509b02ae50d65eab62a1f9ce4781ba2f9ca2337c21104732d47297c418bb2",
       "sha256": "dc4a43913cbf642e971601a47b763dfc414b2f157898f53a81dc7e485f89c838",
       "note": "Validate a bounded source and publish the static assets under an operator-selected root."
+    },
+    {
+      "path": "src/ravora/on_air_thread.py",
+      "kind": "copied",
+      "source": "src/ravora/on_air_thread.py",
+      "source_sha256": "877d4a0f0582b4b3be4144664534bdb4980f7c7653aab43083468af59b779997",
+      "sha256": "877d4a0f0582b4b3be4144664534bdb4980f7c7653aab43083468af59b779997",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/persona.py",
@@ -1637,12 +1959,20 @@
       "note": "Avatar binding, articulation or live encoder port and tests."
     },
     {
+      "path": "src/ravora/preparation_voice.py",
+      "kind": "adapted",
+      "source": "src/ravora/preparation_voice.py",
+      "source_sha256": "250b53acddadee142cbe1587b3cad1da6580bd70d377edda64445ecc7a67a625",
+      "sha256": "baca7ef73374d84434f5cb739e46dbd7382d8035bb1d2de9feb16195afe66fee",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "a89db7146617c9823e2ff76c3754f5a9e210e9e69c5ee763ec65030e783bef3c",
-      "sha256": "598e232f2b67f5dc772f93dbc7568f310673ba4ef158ee00f4199410ba55bab7",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "a5f36eed40b3920c6942536a9e63e05d27167e9d161c57dbb18f8a962c8a5461",
+      "sha256": "e07d467284335ffafec0279512c3c5c22dc200fa6438288caec902eb4b074dbf",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -1662,11 +1992,11 @@
     },
     {
       "path": "src/ravora/ray_character.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "24c9ebd742e564fb6f27b5752ff55402660876fa3b872300849e62fd5e80406a",
-      "sha256": "6b1633f819c65f2cf127bd2f5d9f57dd7577610f042b20f7cdb3b5c2b8c1708a",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "73b583fb6facf9bacf59d3de62ed14b8af4f69ec652f8114e337b4d843fa45a0",
+      "sha256": "73b583fb6facf9bacf59d3de62ed14b8af4f69ec652f8114e337b4d843fa45a0",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/ray_cloud_billing.py",
@@ -1675,6 +2005,22 @@
       "source_sha256": "43ff833c96dfd1cdf9f24c93fbc580438ceec6d99b7d50cca9c818d3de9613fa",
       "note": "Optional monthly aggregate billing export with operator-supplied configuration.",
       "sha256": "43ff833c96dfd1cdf9f24c93fbc580438ceec6d99b7d50cca9c818d3de9613fa"
+    },
+    {
+      "path": "src/ravora/ray_cuda.py",
+      "kind": "adapted",
+      "source": "src/ravora/ray_cuda.py",
+      "source_sha256": "c52ebc601c19e652bfd03e1d3e3a75cf2f9358fecca44899a8878a031fda609d",
+      "sha256": "0dd947119b061510b9efe38c383ad368aa22f7c15e44a46b5b8d3c048a9624f4",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/ray_emotion.py",
+      "kind": "copied",
+      "source": "src/ravora/ray_emotion.py",
+      "source_sha256": "f1f6bde2a2e1fd1e78a681134a0ccf0cb5a0c189904ad82043537b10552b120c",
+      "sha256": "f1f6bde2a2e1fd1e78a681134a0ccf0cb5a0c189904ad82043537b10552b120c",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/ray_memory.py",
@@ -1696,9 +2042,16 @@
       "path": "src/ravora/ray_personality.py",
       "kind": "copied",
       "source": "src/ravora/ray_personality.py",
-      "source_sha256": "4568d585e66924102d899d99f6abc1abd0fab5ded808777a7953e22a26176b22",
-      "sha256": "4568d585e66924102d899d99f6abc1abd0fab5ded808777a7953e22a26176b22",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "a22ce3f152316b6ba4e4ae255d173bd9f4038b58aec3c38606560e16b4145c7f",
+      "sha256": "a22ce3f152316b6ba4e4ae255d173bd9f4038b58aec3c38606560e16b4145c7f",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/ray_preview.py",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "92a3994b45466b59f1f0f65ef905a2e8f556122ad61a72c319adaf7200160917",
+      "note": "Loopback-only still preview with synthetic chat and a sample story."
     },
     {
       "path": "src/ravora/ray_public.py",
@@ -1728,9 +2081,25 @@
       "path": "src/ravora/ray_self_disclosure.py",
       "kind": "adapted",
       "source": "src/ravora/ray_self_disclosure.py",
-      "source_sha256": "5ed6e8f3e8f91d04475494f3293a40ce5f7aa5c0c276230e65437c40c6da04cb",
-      "sha256": "55077ec1887c423ca0499a47d05470132acff0b7b60367c951c1b7af69f3f4cf",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "ff79ee093994bdeddbb25ed53f9729a2204fca49b7741a2a654e31cbfd8491b8",
+      "sha256": "af8b8f564ea0c8dbc77df10caade4b39353f92a8eed193ff24dae0359e14c496",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/ray_v2.py",
+      "kind": "adapted",
+      "source": "src/ravora/ray_v2.py",
+      "source_sha256": "efe446dcb1761157ef385c9a7589255166926ed99a12a1f7c70ba20f471cbf1e",
+      "sha256": "d819ed009c2dc198d04d4f966dd47f37e87cd1896973a5d531ada727f49c2403",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/ray_v2_voice.py",
+      "kind": "copied",
+      "source": "src/ravora/ray_v2_voice.py",
+      "source_sha256": "bb712b9310b9e440094a1ac3dde98953c2ec796dc0e305e4edd953478a5d05a5",
+      "sha256": "bb712b9310b9e440094a1ac3dde98953c2ec796dc0e305e4edd953478a5d05a5",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/relationship_demo.py",
@@ -1750,9 +2119,9 @@
       "path": "src/ravora/reply_extension.py",
       "kind": "copied",
       "source": "src/ravora/reply_extension.py",
-      "source_sha256": "f296fdb85591e9eacdebc7d90ba8e3454a26c5962e435ef24634163a31845aaf",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
-      "sha256": "f296fdb85591e9eacdebc7d90ba8e3454a26c5962e435ef24634163a31845aaf"
+      "source_sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
+      "sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/safety.py",
@@ -1766,9 +2135,9 @@
       "path": "src/ravora/scheduled_budget.py",
       "kind": "copied",
       "source": "src/ravora/scheduled_budget.py",
-      "source_sha256": "50d88f4837218d8c6ed66af6ab9be91df36fc3b282c12fa8271a3a78fb6ae813",
-      "sha256": "50d88f4837218d8c6ed66af6ab9be91df36fc3b282c12fa8271a3a78fb6ae813",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "dbbe73ef789c2dcfd26889a5c885def26e6324da5c40c916b83ebec245cee2ac",
+      "sha256": "dbbe73ef789c2dcfd26889a5c885def26e6324da5c40c916b83ebec245cee2ac",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/semantic_memory.py",
@@ -1795,6 +2164,14 @@
       "note": "Portable conversation studio, playback, observation or configuration."
     },
     {
+      "path": "src/ravora/slot_gpu.py",
+      "kind": "copied",
+      "source": "src/ravora/slot_gpu.py",
+      "source_sha256": "75a96f09d121eeb543c207d0a9441a3bfb00435776afd94cd62b37e35f8632ff",
+      "sha256": "75a96f09d121eeb543c207d0a9441a3bfb00435776afd94cd62b37e35f8632ff",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
       "path": "src/ravora/speech.py",
       "kind": "copied",
       "source": "src/ravora/speech.py",
@@ -1806,17 +2183,17 @@
       "path": "src/ravora/speech_priority.py",
       "kind": "adapted",
       "source": "src/ravora/speech_priority.py",
-      "source_sha256": "a2b220a8b7b17230dc21834bf09e532f655594443801635499bb943772fcd29b",
-      "sha256": "d1917cdb6c0f534c4aef22904aba24568a3f036efcb2515914c2628bc92981b0",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "f5716540fb3a3de275141c28176c7e0905d55ea3e96e23a8f1a0651f7a0d6838",
+      "sha256": "c51121dd0e8da163567cbc00340e924e8a5e0e530216c4b5b9308a1b419df37b",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/spoken_language.py",
       "kind": "adapted",
       "source": "src/ravora/spoken_language.py",
-      "source_sha256": "0510ff1ead35d8d93bf0fd9d5da3cf95d4fd78f6cc0a4a79cbd98407e21c4c12",
-      "sha256": "8d89db65a4005afecec558004ace5d166731598f8cef0809c2dbc5b6edf099fd",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "352058802509d3ea9e65f70b560db084e882f4c83b03f3e2810f9e3dffa59519",
+      "sha256": "f337c5c13f350b385a93e01b70cbe64a19f95ff3d21be86230f1e1578e599c8c",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/spoken_taste.py",
@@ -1852,19 +2229,19 @@
     },
     {
       "path": "src/ravora/studio_dell_stt.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/studio_dell_stt.py",
-      "source_sha256": "abda52ef3adc2bb71eca2b553f9f9e1ecab36b86d97d1f7fa8d9680f05d212e9",
-      "sha256": "e204c0d194c4e1ffb2fa19246d9c72b5335b4a286b56d0528b0b2f96b1b7f2a3",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "4f88cb7917b377459485861bc361b7e76e9ba741089858eaa0850de92685a118",
+      "sha256": "4f88cb7917b377459485861bc361b7e76e9ba741089858eaa0850de92685a118",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/studio_observations.py",
       "kind": "adapted",
       "source": "src/ravora/studio_observations.py",
-      "source_sha256": "42dcb0355bdced4c08bd9f4baf2b88ad238f3b5fa54a1d6dac1f0887c9d60eea",
-      "sha256": "1f06611c00b370c1c9d1e18a0eea353f0c8234eb4150c41470b38b75f455ea9f",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "c0c678e305d0c5fe43c8d2b942975d042c6839cb8f6bd86fe133590a931f66be",
+      "sha256": "a9e8f2b92ac55800120b7b2eaf7c478a34edcd7318badbbefb4b0c41c9ca95fe",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/studio_operator.py",
@@ -1908,11 +2285,19 @@
     },
     {
       "path": "src/ravora/studio_text.py",
-      "source": "src/ravora/studio_text.py",
-      "sha256": "cb3cecad5de2190f5ccf2982f4368d9d701f07916560ce4ef6784c54c2e1d986",
-      "source_sha256": "cb3cecad5de2190f5ccf2982f4368d9d701f07916560ce4ef6784c54c2e1d986",
       "kind": "copied",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source": "src/ravora/studio_text.py",
+      "source_sha256": "3c401198382cacec577ccd8398703cfa4dc5878d1c914f769b534e8618075f48",
+      "sha256": "3c401198382cacec577ccd8398703cfa4dc5878d1c914f769b534e8618075f48",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/topic_ending.py",
+      "kind": "copied",
+      "source": "src/ravora/topic_ending.py",
+      "source_sha256": "4684d7b2ab68e7295614e794a3f95fe25adc5a7da3fdede142867ae2cd1bd3a8",
+      "sha256": "4684d7b2ab68e7295614e794a3f95fe25adc5a7da3fdede142867ae2cd1bd3a8",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/topic_inquiry.py",
@@ -2030,15 +2415,9 @@
       "path": "src/ravora/twitch_schedule.py",
       "kind": "adapted",
       "source": "src/ravora/twitch_schedule.py",
-      "source_sha256": "2fab4872631b397fb862b3891f20c0ddfd53f9c72811b0378c253bc8cea83604",
-      "sha256": "01b4b8805d7b25994d28a7ea42f6f024d50d27ce61e05990e492a65dd7f11414",
-      "note": "Select the English or Japanese display title by the two-hour slot in Japan.",
-      "additional_sources": [
-        {
-          "source": "src/ravora/what_if_board.py",
-          "source_sha256": "fe93668cc224c9b26f3d5894f5001ddd5fb309a4c6728325da9dcb9b79d7b48d"
-        }
-      ]
+      "source_sha256": "d14a30be3d09ffbb6caff13bc247c86fb2a4dd77277db5abef120f1711366383",
+      "sha256": "f911e7c3c47825a100110d6a780059caecc473f7c15fdb8a596b0d71e7ed5ef1",
+      "note": "Keep the example calendar and expose the article preparation interval."
     },
     {
       "path": "src/ravora/twitch_schedule_api.py",
@@ -2066,11 +2445,11 @@
     },
     {
       "path": "src/ravora/twitch_voice.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/twitch_voice.py",
-      "source_sha256": "fcb2f5ae016c81c89616c8d49ed5b2b11246ad469bbcb8d2dd10e347ddb5cce5",
-      "sha256": "d90a976b0c0b6b38434959d7cfb8144a2296f778eeb3c98ec121d6294a88f626",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "7b336351c5a5b06e53ffeba9f59e7bfee8091c6df703e4d45d7a657ea9002124",
+      "sha256": "7b336351c5a5b06e53ffeba9f59e7bfee8091c6df703e4d45d7a657ea9002124",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/twitch_welcome.py",
@@ -2265,6 +2644,22 @@
       "note": "Adapted to the public package, its asset bindings or its synthetic test fixtures."
     },
     {
+      "path": "src/ravora/web/live/fonts/OFL.txt",
+      "kind": "adapted",
+      "source": "renderer/live/fonts/OFL.txt",
+      "source_sha256": "995c7199cab65954f545996326755daee7b63cc6b42b06c13da1f9502ab08a99",
+      "sha256": "f9a8e776b4b048227f2f046b8716083eb04b1539d9ad1d4b87e81c1df28f86e3",
+      "note": "Plus Jakarta Sans variable font and license."
+    },
+    {
+      "path": "src/ravora/web/live/fonts/PlusJakartaSans.ttf",
+      "kind": "copied",
+      "source": "renderer/live/fonts/PlusJakartaSans.ttf",
+      "source_sha256": "89b3fb38aa0d275d7a731d0d817a4f1622b316b4d7fbdedcf02ee9099ff68bc8",
+      "sha256": "89b3fb38aa0d275d7a731d0d817a4f1622b316b4d7fbdedcf02ee9099ff68bc8",
+      "note": "Plus Jakarta Sans variable font and license."
+    },
+    {
       "path": "src/ravora/web/live/overlay.css",
       "kind": "copied",
       "source": "renderer/live/overlay.css",
@@ -2287,6 +2682,253 @@
       "source_sha256": "b78a7272ffa2a4c7ce7aef67518c60c1981a838aa1c7bf1304b577bc7f3fca83",
       "sha256": "b78a7272ffa2a4c7ce7aef67518c60c1981a838aa1c7bf1304b577bc7f3fca83",
       "note": "Exact source snapshot."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/THIRD_PARTY.txt",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "52e098a3e453d9d858327ba11a73caa76791183e43f642093c483be04a12b5f1",
+      "note": "License notices for the locked PixiJS dependency tree."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/01_hair_back.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/01_hair_back.png",
+      "source_sha256": "824e6cf09fb5963e37d19d3efe32180d0a80420e67ff42093137477404018667",
+      "sha256": "824e6cf09fb5963e37d19d3efe32180d0a80420e67ff42093137477404018667",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/02_body_outfit.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/02_body_outfit.png",
+      "source_sha256": "b43f4c6db3ff9466c85070f3df95b01d825ed11b6d4c0f45a074e3609468027c",
+      "sha256": "b43f4c6db3ff9466c85070f3df95b01d825ed11b6d4c0f45a074e3609468027c",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/03_earring_left.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/03_earring_left.png",
+      "source_sha256": "5deb00a0b732adff0a129b61ff35fe9ed07d91d357d8b04f9f2aef2a2f955392",
+      "sha256": "5deb00a0b732adff0a129b61ff35fe9ed07d91d357d8b04f9f2aef2a2f955392",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/04_face_base.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/04_face_base.png",
+      "source_sha256": "478c4c44a4675521632db181f2555f4aefedffce965f865a1e898b87120d321d",
+      "sha256": "478c4c44a4675521632db181f2555f4aefedffce965f865a1e898b87120d321d",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/05_cheek_blush.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/05_cheek_blush.png",
+      "source_sha256": "2a03f75533d9b1337a04077d6624fd7186497e130f73e54cfcc793721aeff272",
+      "sha256": "2a03f75533d9b1337a04077d6624fd7186497e130f73e54cfcc793721aeff272",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/06_eye_sclera_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/06_eye_sclera_L.png",
+      "source_sha256": "df9abc68b19dbf4d2ce9ff7c7b285a3e9bdd6494345c928723a769e8ba8bff69",
+      "sha256": "df9abc68b19dbf4d2ce9ff7c7b285a3e9bdd6494345c928723a769e8ba8bff69",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/07_eye_sclera_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/07_eye_sclera_R.png",
+      "source_sha256": "54a058a1883cd1a7904029ca4f2a2cf77d83d7dad09ae4d45df193eecd901c0e",
+      "sha256": "54a058a1883cd1a7904029ca4f2a2cf77d83d7dad09ae4d45df193eecd901c0e",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/08_eye_iris_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/08_eye_iris_L.png",
+      "source_sha256": "69b882a028c4cd76bd0a2e8feed4dcb3ade81d4068c759418a6f919a604f9fc8",
+      "sha256": "69b882a028c4cd76bd0a2e8feed4dcb3ade81d4068c759418a6f919a604f9fc8",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/09_eye_iris_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/09_eye_iris_R.png",
+      "source_sha256": "10f9aaa9f389c1f406e5b645a2cd1f5f9c487c4f8fda340f3bb3d805fe0e2e1f",
+      "sha256": "10f9aaa9f389c1f406e5b645a2cd1f5f9c487c4f8fda340f3bb3d805fe0e2e1f",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/10_eye_lid_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/10_eye_lid_L.png",
+      "source_sha256": "43b2715062738ac3402ea8460f40f0a1b72d7ff9bde86f5c91bacabf523310b7",
+      "sha256": "43b2715062738ac3402ea8460f40f0a1b72d7ff9bde86f5c91bacabf523310b7",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/11_eye_lid_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/11_eye_lid_R.png",
+      "source_sha256": "825ba7af51c5648ef1b838ec5cfb942f0d437ba7ba6e2bfb59bb403cdf0e400f",
+      "sha256": "825ba7af51c5648ef1b838ec5cfb942f0d437ba7ba6e2bfb59bb403cdf0e400f",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/12_mouth_closed.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/12_mouth_closed.png",
+      "source_sha256": "932497ffd5a4b9059ca31ef219d3cd465e3f7c3353adaf13d06b9669db7e2f7a",
+      "sha256": "932497ffd5a4b9059ca31ef219d3cd465e3f7c3353adaf13d06b9669db7e2f7a",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/13_mouth_open_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/13_mouth_open_smile.png",
+      "source_sha256": "0a6d46c78b532ef8be79a0608fee6f7bae33bde9f204b019a1d04470ca6aa51c",
+      "sha256": "0a6d46c78b532ef8be79a0608fee6f7bae33bde9f204b019a1d04470ca6aa51c",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/14_mouth_open_o.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/14_mouth_open_o.png",
+      "source_sha256": "64665648e6794e70d1d631bf926247f81a77c2524c9a294ee4673d149d04ddc9",
+      "sha256": "64665648e6794e70d1d631bf926247f81a77c2524c9a294ee4673d149d04ddc9",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/15_brow_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/15_brow_L.png",
+      "source_sha256": "1c9238a13ec27343f52910900fb8abbc2bc5354e4c185064f56118c8351316bb",
+      "sha256": "1c9238a13ec27343f52910900fb8abbc2bc5354e4c185064f56118c8351316bb",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/16_brow_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/16_brow_R.png",
+      "source_sha256": "2c4d5c8a356977fb569d417f9cc87621aca1fcc249616d99ac169025b81e663a",
+      "sha256": "2c4d5c8a356977fb569d417f9cc87621aca1fcc249616d99ac169025b81e663a",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/17_hair_side_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/17_hair_side_L.png",
+      "source_sha256": "e2091b6f0520b9e91080d6d45ea72f5ff4fab587fd8e709966c7437c9ff13b9c",
+      "sha256": "e2091b6f0520b9e91080d6d45ea72f5ff4fab587fd8e709966c7437c9ff13b9c",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/18_hair_side_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/18_hair_side_R.png",
+      "source_sha256": "45a0e0b03654cab82963a0e583fa11c3d60220aaa0cd2ce9e5c25b18d47237ec",
+      "sha256": "45a0e0b03654cab82963a0e583fa11c3d60220aaa0cd2ce9e5c25b18d47237ec",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/19_hair_front.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/19_hair_front.png",
+      "source_sha256": "838611288595ffcb5f4f2cdc01e608d47221cfcedcb9608d7695e5b0f19a2f90",
+      "sha256": "838611288595ffcb5f4f2cdc01e608d47221cfcedcb9608d7695e5b0f19a2f90",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/20_eye_smile_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/20_eye_smile_L.png",
+      "source_sha256": "27cec530cac421d394d985676533c84545dc8ec90fdf58754ee1e573c2696e3b",
+      "sha256": "27cec530cac421d394d985676533c84545dc8ec90fdf58754ee1e573c2696e3b",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/21_eye_smile_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/21_eye_smile_R.png",
+      "source_sha256": "766795bea06a0b4ccaaaf5c1f3411d9abe5e382e7d703f4fa2b6c9cf92aa191b",
+      "sha256": "766795bea06a0b4ccaaaf5c1f3411d9abe5e382e7d703f4fa2b6c9cf92aa191b",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/22_mouth_soft_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/22_mouth_soft_smile.png",
+      "source_sha256": "fea2cd8544f48db0c18128ebf03b775485bced0c4ad8f600c764e22cbb070ce1",
+      "sha256": "fea2cd8544f48db0c18128ebf03b775485bced0c4ad8f600c764e22cbb070ce1",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/23_mouth_talk_a.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/23_mouth_talk_a.png",
+      "source_sha256": "d2f20ff2531e7ca5d9351d8d6c243ac0bca46f6c71d8a4315296fcc7425bb6b5",
+      "sha256": "d2f20ff2531e7ca5d9351d8d6c243ac0bca46f6c71d8a4315296fcc7425bb6b5",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/24_eye_hl_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/24_eye_hl_L.png",
+      "source_sha256": "ec1c4efd8878ba57fb879386c7fb18037aeb02ebe062f63b9fed5a1d7f7bfff4",
+      "sha256": "ec1c4efd8878ba57fb879386c7fb18037aeb02ebe062f63b9fed5a1d7f7bfff4",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/25_eye_hl_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/25_eye_hl_R.png",
+      "source_sha256": "d3a947099ab7dd1c6d5ff8957c11b6ae51059882f610482bcea5e8859df492b7",
+      "sha256": "d3a947099ab7dd1c6d5ff8957c11b6ae51059882f610482bcea5e8859df492b7",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/26_arm_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/26_arm_L.png",
+      "source_sha256": "f676f4902185d43deff07e51b6264c6ec72b03219c8ed73a95077b8e926fad57",
+      "sha256": "f676f4902185d43deff07e51b6264c6ec72b03219c8ed73a95077b8e926fad57",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts/27_arm_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts/27_arm_R.png",
+      "source_sha256": "2646349e7cd7fb9d92746dc740c7bb7281f487ac0c2b3795ee3051e1c815340b",
+      "sha256": "2646349e7cd7fb9d92746dc740c7bb7281f487ac0c2b3795ee3051e1c815340b",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/assets/parts_meta.json",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/assets/parts_meta.json",
+      "source_sha256": "e76d9d037ebd5070d952d2004248453c97d2175e8971e39f2e98a33f40cc6a6c",
+      "sha256": "e76d9d037ebd5070d952d2004248453c97d2175e8971e39f2e98a33f40cc6a6c",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/manifest.json",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/manifest.json",
+      "source_sha256": "fba79d09c92c85dc5189ee6ea637b1e14688141dc5ad68a686440bf81acf40a2",
+      "sha256": "fba79d09c92c85dc5189ee6ea637b1e14688141dc5ad68a686440bf81acf40a2",
+      "note": "Ray v2 rig, browser build or verified layer assets."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v2/ray-v2.js",
+      "kind": "copied",
+      "source": "renderer/live/ray-v2/ray-v2.js",
+      "source_sha256": "d236802969716695486941453e14e9243f2c3845c98d6e449bd3d58ad9442ca2",
+      "sha256": "d236802969716695486941453e14e9243f2c3845c98d6e449bd3d58ad9442ca2",
+      "note": "Ray v2 rig, browser build or verified layer assets."
     },
     {
       "path": "src/ravora/web/mouth-plan.mjs",
@@ -2378,19 +3020,19 @@
     },
     {
       "path": "src/ravora/world_sources.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/world_sources.py",
-      "source_sha256": "956aa080b952b92fded97672e91c84a29225889f02533ce52e985a625c8405d3",
-      "sha256": "570b426ea45192c26d739570af0633ab734be6db3ee0a92e192a8cfeaa514fb1",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "cc7139a710a1c40241868e596958bcbfaefdd5d76a5adab37ddfc7d263fb4831",
+      "sha256": "cc7139a710a1c40241868e596958bcbfaefdd5d76a5adab37ddfc7d263fb4831",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/world_topics.py",
       "kind": "adapted",
       "source": "src/ravora/world_topics.py",
-      "source_sha256": "8c6fbcd23bbb8fa8c231a49bfb8ac2175963e1f1bb86fd406bcf0d15f2af1908",
-      "sha256": "d0b88f04359fbe13af4abc2b04187b47a1ab3ef2ab1b2d974aa912101ded3fea",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "b3865e8d14bf1ec712c6533f161efb03ac337711d75e7c64025cd04010212d39",
+      "sha256": "2e769f1c08c7a9cd996cbd368027fb3870b95732ca373067097adc5a1d2bc08b",
+      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
       "path": "src/ravora/youtube.py",
@@ -2420,9 +3062,9 @@
       "path": "src/ravora/youtube_live.py",
       "kind": "adapted",
       "source": "scripts/youtube_live.py",
-      "source_sha256": "4d47c829a7fe7d2ff259fc3cba0a5f40c08384278b15d4e0e43c6f6a439a4504",
-      "sha256": "449dfabfbf790862210d0b83885f57732c7266fba3c2fa08a7f08fe21700d6ec",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "caf06c4b98efb13324da5f1f2b43e022b05c2e5717a57f83df9c0dbc78ed40be",
+      "sha256": "b67288406c711ae8ce554e58acc4e461d2d24a328b15fae9eb53c0d50fef1681",
+      "note": "Keep the portable launcher and bind Ray v2, scheduled GPU checks and article playout."
     },
     {
       "path": "src/ravora/youtube_proto/__init__.py",
@@ -2491,9 +3133,9 @@
       "path": "tests/test_article_reading.py",
       "kind": "adapted",
       "source": "tests/test_article_reading.py",
-      "source_sha256": "c0222253a1d7c3f6c3525fee70732495da3c1219823b8f46989b4fca5354dd1a",
-      "sha256": "940ef13bffcd0a2b590c8ed71ae414d1cd27b49ea6b80ccb907e24040b368767",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "db771a934c835e5f0d191462f19c4d864edb83eeeb3492abf46c31c4040edfba",
+      "sha256": "07d7c1dda4dfe743f96e9cfb9fbfe051035dec2fad0b7fa18a1f2c4d686cca2a",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_avatar_geometry.py",
@@ -2515,8 +3157,8 @@
       "path": "tests/test_case_study.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "63b3d9691e2c5d640af6464de93d244b567fe41bf8da4eddaf20039f0e1d2bc1",
-      "note": "Public guide, package regression or preserved validation record."
+      "sha256": "ebac3fef235a2628d4d36e09936e4dbbffcadaba69c2f504e05829e0ac6c965b",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_chat_selection.py",
@@ -2545,9 +3187,9 @@
       "path": "tests/test_conversation_series.py",
       "kind": "adapted",
       "source": "tests/test_conversation_series.py",
-      "source_sha256": "2b149f32fe0f35fe7e9f5b4f4c728413007649ed9498e6f37e168108d4e8ab4d",
-      "sha256": "9900a2b4800049ec1ff3fc86807d205c51e6cdffd745cd100ea69d57876ebc76",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "fb1a4ec18d9f1c8475db963ff2b5fb4b29f11b37b1e31cb7c03594c754becdee",
+      "sha256": "a2a14beb2880958127fdb72f7c0aff667f35df94af386571aba4872bfe03c424",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_culture_evidence.py",
@@ -2564,6 +3206,14 @@
       "source": "tests/test_database.py",
       "source_sha256": "2661701f8c84bf689e9a02fa992410b4718da3408c7f9f3459f5d4db8611ff4e",
       "kind": "adapted"
+    },
+    {
+      "path": "tests/test_desk_turns.py",
+      "kind": "adapted",
+      "source": "tests/test_desk_turns.py",
+      "source_sha256": "161a82fefb1d5093861e62351d99900891cceb273bd720985f58a8b756317adc",
+      "sha256": "521075c355af2c70eae00ca15e2aba85a0901722d166c674025f52b321fcdfb7",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_dialogue_router.py",
@@ -2630,6 +3280,70 @@
       "note": "Synthetic regression checks for the portable studio."
     },
     {
+      "path": "tests/test_japanese_announcements.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_announcements.py",
+      "source_sha256": "47972a5511f250afcfa89858c3058793cac043b114c60089ceffe2f88b0baf24",
+      "sha256": "47972a5511f250afcfa89858c3058793cac043b114c60089ceffe2f88b0baf24",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_claim_search.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_claim_search.py",
+      "source_sha256": "61234712cdebe5a568f261cda705f8c8396bc0a3dea0ffc92ae4117519dbb54a",
+      "sha256": "61234712cdebe5a568f261cda705f8c8396bc0a3dea0ffc92ae4117519dbb54a",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_linked_activity.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_linked_activity.py",
+      "source_sha256": "ad53e974e8f2399cec4f8e0e77e7be56a76c50e6a6498a329677a90cebaa4c7a",
+      "sha256": "ad53e974e8f2399cec4f8e0e77e7be56a76c50e6a6498a329677a90cebaa4c7a",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_news_bank.py",
+      "kind": "adapted",
+      "source": "tests/test_japanese_news_bank.py",
+      "source_sha256": "bc108c0da2c15352c9378045e2d0aa3836c1ecf3947e6a7c6ad65f672b66648e",
+      "sha256": "1c8e2eec7c852149807a8c42de430a80452fd59d34ea08db6562a326caa04f90",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_news_desk.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_news_desk.py",
+      "source_sha256": "174152b3a50b9f9053667bca1499e0806b79d9f7f24567e46cef1baf3ad4488b",
+      "sha256": "174152b3a50b9f9053667bca1499e0806b79d9f7f24567e46cef1baf3ad4488b",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_primary.py",
+      "kind": "adapted",
+      "source": "tests/test_japanese_primary.py",
+      "source_sha256": "362a9c0318439957739f52866b97bd3bae6a39cda04621de82bc8d46999b1a96",
+      "sha256": "e1d007aabb7c4860d16ca75692c9b602f233ff5e0dc0ae7e1e69524a31af0afb",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_program.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_program.py",
+      "source_sha256": "b0edf103eedf5f1168cd44b9b8a630c8ccd721a7204ecdf890e85bb7cb6ee023",
+      "sha256": "b0edf103eedf5f1168cd44b9b8a630c8ccd721a7204ecdf890e85bb7cb6ee023",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_wikipedia.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_wikipedia.py",
+      "source_sha256": "5889ffea70a8cf62a4eb8fe8f0361792aff71355e4cfcceb48a56de9ce0d6ea1",
+      "sha256": "5889ffea70a8cf62a4eb8fe8f0361792aff71355e4cfcceb48a56de9ce0d6ea1",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
       "path": "tests/test_live_bgm.py",
       "kind": "copied",
       "source": "tests/test_live_bgm.py",
@@ -2688,9 +3402,9 @@
       "path": "tests/test_news_followup.py",
       "kind": "adapted",
       "source": "tests/test_news_followup.py",
-      "source_sha256": "abd4fc3195e2cfd5c87ca64692e0300ce943d6aa0da03ac59159f250c62625f5",
-      "sha256": "3932d8554584435d9dacb925394b009588f417e2cd5a0f1943305f29ad5db1d4",
-      "note": "English trend feature preparation, editorial balance, playback or public verification."
+      "source_sha256": "4a5846b7ad335789e9cf27d5d2d5c9f845c02852055b7b8ffb2e26faf9d0c71b",
+      "sha256": "0cdf8c462f665f38084b3403a0e5efb36d973d04b5fcc17967bc3136fab394b4",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_observation_site.py",
@@ -2699,6 +3413,14 @@
       "source_sha256": "a744b33547b8eca48661af224fb274fad77cb5cd0eea93bc998e6f872687b51e",
       "sha256": "1c9a5dec6f5a40b2ffc21a2fcf3b54c7fd53977b941686f5683de6c2ef8b62ad",
       "note": "Validates v4 and v5 exports and the end-to-end fictional broadcast page."
+    },
+    {
+      "path": "tests/test_on_air_thread.py",
+      "kind": "adapted",
+      "source": "tests/test_on_air_thread.py",
+      "source_sha256": "7b74ede6023c825d954048e27211a8e1fa4fd1b06949d666001d4aa2e484e39e",
+      "sha256": "8582168f496c01d389b14a2c655f374516775ebcc6a8c5e0222b96a39d13c619",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_persona.py",
@@ -2724,6 +3446,14 @@
       "note": "Synthetic timing alignment and ambiguity rejection."
     },
     {
+      "path": "tests/test_ray_avatar_v2.py",
+      "kind": "adapted",
+      "source": "tests/test_ray_avatar_v2.py",
+      "source_sha256": "e1ee68a9667ec606d8b1070b95dda6d0e208848accb1bd8b9b0624a0f5e83a59",
+      "sha256": "f5b635a811de1bba58bc9119981637e7be1e3e72b342a6f78812c550abe3aab9",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
       "path": "tests/test_ray_character.py",
       "kind": "adapted",
       "source": "tests/test_ray_character.py",
@@ -2738,6 +3468,22 @@
       "source_sha256": "70bb60eedc52856c3ebbd8b80fb259e6bea7fc6c199c5c7a9831744fb99d3386",
       "note": "Synthetic regression checks for the portable studio.",
       "sha256": "65e6dbefdfca1780080d60b3bce89533bf95bd4be2aa2016f1dcdfc266d5391e"
+    },
+    {
+      "path": "tests/test_ray_desk.py",
+      "kind": "adapted",
+      "source": "tests/test_ray_desk.py",
+      "source_sha256": "9c9bacc2874aaac7a8e847ff2cb3397c0d6a93fb500b7d75b452d105ff0cf234",
+      "sha256": "722a1c53b8df94e71eb40988a973dfb892a4b7f84715207dc61963ac0b52a522",
+      "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_ray_emotion.py",
+      "kind": "adapted",
+      "source": "tests/test_ray_emotion.py",
+      "source_sha256": "8e1c6743f2c0a9db997378af674510769829d0cc2d40c284c66fe1c3e9fb09d5",
+      "sha256": "520bb14922ac73b1f28bde4de25eb9cb43e76cef9707954752d4245deb1347d5",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_ray_public.py",
@@ -2815,8 +3561,8 @@
       "kind": "adapted",
       "source": "tests/test_spoken_taste.py",
       "source_sha256": "3482b18a29c0bbbff4b16d32747c4d271d54b58a2a3bc07ab49434b4c6e3a6be",
-      "sha256": "0a3299e95abe6da6bd68686ec6ffdff6c1a74d7e7f0e061beeb50e8817d07ec5",
-      "note": "Synthetic playback, source removal, bilingual recall and validated release of a prepared audio phrase."
+      "sha256": "39791012383fe2e7263d2d09dbd7ec13099cf2edff2bb4493861bed6c57a204a",
+      "note": "Use the current provider timing callback signature in the synthetic stream."
     },
     {
       "path": "tests/test_studio_launchers.py",
@@ -2885,9 +3631,9 @@
       "path": "tests/test_twitch_audience_idle.py",
       "kind": "adapted",
       "source": "tests/test_twitch_audience_idle.py",
-      "source_sha256": "32b2f7680a3484c734486c95bfd84be2ed9ec259afc450889b2ce558454d85d7",
-      "sha256": "406c9b70cad68e3274d86958fb81e9255b89e66ac983f97fd8458a39f96ccedd",
-      "note": "Synthetic scheduled playout and audience regressions with optional live media dependencies."
+      "source_sha256": "60c44766032f0b880ea5770357cdf313767090d0eaa8a78557479dd03ec97995",
+      "sha256": "3440c23373bad47c4d5dc1c664749a514bd05e84b5042a44052ddeb272bc13dc",
+      "note": "Exercise the longer editorial limit for spoken English."
     },
     {
       "path": "tests/test_twitch_banter.py",
@@ -2957,9 +3703,9 @@
       "path": "tests/test_twitch_prestart.py",
       "kind": "adapted",
       "source": "tests/test_twitch_prestart.py",
-      "source_sha256": "bf4b1c7e694666718f683bfe551fbb739ab0994f492b68d175ac43dcc4b72573",
-      "note": "Synthetic regression checks for the portable studio.",
-      "sha256": "e7df063806ff0e9116e61752aaa5ea7432eec7a4cddca1f25c07861cd2ce9252"
+      "source_sha256": "1c3f63a8ac4bfd50b423b1d60f32d7196eb516d4452247a286baf63545c2b2e1",
+      "sha256": "d7fc2d3c1697ec45896937b4dfd5c174902e8ebf771ae887ce67c6bc57330199",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_twitch_recall.py",
@@ -3045,9 +3791,9 @@
       "path": "tests/test_world_topics.py",
       "kind": "adapted",
       "source": "tests/test_world_topics.py",
-      "source_sha256": "6a9168b6e4fd57322f3f81a6ea5adb600975e6035e8587fca9ed11d0790d9ce2",
-      "sha256": "a3f7ce06079900b7fbf3fe096da14ab43da0a2e4eb0c19826eeabb7b8633884f",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "97ebaccfdd971119f1c740c7fe4296f93d760edfc7f01bec905c73241e397400",
+      "sha256": "2b8a01661e5533fa0000ee986492e4ba2b52b35a3b2946885bcfe11c98deaf72",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_youtube_broadcast.py",
@@ -3061,9 +3807,9 @@
       "path": "tests/test_youtube_live.py",
       "kind": "adapted",
       "source": "tests/test_youtube_live.py",
-      "source_sha256": "92c5918b294541a3e18a35ea9f1e3e85faf42b001a64000be3bd9db6ed5a6f77",
-      "sha256": "e0f8959bf96750e12a2d6905280ec0c8b01d23439256143a6c93f04622b9ce72",
-      "note": "Exercise the banner and reply selection with synthetic comments and the portable renderer."
+      "source_sha256": "a23a57c928c55afd09546b652321f773bb5baab7bb981c9b61f8a927cbb447c2",
+      "sha256": "69621f2278683c0649e7232af7685fb220e335020eee454731fec60c7995c7fd",
+      "note": "Offline regression coverage for the portable studio."
     },
     {
       "path": "tests/test_youtube_stream.py",

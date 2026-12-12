@@ -207,8 +207,9 @@ def draft_records(get,region,now):
 
 
 class CultureIndex:
-    def __init__(self, get):
+    def __init__(self, get, reader=None):
         self.get = get
+        self.wikidata = reader or sources.WikidataReader()
         self.catalog = {}
         self.results = {}
         self.film_titles = set()
@@ -276,7 +277,7 @@ class CultureIndex:
             if identity not in self.results and research and checked < 3:
                 checked += 1
                 try:
-                    data = sources.wikidata(self.get,action='wbgetentities',sites=wiki+'wiki',titles=title,
+                    data = self.wikidata.read(self.get,action='wbgetentities',sites=wiki+'wiki',titles=title,
                                             languages=language,props='labels|claims|info')['entities']
                     fact = None
                     if len(data) == 1:

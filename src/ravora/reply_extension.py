@@ -126,6 +126,15 @@ def review(client, store, key, settings, context, dispatch, *, twitch_viewer=Fal
             'Honor brevity requests. Use the original language, about one breath. Never invent personal details, '
             'history, physical perceptions or other people’s speech. Do not extend a factual error or pile on.'
         )
+    if context.get('viewer_reply') or twitch_viewer:
+        from .ray_character import VIEWER_EXPERIENCE
+        from .ray_self_disclosure import PUBLIC_PROFILE_EN
+        prompt += '\n' + PUBLIC_PROFILE_EN + '\n' + VIEWER_EXPERIENCE
+    if 'conversation_evidence' in context:
+        from .conversation_grounding import EVIDENCE_RULE
+        prompt += '\n' + EVIDENCE_RULE
+    if 'voice_delivery' in context:
+        prompt += ' The voice_delivery field reports the actual setting for this reply. Address only the unfinished content; omit promises about controls.'
     payload = {'systemInstruction':{'parts':[{'text':prompt}]},
                'contents':[{'role':'user','parts':[{'text':json.dumps(context,ensure_ascii=False)}]}],
                'generationConfig':{'responseMimeType':'application/json','maxOutputTokens':240}}

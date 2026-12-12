@@ -1,6 +1,9 @@
 """Prepare a short, interruptible continuation of Ray's public conversation."""
 import io
+import json
 import logging
+import unicodedata
+from hashlib import sha256
 import re
 from queue import SimpleQueue
 from collections import Counter, deque
@@ -14,13 +17,15 @@ import time
 import uuid
 import wave
 
+
+from ravora.article_reading import EditionHeld, feature_sentences
 from ravora.providers import GeminiText, ProviderError
 from ravora.ray_character import CharacterOpening, INTEREST_DESCRIPTIONS, OPENING_IDEAS, PROJECTS, SETTING, PublicOutput
 from ravora.ray_memory import character_source_allowed
 from ravora.topic_inquiry import NEWS_READING, VOICE_GUIDE, from_fact
 
 
-# Reading-rate estimates in characters (Japanese) or words (English) per minute.
+# Reference recordings of this format: demos/trend-round-20261205-2358.
 WORDS_OR_CHARS_PER_MINUTE = {'ja':343.7,'en':144.4}
 TOPIC_SECONDS = 300
 TOPIC_MOVES = ('observation','feeling','interpretation','alternative','wish','reconsider')
@@ -82,6 +87,10 @@ class SeriesOpening(CharacterOpening):
     article_index: int = -1
     current_topic: object = None
     article_citation: dict = field(default_factory=dict, repr=False, compare=False)
+    aired_prefix: tuple = field(default=(), repr=False)
+
+    reading_key: str = ''
+    omitted_sentences: int = 0
 
     @property
     def spoken_lines(self):
@@ -192,10 +201,9 @@ def prepare_sections(ask, inquiry, lang, opening_check, stance, reason):
     """Compose a whole thought, then audit each independently interruptible section."""
     fields = {'check':{'type':'string','enum':list(inquiry.questions())},
               'question':{'type':'string'},'text':{'type':'string','minLength':180 if lang=='ja' else 430}}
-    from ravora.news_followup import (EN_FEATURE_ANALYSIS, EN_FEATURE_ASIDE, EN_FEATURE_BALANCE,
-                                     EN_FEATURE_FIELDS, EN_FEATURE_REVIEW, feature_copy)
+    from ravora.news_followup import EN_FEATURE_BALANCE, EN_FEATURE_REVIEW
     if lang == 'en':
-        fields.update(analysis=EN_FEATURE_ANALYSIS,ray=EN_FEATURE_ASIDE)
+        fields['ray'] = {'type':'string','description':'Exact personal passage already present in text, or an empty string for narration.'}
     fields['followup'] = {**topic_draft_schema(inquiry.questions(),False)['properties']['outline'],'maxItems':1}
     schema = {'type':'array','maxItems':6,'items':{'type':'object','properties':fields,'required':list(fields)}}
     record = {'subject':inquiry.noticed,'observations':{k:inquiry.checks[k] for k in inquiry.questions()}}
@@ -226,7 +234,11 @@ event or explain how another possibility would change your mind. State hypothese
 free admission to an associated event with admission to a game. Never infer why a topic trended. Use everyday
 language. In Japanese speak as a friend in casual Japanese; do not end every part with 見届けたい or 気になります."""
     if lang == 'en':
-        prompt += EN_FEATURE_BALANCE + EN_FEATURE_FIELDS.replace('in speech','in text')
+        prompt += (EN_FEATURE_BALANCE + " Organize the full text around one opening question, follow it across "
+                   "the parts, and answer it at the end. Give the publisher and event date once, then only "
+                   "credit a change of source. State each connection in full. Most parts can be all reporting. "
+                   "For annotation copy an exact personal passage from text into ray, otherwise return an empty "
+                   "ray. Remove any sentence that could be dropped without losing a fact, a connection, or a reaction.")
     draft = ask('series_script',prompt,data,schema,3800 if lang=='ja' else 2150,.8)
     if not isinstance(draft,list) or not 1<=len(draft)<=6:
         raise ProviderError('SERIES_INVALID_DRAFT')
@@ -237,10 +249,13 @@ language. In Japanese speak as a friend in casual Japanese; do not end every par
         if not isinstance(row,dict) or row.get('check') not in inquiry.questions():
             continue
         check,question,paragraph = row['check'],row.get('question'),row.get('text')
-        if lang == 'en':
-            paragraph, perspective = feature_copy(dict(speech=paragraph,analysis=row.get('analysis',''),ray=row.get('ray')),lang)
         if not isinstance(paragraph,str) or len(paragraph)>2400:
             continue
+        if lang == 'en':
+            aside = row.get('ray','')
+            if not isinstance(aside,str) or (aside and paragraph.count(aside)!=1):
+                continue
+            perspective = dict(ray=aside,ray_words=len(aside.split()),spoken_words=len(paragraph.split()))
         lines = spoken_lines(paragraph,lang)
         if (not isinstance(question,str) or not 4<=len(question)<=350 or not character_source_allowed(question)
                 or not 2<=len(lines)<=18
@@ -296,7 +311,9 @@ Use very short exact excerpts. Return one subject/focus object per pair in order
                 {'pairs':[row[2][:2] for row in passed]}, {'type':'array','items':CARD},640,0)
     if not isinstance(cards,list) or len(cards)!=len(passed):
         raise ProviderError('SERIES_JOIN_UNCLEAR')
+    personal_by_lines = {part[2]:aside['ray_words'] for part,aside in zip(parts,asides)}
     sections = []
+    personal_words = 0
     for (check,question,lines,take),card in zip(passed,cards):
         if not isinstance(card,dict):
             continue
@@ -314,8 +331,13 @@ Use very short exact excerpts. Return one subject/focus object per pair in order
                 continue
             subject,focus = focus,subject
         sections.append(TopicSection(check,question,lines,(subject,focus),take,followups[question]))
+        personal_words += personal_by_lines.get(lines,0)
     if not sections:
         raise ProviderError('SERIES_JOIN_UNCLEAR')
+    if lang=='en':
+        spoken_words = sum(len(line.split()) for section in sections for line in section.lines)
+        if not .15*spoken_words <= personal_words <= .25*spoken_words:
+            raise ProviderError('SERIES_PERSPECTIVE_HOLD')
     return tuple(sections)
 
 
@@ -334,8 +356,15 @@ insight tied to the supplied check. Reject fabricated everyday habits for all be
 only when checking novelty; they are not evidence for factual claims."""
 
 
-def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature):
-    key = store.prepare_call(turn,'gemini','generate',{'purpose':purpose},
+def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature, *, prewrite_slot=None, prewrite_request=None, compact=False, jpeg_images=(), news_prep_slot=None):
+    summary = {'purpose': purpose}
+    if news_prep_slot is not None:
+        summary['ja_news_prep_slot'] = int(news_prep_slot)
+    if prewrite_slot is not None:
+        summary['ja_prewrite_slot'] = int(prewrite_slot)
+        if prewrite_request:
+            summary['ja_prewrite_request'] = prewrite_request
+    key = store.prepare_call(turn,'gemini','generate',summary,
                                   model=settings.gemini_model,mode='cloud')
     sent = False
     def reserve(size, limit):
@@ -343,8 +372,13 @@ def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema
         store.dispatch_budgeted_reply(key,size,limit,1,settings.monthly_reply_llm_usd)
         sent = True
     try:
-        value, usage = model.inquiry_request(prompt,data,schema,tokens,temperature,reserve)
+        options = {'compact':True} if compact else {}
+        if jpeg_images:
+            options['jpeg_images'] = jpeg_images
+        value, usage = model.inquiry_request(prompt,data,schema,tokens,temperature,reserve,**options)
         store.call_usage(key,usage)
+        if news_prep_slot is not None:
+            store.settle_reply(key,usage)
         store.call_state(key,'accepted')
         return value
     except Exception:
@@ -352,7 +386,7 @@ def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema
         raise
 
 class ConversationSeries:
-    def __init__(self, pipeline, profile, *, model=None, clock=time.monotonic, depth_limit=None, preparation_socket=None, prepared_only=False, lookahead_socket=None):
+    def __init__(self, pipeline, profile, *, model=None, clock=time.monotonic, depth_limit=None, preparation_socket=None, prepared_only=False, lookahead_socket=None, article_first=False):
         self.pipe = pipeline
         self.settings, _, voice = profile
         self.voice = copy(voice)
@@ -360,31 +394,20 @@ class ConversationSeries:
             raise ValueError('SERIES_REQUIRES_LOCAL_VOICE')
         if preparation_socket:
             socket = Path(preparation_socket)
-            reply_sockets = {Path(voice.socket_path).resolve()}
-            for reserved in (getattr(voice, 'tail_socket', None),
-                             getattr(getattr(voice, 'fallback_voice', None), 'socket_path', None)):
-                if reserved:
-                    reply_sockets.add(Path(reserved).resolve())
-            if not socket.is_absolute() or not socket.is_socket() or socket.resolve() in reply_sockets:
+            if not socket.is_absolute() or not socket.is_socket() or socket.resolve() == Path(voice.socket_path).resolve():
                 raise ValueError('SERIES_PREPARATION_SOCKET_UNAVAILABLE')
             self.voice.socket_path = str(socket)
-            # A copied viewer adapter can carry a second socket for tails or fallback.
-            self.voice.tail_socket = None
-            self.voice.fallback_voice = None
-            if self.settings.language.startswith('ja') and hasattr(self.voice, 'timeout'):
-                # Kanon can spend more than a viewer deadline on a long sentence on CPU.
+            if hasattr(self.voice, 'timeout'):
+                # Both CPU voices can exceed a viewer deadline on a long opening.
                 # This separate background connection cannot occupy the viewer synthesis socket.
                 self.voice.timeout = max(self.voice.timeout, min(45, self.settings.turn_timeout))
         self.lookahead_voice = self.lookahead_pool = None
         self.reading_voices = SimpleQueue()
-        self.render_error = None
         if lookahead_socket:
             second = Path(lookahead_socket)
             occupied = {Path(v.socket_path).resolve() for v in (voice, self.voice)}
-            for reserved in (getattr(voice, 'tail_socket', None),
-                             getattr(getattr(voice, 'fallback_voice', None), 'socket_path', None)):
-                if reserved:
-                    occupied.add(Path(reserved).resolve())
+            if tail := getattr(voice, 'tail_socket', None):
+                occupied.add(Path(tail).resolve())
             if not second.is_absolute() or not second.is_socket() or second.resolve() in occupied:
                 raise ValueError('SERIES_LOOKAHEAD_SOCKET_UNAVAILABLE')
             self.lookahead_voice = copy(self.voice)
@@ -397,6 +420,7 @@ class ConversationSeries:
         self.store = pipeline.inbox.store
         self.clock = clock
         self.depth_limit = depth_limit
+        self.awaiting_first_article = article_first
         self.prepared_only = prepared_only
         self.lock = threading.Condition()
         self.ready = deque()
@@ -408,15 +432,24 @@ class ConversationSeries:
         self.reading = None
         self.read_index = 0
         self.finished_articles = set()
-        self.feature_audio = {}
-        self.feature_sentences = set()
-        self.feature_titles = deque(maxlen=10)
         self.held_articles = {}
+        self.reading_scope = None
+        self.skipped_units = set()
+        self.heard_facts = set()
+        self.heard_questions = set()
+        self.head_wait = None
+        self.incomplete_reading = None
         self.research_article = None
         self.research_library = None
         self.pending_research = deque()
         self.prefetched_intro = {}
         self.intro_attempt = None
+        self.feature_audio = {}
+        self.measuring_feature = False
+        self.feature_worker = None
+        self.next_feature = None
+        self.feature_titles = []
+        self.feature_sentences = set()
         self.prepared_readings = deque()
         self.prepared_reading_ids = set()
         self.examined_checks = set()
@@ -427,6 +460,7 @@ class ConversationSeries:
         self.round_checks = {}
         self.round_choices = ()
         self.held_revisions = Counter()
+        self.oversize_signals = set()
         self.epoch = 0
         self.until = self.after = 0
         self.error = ''
@@ -434,14 +468,14 @@ class ConversationSeries:
         self.thread = threading.Thread(target=self._run, name='ray-conversation-series', daemon=True)
         self.thread.start()
 
+    def in_depth(self):
+        opts = getattr(getattr(self.pipe,'world_topics',None),'opts',None)
+        return getattr(opts,'in_depth',False) is True
+
     def stage_reading(self, reading):
         """Admit one already reviewed feature from the private preparation worker for this slot."""
-        from hashlib import sha256
         from ravora.article_reading import safe_text
         article = reading.article
-        if self.english_features():
-            # This mode admits only its own fully reviewed and measured audio.
-            return False
         if (not reading.lines or article.edition.language != self.lang or not self.reading_current(reading)
                 or not all(safe_text(line.text) for line in reading.lines)):
             return False
@@ -478,6 +512,71 @@ class ConversationSeries:
             self.lock.notify()
             return True
 
+    def _scope(self):
+        slot = getattr(self.pipe.world_topics, 'slot', None)
+        return f'{self.lang}/{slot.start}' if slot else self.pipe.inbox.session
+
+    def _restore_history(self):
+        scope = self._scope()
+        if scope == self.reading_scope:
+            return
+        with self.store.connect() as db:
+            self.skipped_units = {r[0] for r in db.execute(
+                "SELECT unit_key FROM reading_failures WHERE scope=? AND outcome='skipped'",(scope,))}
+        self.reading_scope = scope
+
+    def _remaining_facts(self, line):
+        from ravora.article_reading import split_sentences
+        parts = split_sentences(line.text, self.lang) if line.kind in ('text','quote') else [line.text]
+        parts = [part.strip() for part in parts if part.strip()]
+        facts = [sha256(''.join(unicodedata.normalize('NFKC', part).casefold().split()).encode()).hexdigest()
+                 for part in parts]
+        # Only remove a previously aired introduction. Keep the order and wording of the new evidence.
+        omit = 0
+        if line.kind in ('text','quote'):
+            while omit < len(facts) and facts[omit] in self.heard_facts:
+                omit += 1
+        return (' ' if self.lang == 'en' else '').join(parts[omit:]), omit, facts
+
+    def _move_past_failure(self, beat):
+        reading = self.reading
+        self.incomplete_reading = reading
+        self._invalidate()
+        # An independently sourced subsequent question can still stand on its own.
+        for index in range(self.read_index + 1, len(reading.lines)):
+            line = reading.lines[index]
+            if line.kind == 'question' and line.check and line.check != beat.article_citation.get('check'):
+                self.read_index = index
+                return
+        article = reading.article
+        self.held_articles[article.edition.url] = article.sentences
+        self.pipe.world_topics.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
+        self.reading = self.research_article = None
+        self.feature_audio.clear()
+
+    def reading_failed(self, beat, reason, *, turn=None, samples=0, chunks=0, phase='preparation'):
+        with self.lock:
+            if not self.reading or self.read_index != beat.article_index or (
+                    self.active is not beat and (not self.ready or self.ready[0] is not beat)):
+                return
+            self._restore_history()
+            with self.store.connect() as db:
+                db.execute('BEGIN IMMEDIATE')
+                previous = db.execute('SELECT count(*) FROM reading_failures WHERE scope=? AND unit_key=?',
+                                      (self._scope(),beat.reading_key)).fetchone()[0]
+                outcome = 'skipped' if samples or previous or reason == 'SPEECH_CHUNK_LIMIT' else 'retry'
+                db.execute("""INSERT INTO reading_failures
+                    (preparation,session,scope,unit_key,turn_id,outcome,reason,phase,written_samples,
+                     written_chunks,planned_chunks,recorded_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (beat.preparation,self.pipe.inbox.session,self._scope(),beat.reading_key,turn,
+                     outcome,reason,phase,samples,chunks,len(beat.lines),time.time()))
+            if outcome == 'skipped':
+                self.skipped_units.add(beat.reading_key)
+                self._move_past_failure(beat)
+            else:
+                self._invalidate()
+            return outcome
+
     def demand(self):
         with self.lock:
             self.until = self.clock() + 100
@@ -493,19 +592,67 @@ class ConversationSeries:
                     or self.reading.article.edition.url != beat.article_url or not self.reading_current(self.reading)):
                 self._invalidate()
                 self.reading = None
+                self.feature_audio.clear()
                 return None
             if beat.article_url and beat.article_index != self.read_index:
                 # A prior unit never reached its final encoded chunk.
                 self._invalidate()
                 return None
+            if beat.article_url and beat.reading_key:
+                self._restore_history()
+                if beat.reading_key in self.skipped_units:
+                    self._move_past_failure(beat)
+                    return None
+                if len(beat.lines) > self.settings.max_chunks:
+                    self.reading_failed(beat,'SPEECH_CHUNK_LIMIT')
+                    return None
+                line = self.reading.lines[self.read_index]
+                if line.kind == 'question' and self._question_key(line) in self.heard_questions:
+                    self._advance_duplicate(skip_question=True)
+                    return None
+                text, omitted, _ = self._remaining_facts(line)
+                if not text.strip():
+                    self._advance_duplicate()
+                    return None
+                if omitted != beat.omitted_sentences:
+                    self._invalidate()
+                    return None
             if beat.article_url and beat.clips and isinstance(lead := beat.clips[0], Future):
-                if not lead.done() or lead.cancelled() or lead.exception() is not None:
+                if lead.cancelled():
+                    self._invalidate()
+                    return None
+                if lead.done() and (error := lead.exception()) is not None:
+                    reason = str(error) if isinstance(error,ProviderError) else 'LEAD_RENDER_FAILED'
+                    if reason == 'SERIES_SUPERSEDED':
+                        self._invalidate()
+                        return None
+                    self.reading_failed(beat,reason)
+                    return None
+                if not lead.done():
+                    if not self.head_wait or self.head_wait[0] != beat.preparation:
+                        self.head_wait = (beat.preparation,self.clock())
+                    elif self.clock() - self.head_wait[1] >= 60:
+                        self.reading_failed(beat,'LEAD_PROGRESS_TIMEOUT')
                     return None
             if beat.offer and (not self.pipe.world_topics.current(beat.offer) or
                     (not beat.depth and beat.offer.revision in self.pipe.world_topics.taken)):
                 self._invalidate()
                 return None
             return beat
+
+    def opening_headline(self):
+        """Preview the admitted first clip without claiming or advancing the reading."""
+        with self.lock:
+            if not self.pipe.world_topics.articles:
+                return None
+            beat = self.peek()
+            if beat and beat.current_topic and beat.clips and (beat.article_index == 0 or self.awaiting_first_article):
+                return replace(beat.current_topic, phase='standby', unit=0, sentence=0, focus='')
+
+    def news_writer_opened(self):
+        with self.lock:
+            self.awaiting_first_article = False
+            self.lock.notify()
 
     def claim(self, beat):
         with self.lock:
@@ -522,14 +669,19 @@ class ConversationSeries:
         self.rejected_outline = ('',0)
         self.lock.notify()
 
-    def interrupt(self, *, keep_reading=False):
+    def interrupt(self, *, keep_reading=False, completed_chunks=0):
         with self.lock:
             if keep_reading and self.reading and self.reading_current(self.reading):
-                # Commit only in article_written(). A viewer owns the audio floor;
-                # these validated clips may wait and replay from the sentence start.
+                # Count only complete, encoder-acknowledged chunks. Restart a faded
+                # chunk from its beginning. Commit the article only in article_written().
                 if self.active and self.active.article_url == self.reading.article.edition.url:
                     if self.active.article_index == self.read_index:
-                        self.ready.appendleft(self.active)
+                        beat = self.active
+                        if 0 < completed_chunks < len(beat.lines):
+                            beat = replace(beat, lines=beat.lines[completed_chunks:],
+                                           clips=beat.clips[completed_chunks:],
+                                           aired_prefix=beat.aired_prefix + beat.lines[:completed_chunks])
+                        self.ready.appendleft(beat)
                     self.active = None
                 if self.active is None and all(b.article_url == self.reading.article.edition.url for b in self.ready):
                     self.aired = None
@@ -551,11 +703,60 @@ class ConversationSeries:
                 self.aired, self.active = beat, None
                 if not beat.depth:
                     self.recent.append(beat.topic)
-                continuing = (beat.article_url and self.reading
-                              and self.reading.article.edition.url == beat.article_url
-                              and self.read_index == beat.article_index + 1)
-                self.after = self.clock() if continuing else self.clock() + 1.2
+                self.after = self.clock()
+                # Give the audience a beat. Only autonomous speech observes this
+                # pause. The already reviewed next sentence needs no live generation.
+                check = (getattr(beat, 'article_citation', None) or {}).get('check', '')
+                if check.startswith('ja-news/question/'):
+                    self.after += .65
                 self.lock.notify()
+
+    def news_exhausted(self):
+        """Retry waits and in-flight preparation are not evidence of an empty rundown."""
+        with self.lock:
+            if (self.closed or self.prepared_only or self.measuring_feature or self.ready or self.active
+                    or self.clock() < self.article_backoff or self.pending_research or self.research_article
+                    or self.next_feature and not self.next_feature[1].done()):
+                return False
+            return not self.has_scheduled_topic()
+
+    def has_scheduled_topic(self):
+        """Only count unplayed editorial material that is still eligible for this program."""
+        with self.lock:
+            if self.in_depth() and not self.pipe.world_topics.needs_topics():
+                return False
+            if self.reading and self.reading_current(self.reading):
+                return True
+            if any(self.reading_current(item) for item in self.prepared_readings):
+                return True
+            world = self.pipe.world_topics
+            if not world:
+                return False
+            if any(beat.offer and world.current(beat.offer) for beat in self.ready):
+                return True
+            if self.prepared_only:
+                return False
+            if self.clock() >= self.article_backoff and self._available_articles(world):
+                return True
+            if self._available_signals(world):
+                return True
+            selected = {revision for revision, *_ in self.round_choices if self.held_revisions[revision] < 3}
+            covered = getattr(world,'completed_topics',())
+            return any(o.revision in selected and o.revision not in world.taken and o.topic_key not in covered and world.current(o)
+                       for o in world.snapshot)
+
+    def _available_articles(self, world):
+        if self.in_depth() and not world.needs_topics():
+            return ()
+        from ravora.world_topics import recorded_trend_feature
+        now = world.clock()
+        return tuple(a for a in world.articles if a.expires > now
+                     and a.topic_key not in getattr(world, 'completed_topics', ())
+                     and a.topic_key not in getattr(world, 'finished_briefs', ())
+                     and a.edition.url not in self.finished_articles
+                     and self.held_articles.get(a.edition.url) != a.sentences
+                     and (self.lang != 'ja' or not self.in_depth()
+                          or recorded_trend_feature(a.citation(0), world.opts)))
 
     def article_current(self, url):
         world = self.pipe.world_topics
@@ -566,14 +767,20 @@ class ConversationSeries:
 
     def current_edition(self, article):
         world = self.pipe.world_topics
-        if not world or article.expires <= world.clock():
+        if not world or article.expires <= world.clock() or article.topic_key in getattr(world,'finished_briefs', ()):
             return False
-        return any(a.edition == article.edition and a.sentences == article.sentences
-                   and (article.origin != 'verified' or a.discovery == article.discovery)
+        opts = getattr(world, 'opts', None)
+        if getattr(opts, 'in_depth', False) is True:
+            from ravora.world_topics import recorded_trend_feature
+            if not recorded_trend_feature(article.citation(0), opts):
+                return False
+        return any(a.edition == article.edition and a.sentences == article.sentences and a.source_sections == article.source_sections
+                   and a.source_dates == article.source_dates
+                   and (article.origin != 'verified' or (a.discovery, a.source_revision) == (article.discovery, article.source_revision))
                    and (not getattr(getattr(world,'opts',None),'english_x_features',False) or (
-                        article.x_poll and article.x_ranks and a.x_poll and a.x_ranks
-                        and article.discovery == a.discovery == 'x_us' and article.source_revision == a.source_revision
-                        and article.source_sections == a.source_sections))
+                        article.us_trend_feature and a.us_trend_feature
+                        and (article.discovery == a.discovery or (article.discovery, a.discovery) == ('google_trends', 'x_us'))
+                        and article.source_revision == a.source_revision))
                    and a.expires > world.clock() for a in world.articles)
 
     def reading_current(self, reading):
@@ -582,6 +789,24 @@ class ConversationSeries:
         now = self.pipe.world_topics.clock()
         return all(not line.evidence_expires or now < line.evidence_expires for line in reading.lines)
 
+    @staticmethod
+    def _question_key(line):
+        question = ''.join(re.findall(r'\w+',unicodedata.normalize('NFKC',line.question).casefold()))
+        return (question,line.evidence_sha256)
+
+    def _advance_duplicate(self, *, skip_question=False):
+        self._invalidate()
+        line = self.reading.lines[self.read_index]
+        self.read_index += 1
+        while (skip_question and self.read_index < len(self.reading.lines)
+               and self.reading.lines[self.read_index].check == line.check):
+            self.read_index += 1
+        if self.read_index == len(self.reading.lines):
+            article = self.reading.article
+            self.held_articles[article.edition.url] = article.sentences
+            self.reading = None
+            self.feature_audio.clear()
+
     def article_written(self, beat):
         # Called only after the final full PCM frame of the verbatim unit was written.
         with self.lock:
@@ -589,25 +814,36 @@ class ConversationSeries:
                     or self.reading.article.edition.url != beat.article_url):
                 return
             line = self.reading.lines[self.read_index]
+            if beat.reading_key and line.kind in ('text', 'quote'):
+                _, _, facts = self._remaining_facts(line)
+                self.heard_facts.update(facts)
             if line.check and line.kind in ('discussion','quote'):
                 revision = (line.source,line.check,line.evidence_sha256)
                 self.heard_research.add(revision)
                 self.examined_checks.add(revision)
+            if line.kind == 'discussion' and line.question and line.evidence_sha256:
+                if self.read_index+1 == len(self.reading.lines) or self.reading.lines[self.read_index+1].check != line.check:
+                    self.heard_questions.add(self._question_key(line))
             if line.kind == 'discussion' and (not self.research_history or self.research_history[-1][0]!=line.question):
                 self.research_history.append((line.question,line.text[:120]))
-            if self.english_features() and line.kind == 'discussion':
-                from ravora.article_reading import feature_sentences
+            if self.feature_audio:
                 self.feature_sentences.update(feature_sentences(line.text,self.lang))
-            if self.english_features() and self.read_index + 1 == len(self.reading.lines):
-                self.pipe.world_topics.complete_feature(self.reading.article)
-                self.feature_titles.append(self.reading.article.edition.title)
-                self.feature_audio.clear()
+            self.awaiting_first_article = False
             self.read_index += 1
             if self.read_index == len(self.reading.lines):
+                if getattr(self,'incomplete_reading',None) is self.reading:
+                    self.held_articles[beat.article_url] = self.reading.article.sentences
+                    self.reading = self.incomplete_reading = None
+                    self.feature_audio.clear()
+                    self.lock.notify()
+                    return False
+                if self.feature_audio:
+                    self.feature_titles.append(self.reading.article.edition.title)
+                    self.feature_audio.clear()
                 self.finished_articles.add(beat.article_url)
                 self.pipe.world_topics.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
                 root = self.reading.article
-                if getattr(self,'prepared_only',False) or self.english_features():
+                if self.in_depth() or getattr(self,'prepared_only',False):
                     self.research_article = None
                 elif line.kind=='discussion' and (self.pending_research or any(a.edition.url not in self.finished_articles
                         and a.expires>self.pipe.world_topics.clock() for a in self.pipe.world_topics.articles)):
@@ -635,13 +871,15 @@ class ConversationSeries:
             if (line.kind in ('text', 'quote') and 1 <= line.number <= len(article.sentences)
                     and line.text == article.sentences[line.number - 1]):
                 sentence = line.number
-            return OnAirTopic.from_article(article, line.kind, self.read_index + 1, sentence)
+            return OnAirTopic.from_article(article, line.kind, self.read_index + 1, sentence, check=line.check)
 
     def close(self):
         with self.lock:
             self.closed = True
             self._invalidate()
         self.thread.join(timeout=self.settings.timeout + 2)
+        if self.feature_worker:
+            self.feature_worker.shutdown(wait=True,cancel_futures=True)
         if self.lookahead_pool:
             self.lookahead_pool.shutdown(wait=True)
 
@@ -659,6 +897,8 @@ class ConversationSeries:
                 now = self.clock()
                 last_unit = self.ready[-1] if self.ready else self.active
                 reading_pending = bool(getattr(last_unit, 'article_url', ''))
+                if self.in_depth() and self.feature_audio and self.reading and not self.prepared_only:
+                    self._queue_next_feature()
                 ahead_index = None
                 if reading_pending and self.reading and last_unit.article_url == self.reading.article.edition.url:
                     candidate = last_unit.article_index + 1
@@ -666,7 +906,7 @@ class ConversationSeries:
                         ahead_index = candidate
                 last_line = (reading_pending and self.reading and last_unit.article_url == self.reading.article.edition.url
                              and last_unit.article_index == len(self.reading.lines) - 1)
-                warm_intro = last_line and self.intro_attempt is not self.reading and not self.english_features()
+                warm_intro = last_line and not self.in_depth() and self.intro_attempt is not self.reading
                 awaiting_program = self.prepared_only and not self.reading and not self.prepared_readings
                 if (awaiting_program or (reading_pending and ahead_index is None and not warm_intro) or len(self.ready) >= 3
                         or now < max(backoff,self.after) or now >= self.until):
@@ -681,19 +921,18 @@ class ConversationSeries:
                 if warm_intro:
                     self._warm_next_intro(last_unit.article_url, epoch)
                     continue
-                with self.lock:
-                    failure, self.render_error = self.render_error, None
-                if failure and failure[0] == epoch:
-                    raise failure[1]
                 beat = (self._prepare_reading((),epoch,False,index=ahead_index,stream=True) if ahead_index is not None
                         else self._prepare(parent, epoch, stream_reading=True))
                 if beat.article_url:
                     # Reserve the source order before either voice finishes. peek()
                     # admits only a ready lead; the audible cursor moves in article_written().
                     self._publish_ready(beat, epoch)
+                    if not beat.lines or len(beat.lines) > self.settings.max_chunks:
+                        self.store.finish(beat.preparation,'','held',dict(reason='reading_omitted_before_audio'))
+                        continue
+                    if beat.clips and not isinstance(beat.clips[0],Future):
+                        continue  # The complete feature was already synthesized and measured.
                     for index, text in enumerate(beat.lines):
-                        if not isinstance(beat.clips[index], Future):
-                            continue
                         with self.lock:
                             story = self.reading.article if self.reading else None
                             cached = self.prefetched_intro.pop((story.edition,story.sentences,text),None) if story else None
@@ -732,19 +971,20 @@ class ConversationSeries:
             queued = next((r for r in self.prepared_readings if self.reading_current(r)), None)
             choices = [a for a in world.articles if a.edition.url != current_url and a.edition.url not in self.finished_articles
                        and a.edition.url not in self.held_articles and a.expires > world.clock()]
+        chunk_limit = 3 if self.lookahead_pool else 1
         if queued:
-            article, lines = queued.article, [line.text for line in queued.lines[:2]]
+            article, lines = queued.article, [line.text for line in queued.lines[:chunk_limit]]
         elif choices and not self.prepared_only:
             # Exact content must still match the eventual editorial choice.
             article = next((a for a in choices if a.origin == 'article'), None)
             article = article or next((a for a in choices if a.origin != 'background'), choices[0])
-            lines = ([line.text for line in compose(article, {}).lines[:2]] if article.origin in ('article','background')
-                     else article.sentences[:2])
+            lines = ([line.text for line in compose(article, {}).lines[:chunk_limit]] if article.origin in ('article','background')
+                     else article.sentences[:chunk_limit])
         else:
             return
         parts = [part for line in lines for part in speech_parts(line,self.lang,max_chunks=self.settings.max_chunks)]
         # With one voice, warming synchronously must not delay the next editorial decision.
-        for text in dict.fromkeys(parts[:3 if self.lookahead_pool else 1]):
+        for text in dict.fromkeys(parts[:chunk_limit]):
             future = Future()
             with self.lock:
                 if not self._valid(epoch):
@@ -811,9 +1051,7 @@ class ConversationSeries:
                 pending.set_result(clip)
             else:
                 pending.set_exception(failure)
-                if self.epoch == epoch and beat in self.ready:
-                    self.ready.remove(beat)
-                    self.render_error = (epoch,failure)
+                # The head is resolved at admission or by its active turn, in program order.
             last = all(f.done() for f in beat.clips)
             self.lock.notify()
         if last:
@@ -822,10 +1060,20 @@ class ConversationSeries:
                               dict(reason=type(failure).__name__) if failure else dict(article=beat.article_citation))
 
     def _request(self, turn, purpose, prompt, data, schema, tokens, temperature):
-        return budgeted_inquiry(self.store,self.settings,self.model,turn,purpose,prompt,data,schema,tokens,temperature)
+        world = getattr(self.pipe,'world_topics',None)
+        slot = getattr(getattr(world,'slot',None),'start',None)
+        prewrite_slot = None
+        if self.lang == 'ja' and isinstance(slot,(float,int)) and world.clock() < slot:
+            from datetime import datetime
+            from ravora.japanese_announcements import JST
+            if datetime.fromtimestamp(slot,JST).hour == 19:
+                prewrite_slot = slot
+        return budgeted_inquiry(self.store,self.settings,self.model,turn,purpose,prompt,data,schema,tokens,temperature,
+                                prewrite_slot=prewrite_slot)
 
-    def _render(self,turn,lines,epoch,text_only, *, voice=None):
+    def _render(self,turn,lines,epoch,text_only, *, voice=None, split_on_error=True):
         voice = voice or self.voice
+        operation = 'read_recording' if getattr(voice,'recorded_operation',None) == 'read_recording' else 'synthesize'
         clips = []
         rendered_seconds = 0.0
         if not text_only:
@@ -834,22 +1082,60 @@ class ConversationSeries:
                 for line in lines:
                     if not self._valid(epoch):
                         raise ProviderError('SERIES_SUPERSEDED')
-                    tts_key = self.store.prepare_call(turn,'tts','synthesize',{'characters':len(line)},
+                    tts_key = self.store.prepare_call(turn,'tts',operation,{'characters':len(line)},
                                                   model=voice.voice,mode='local')
                     self.store.call_state(tts_key,'dispatched',attempted=True)
                     try:
                         timing = voice.create(line,path)
                         with wave.open(str(path),'rb') as wav:
                             duration = wav.getnframes()/wav.getframerate()
+                            if self.awaiting_first_article and 0 < duration <= 25:
+                                if wav.getsampwidth() != 2:
+                                    raise ProviderError('SERIES_OPENING_PCM_FORMAT')
+                                import numpy as np
+                                samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
+                                if samples.max(initial=0) < 33 and samples.min(initial=0) > -33:
+                                    raise ProviderError('SERIES_SILENT_OPENING')
                         if not 0 < duration <= 25:
                             raise ProviderError('SERIES_LINE_DURATION')
                         rendered_seconds += duration
                         clips.append((tts_key,timing,path.read_bytes(),None))
                         self.store.call_state(tts_key,'accepted')
-                    except Exception:
-                        self.store.call_state(tts_key,'failed')
-                        raise
+                    except Exception as exc:
+                        code = str(exc) if isinstance(exc, ProviderError) else None
+                        self.store.call_state(tts_key,'failed',code=code)
+                        if (not split_on_error or self.lang != 'ja' or operation != 'synthesize'
+                                or len(line) < 36 or code != 'LOCAL_TTS_HTTP_500'):
+                            raise
+                        clip, duration = self._render_shorter_parts(turn,line,epoch,voice)
+                        clips.append(clip)
+                        rendered_seconds += duration
         return clips,rendered_seconds
+
+    def _render_shorter_parts(self, turn, line, epoch, voice):
+        middle = len(line) // 2
+        pauses = (m.end() for m in re.finditer(r'[、。！？」』）\s]', line)
+                  if len(line) * 2 // 5 <= m.end() <= len(line) * 3 // 5)
+        cut = min(pauses, key=lambda position: abs(position-middle), default=middle)
+        parts, duration = self._render(turn,(line[:cut],line[cut:]),epoch,False,voice=voice,split_on_error=False)
+        if not 0 < duration <= 25:
+            raise ProviderError('SERIES_LINE_DURATION')
+        merged = io.BytesIO()
+        with wave.open(merged,'wb') as out:
+            audio_format = None
+            for _, _, data, _ in parts:
+                with wave.open(io.BytesIO(data),'rb') as wav:
+                    current_format = (wav.getnchannels(),wav.getsampwidth(),wav.getframerate())
+                    if audio_format is None:
+                        audio_format = current_format
+                        out.setparams((*audio_format,0,'NONE','not compressed'))
+                    if current_format != audio_format:
+                        raise ProviderError('SERIES_FEATURE_PCM_FORMAT')
+                    out.writeframesraw(wav.readframes(wav.getnframes()))
+        key, timing, _, _ = parts[0]
+        from ravora.ray_v2_voice import join_plans
+        plan = join_plans([stamp for _,stamp,_,_ in parts])
+        return (key,{**timing,'duration':duration,'mouth_plan':plan},merged.getvalue(),None), duration
 
     def _long_topic(self, turn, epoch, topic, angle, offer, stance, reason, key, parent, text_only):
         if parent:
@@ -884,14 +1170,22 @@ class ConversationSeries:
                     prepared_seconds=seconds,
                     stance=stance,lines=first.lines,clips=tuple(clips),sections=tuple(later))
 
-    def _available_signal(self,world,parent,epoch):
+    def _available_signals(self, world, parent=None):
         with self.lock:
-            pending = {b.offer.revision for b in self.ready if b.offer}
-            if parent and parent.offer:
-                pending.add(parent.offer.revision)
-        return next((o for o in sorted(world.signal_readings.values(),key=lambda o:o.rank)
-                     if o.revision not in pending and o.revision not in world.taken
-                     and world.current(o) and self._valid(epoch)),None)
+            pending = set(world.taken)
+            for beat in (*self.ready, self.active, parent):
+                offer = getattr(beat, 'offer', None)
+                if offer:
+                    pending.add(offer.revision)
+                    if getattr(offer,'members',()):
+                        pending.add(offer.poll_key)
+        return [offer for offer in sorted(world.signal_readings.values(), key=lambda o:o.rank)
+                if offer.revision not in pending and (offer.poll,offer.revision) not in self.oversize_signals and
+                (self.lang != 'ja' or not offer.poll or offer.poll_key not in pending) and world.current(offer)]
+
+    def _available_signal(self,world,parent,epoch):
+        if self._valid(epoch):
+            return next(iter(self._available_signals(world,parent)), None)
 
     def _round_choice(self, world, parent, epoch):
         offers = tuple(o for o in world.snapshot if world.current(o))
@@ -955,17 +1249,64 @@ class ConversationSeries:
             self.round_checks = opening_checks
         with self.lock:
             pending = {b.offer.revision for b in self.ready if b.offer}
+            covered = {b.offer.topic_key for b in self.ready if b.offer}
+            covered.update(getattr(world,'completed_topics',()))
             if parent and parent.offer:
                 pending.add(parent.offer.revision)
+                covered.add(parent.offer.topic_key)
         for revision,stance,reason in self.round_choices:
             if revision not in pending and revision not in world.taken and self.held_revisions[revision]<3:
                 offer = next((o for o in offers if o.revision==revision),None)
-                if offer and self._valid(epoch):
+                if offer and offer.topic_key not in covered and self._valid(epoch):
                     return offer,stance,reason
         return (signal,'signal','') if signal else (None,'','')
 
+    def _signal_digest(self, world, first, epoch, text_only):
+        from datetime import datetime
+        from ravora.twitch_schedule import JST
+        members = [first, *(o for o in self._available_signals(world)
+                            if o.poll == first.poll and o.revision != first.revision)][:3]
+        stamp = datetime.fromtimestamp(first.observed,JST)
+        lead = f'{stamp.hour}時{stamp.minute:02d}分に取得した、Xの日本のトレンドです。'
+        turn = uuid.uuid4().hex
+        self.store.start(turn,'series-preparation:ja','Prepare regional trend digest',usage_session=self.pipe.inbox.session)
+        try:
+            while members:
+                caption = lead + '、'.join('「'+m.label+'」' for m in members)+'。'
+                ranks = '、'.join(f'{m.rank}位' for m in members)
+                close = f'この時刻の順位は、紹介した順に{ranks}です。次の更新でどんな名前が入るでしょうか。ここからは番組の話題に戻ります。'
+                try:
+                    clips, seconds = self._render(turn,(caption,close),epoch,text_only)
+                except ProviderError as exc:
+                    if str(exc) != 'SERIES_LINE_DURATION':
+                        raise
+                else:
+                    duration = estimated_seconds((caption,close),'ja') if text_only else seconds
+                    if duration <= 30:
+                        break
+                members.pop()
+            if not members:
+                with self.lock:
+                    self.oversize_signals.add((first.poll,first.revision))
+                raise ProviderError('SERIES_LINE_DURATION')
+            if not self._valid(epoch) or not all(world.current(m) for m in members):
+                raise ProviderError('SERIES_SUPERSEDED')
+            if clips:
+                key,timing,wav,pcm = clips[0]
+                clips[0] = (key,{**timing,'trend_caption':caption},wav,pcm)
+            digest = replace(first,message_id=first.poll_key,members=tuple(members))
+            self.store.finish(turn,'','text_validated' if text_only else 'prepared',dict(
+                stance='signal',poll=first.poll,observed=first.observed,revisions=[m.revision for m in members]))
+            return SeriesOpening(first.fact.category,'',preparation=turn,offer=digest,stance='signal',
+                                 lines=(lead,close),local_caption=caption,clips=tuple(clips),prepared_seconds=duration)
+        except Exception as exc:
+            self.store.finish(turn,'','held',dict(reason=type(exc).__name__))
+            raise
+
     def _read_signal(self,world,offer,epoch,text_only):
         region = world.opts.x_region
+        if self.lang == 'ja' and region == 'JP' and offer.poll:
+            return self._signal_digest(world, offer, epoch, text_only)
         if self.lang == 'ja':
             location = {'JP':'日本','US':'米国','WORLD':'世界'}.get(region,'世界')
             lead = f'Xの{location}のトレンドから、一つ読みます。'
@@ -1010,35 +1351,178 @@ class ConversationSeries:
             self.store.finish(turn,'','held',dict(revision=offer.revision,stance='signal'))
             raise
 
-    def english_features(self):
-        return getattr(getattr(getattr(self.pipe,'world_topics',None),'opts',None),'english_x_features',False)
-
-    def _english_feature(self, article, turn, epoch):
-        from ravora.article_reading import FEATURE_MAX_SECONDS, measure_feature, speech_parts
-        from ravora.news_followup import Library, feature_credit, feature_paragraphs, feature_sources
+    def _measure_reading(self, article, chapters, turn, epoch, recording=None, *, complete_short=None):
+        from ravora.article_reading import measure_feature
         world = self.pipe.world_topics
-        checks = feature_sources(article,Library(world.get,world.clock))
-        def check_current():
-            if not self._valid(epoch) or not self.current_edition(article):
-                raise ProviderError('SERIES_SUPERSEDED')
-        def ask(*args):
-            check_current()
-            return self._request(turn,*args)
+        with self.lock:
+            heard = self.feature_sentences | world.heard_feature_sentences
+            if self.reading and self.reading.article.topic_key != article.topic_key:
+                for line in self.reading.lines:
+                    heard.update(feature_sentences(line.text,self.lang))
+            elapsed = sum(world.feature_units.get(article.topic_key,{}).values())
         def render(text):
-            check_current()
+            if recording and text in recording:
+                return self._render(turn,(text,),epoch,False,voice=recording)[0][0]
             return self._synthesize_chunk(turn,text,epoch)
-        credit = feature_credit(article)
-        credit_audio = {}
+        from ravora.news_followup import feature_credit
+        credit = feature_credit(article) if not elapsed else None
+        from ravora.article_reading import FEATURE_MAX_SECONDS, speech_parts
+        if not credit:
+            return measure_feature(article,chapters,render,self.settings.max_chunks,heard,elapsed,
+                                   max_seconds=article.planned_minutes*60 or FEATURE_MAX_SECONDS,complete_short=complete_short)
+        chunks = {text:render(text) for text in speech_parts(credit.text,self.lang,max_chunks=self.settings.max_chunks)}
         seconds = 0.
-        for part in speech_parts(credit.text,self.lang,max_chunks=self.settings.max_chunks):
-            clip = render(part)
+        for clip in chunks.values():
             with wave.open(io.BytesIO(clip[2])) as wav:
                 seconds += wav.getnframes()/wav.getframerate()
-            credit_audio[part] = clip
-        chapters = feature_paragraphs(article,checks,ask,tuple(self.feature_titles))
-        reading, audio = measure_feature(article,chapters,render,self.settings.max_chunks,self.feature_sentences,
-                                         max_seconds=FEATURE_MAX_SECONDS-seconds,credit_words=len(credit.text.split()))
-        return replace(reading,lines=(credit,*reading.lines)), {**credit_audio,**audio}
+        reading, audio = measure_feature(article,chapters,render,self.settings.max_chunks,heard,elapsed,
+                                         max_seconds=(article.planned_minutes*60 or FEATURE_MAX_SECONDS)-seconds,credit_words=len(credit.text.split()),complete_short=complete_short)
+        return replace(reading,lines=(credit,*reading.lines)), {**chunks,**audio}
+
+    def _feature(self, article, turn, epoch, *, text_only=False):
+        from ravora.news_followup import Library, feature_sources, feature_paragraphs, reviewed_voice
+        world = self.pipe.world_topics
+        if not self._valid(epoch) or not self.current_edition(article):
+            raise ProviderError('SERIES_SUPERSEDED')
+        planned = (getattr(world,'japanese_program',None) or {}).get(article.topic_key)
+        if planned and planned[0] == article:
+            chapters = planned[1]
+            if text_only:
+                from ravora.article_reading import Reading, FEATURE_MIN_SECONDS
+                lines = tuple(line for chapter in chapters for line in chapter)
+                return Reading(article,lines,brief=estimated_seconds([l.text for l in lines],'ja')<FEATURE_MIN_SECONDS), {}
+            return self._measure_reading(article,chapters,turn,epoch)
+        offers = world.reading_offers(article) if article.origin == 'verified' else ()
+        checks = feature_sources(article,Library(world.get,world.clock),offers)
+        def ask(*args):
+            if not self._valid(epoch) or not self.current_edition(article):
+                raise ProviderError('SERIES_SUPERSEDED')
+            return self._request(turn,*args)
+        with self.lock:
+            previous = list(self.feature_titles)
+            if self.reading and self.reading.article.topic_key != article.topic_key:
+                previous.append(self.reading.article.edition.title)
+        if article.origin == 'wiki_background' and isinstance(getattr(world,'path',None),Path):
+            chapters = feature_paragraphs(article,checks,ask,previous,backgrounds=world.path.with_name('ja-reviewed-backgrounds.sqlite3'))
+        else:
+            desk = getattr(world,'japanese_news_desk',None)
+            chapters = feature_paragraphs(article,checks,ask,previous,news_bank=getattr(desk,'bank',None))
+        if text_only:
+            from ravora.article_reading import Reading, FEATURE_MIN_SECONDS
+            lines=tuple(line for chapter in chapters if chapter for line in chapter)
+            if not lines:raise EditionHeld(article)
+            seconds=estimated_seconds((line.text for line in lines),self.lang)
+            return Reading(article,lines,brief=seconds<FEATURE_MIN_SECONDS),{}
+        # Approved scripts remain available. Their older Kanon recordings use
+        # a different pitch and lack the vowel timings for Ray v2.
+        recording = None if getattr(self.voice,'ray_v2',False) else reviewed_voice(article,checks,self.voice)
+        from ravora.news_followup import complete_english_story
+        complete_short = (lambda parts,missing: complete_english_story(article,checks,parts,missing,ask)) if self.lang=='en' else None
+        return self._measure_reading(article,chapters,turn,epoch,recording,complete_short=complete_short)
+
+    def _queue_next_feature(self):
+        # All audio for the on-air subject is ready. Its voice can prepare a
+        # successor without competing with the audience reply voice.
+        if self.next_feature:
+            article,future = self.next_feature
+            if not future.done() or not future.exception():
+                return
+            if isinstance(future.exception(),EditionHeld):
+                self.held_articles[article.edition.url] = article.sentences
+                self.pipe.world_topics.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
+            elif str(future.exception()) != 'SERIES_SUPERSEDED':
+                return  # The normal admission path handles provider backoff and budget errors.
+            self.next_feature = None
+        world = self.pipe.world_topics
+        current = self.reading.article
+        if len(world.completed_topics) + 1 >= world.opts.slot_topic_goal:
+            return
+        candidate = next((a for a in self._available_articles(world) if a.topic_key != current.topic_key),None)
+        if not candidate or not self._valid(self.epoch):
+            return
+        if not self.feature_worker:
+            self.feature_worker = ThreadPoolExecutor(max_workers=1,thread_name_prefix='ray-next-feature')
+        self.next_feature = candidate,self.feature_worker.submit(self._preflight_feature,candidate,self.epoch)
+
+    def _preflight_feature(self,article,epoch):
+        turn = uuid.uuid4().hex
+        self.store.start(turn,'series-preparation:'+self.lang,'Prepare next feature',usage_session=self.pipe.inbox.session)
+        try:
+            result = self._feature(article,turn,epoch)
+            self.store.finish(turn,'','prepared',dict(article_url=article.edition.url))
+            return result
+        except Exception as exc:
+            self.store.finish(turn,'','held',dict(reason=str(exc) if isinstance(exc,ProviderError) else type(exc).__name__))
+            raise
+
+    def _repeats_news(self, reading):
+        from ravora.japanese_news_desk import event_evidence, repeated_event, report_line
+        world = self.pipe.world_topics
+        previous = getattr(world, 'news_reports', None)
+        if not previous:
+            return False
+        reports = [line.text for line in reading.lines if report_line(line.check)]
+        if not reports:
+            return False
+        event = event_evidence(reading.article.edition.title, reports)
+        for key in world.finished_briefs | world.completed_topics:
+            if key in previous and key != reading.article.topic_key and repeated_event(event_evidence(*previous[key]), event):
+                return True
+        return False
+
+    def _prepare_feature(self, articles, turn, epoch, text_only, pending):
+        from ravora.article_reading import EditionHeld
+
+        selected = pending[0] if pending and pending[0] in articles else articles[0]
+        candidates = (selected,)
+        if self.lang == 'ja':
+            candidates += tuple(article for article in articles if article != selected)
+        failed_voice = None
+        for article in candidates:
+            if self.lang == 'ja' and not self.current_edition(article):
+                continue
+            prefetched = pending is not None and article == pending[0]
+            try:
+                if text_only and article.event_terms and self.lang == 'ja':
+                    result = self._feature(article,turn,epoch,text_only=True)
+                elif prefetched:
+                    result = pending[1].result()
+                else:
+                    result = self._feature(article,turn,epoch)
+                # Recheck prefetched copy here: the predecessor can finish during synthesis.
+                if self.lang == 'ja' and getattr(self.pipe.world_topics, 'news_reports', None) and self._repeats_news(result[0]):
+                    print('JA_NEWS_REPEATED_EVENT_HELD', flush=True)
+                    raise EditionHeld(article)
+            except EditionHeld:
+                if self.lang != 'ja':
+                    raise
+                with self.lock:
+                    self.held_articles[article.edition.url] = article.sentences
+                    world = self.pipe.world_topics
+                    world.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
+            except ProviderError as exc:
+                code = str(exc)
+                if code == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+                    raise EditionHeld(article) from exc
+                if self.lang == 'ja' and code == 'LOCAL_TTS_HTTP_500' and self._valid(epoch) and failed_voice is None:
+                    failed_voice = article
+                    continue
+                if (self.lang != 'ja' or code != 'SERIES_SUPERSEDED' or not self._valid(epoch)
+                        or (not prefetched and self.current_edition(article))):
+                    raise
+            else:
+                if failed_voice is not None and self._valid(epoch):
+                    # A successful successor distinguishes an article failure from
+                    # an unavailable voice. Two errors leave provider backoff in control.
+                    with self.lock:
+                        self.held_articles[failed_voice.edition.url] = failed_voice.sentences
+                        world = self.pipe.world_topics
+                        world.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
+                    print('JA_NEWS_VOICE_ARTICLE_SKIPPED', flush=True)
+                return result
+        if failed_voice is not None:
+            raise ProviderError('LOCAL_TTS_HTTP_500')
+        raise ProviderError('SERIES_NO_CURRENT_ARTICLE')
 
     def _prepare_reading(self, articles, epoch, text_only, *, index=None, stream=False):
         from ravora.article_reading import EditionHeld, plan, speech_parts
@@ -1055,8 +1539,14 @@ class ConversationSeries:
                 bulletins = tuple(a for a in articles if a.origin not in ('article','background'))
                 candidates = originals or (() if bulletins else background)
                 cache = {}
-                if self.english_features():
-                    reading,cache = self._english_feature(articles[0],turn,epoch)
+                if self.in_depth():
+                    with self.lock:
+                        pending,self.next_feature = self.next_feature,None
+                    self.measuring_feature = True
+                    try:
+                        reading,cache = self._prepare_feature(articles,turn,epoch,text_only,pending)
+                    finally:
+                        self.measuring_feature = False
                 elif candidates:
                     reading = plan(candidates[:3],self.lang,interests,lambda *args:self._request(turn,*args))
                 else:
@@ -1067,17 +1557,29 @@ class ConversationSeries:
                         raise ProviderError('SERIES_SUPERSEDED')
                     self.reading, self.read_index = reading, 0
                     self.feature_audio = cache
+            elif self.in_depth() and not self.feature_audio and not (text_only and reading.article.event_terms and self.lang=='ja'):
+                from itertools import groupby
+                chapters = (tuple(lines) for _,lines in groupby(reading.lines,key=lambda line:line.check))
+                reading,cache = self._measure_reading(reading.article,chapters,turn,epoch)
+                with self.lock:
+                    if not self._valid(epoch):
+                        raise ProviderError('SERIES_SUPERSEDED')
+                    self.reading,self.feature_audio = reading,cache
             index = self.read_index if index is None else index
             line = reading.lines[index]
-            parts = speech_parts(line.text,self.lang,max_chunks=self.settings.max_chunks)
-            if len(parts) > self.settings.max_chunks:
+            with self.lock:
+                self._restore_history()
+                speech, omitted, _ = self._remaining_facts(line)
+            unit_key = sha256(json.dumps((reading.article.edition.url,line.source,line.check,line.kind,
+                line.number,line.evidence_sha256,line.text),ensure_ascii=False).encode()).hexdigest()
+            parts = speech_parts(speech,self.lang,max_chunks=self.settings.max_chunks) if speech else ()
+            if unit_key in self.skipped_units:
+                parts = ()
+            if len(parts) > self.settings.max_chunks and not stream:
                 raise ProviderError('SPEECH_CHUNK_LIMIT')
             if self.feature_audio:
-                clips = tuple(self.feature_audio[text] for text in parts)
-                seconds = 0.
-                for clip in clips:
-                    with wave.open(io.BytesIO(clip[2])) as wav:
-                        seconds += wav.getnframes()/wav.getframerate()
+                clips = [self.feature_audio[text] for text in parts]
+                seconds = sum(clip[1].get('duration',0) for clip in clips)
             elif stream:
                 clips, seconds = tuple(Future() for _ in parts), 0.0
             else:
@@ -1085,12 +1587,22 @@ class ConversationSeries:
             url = reading.article.edition.url
             if not self._valid(epoch) or not self.reading_current(reading):
                 raise ProviderError('SERIES_SUPERSEDED')
-            citation = dict(reading.article.citation(line.number), kind=line.kind)
+            citation = dict(reading.article.citation(line.number), kind=line.kind, unit_key=unit_key,
+                            topic_key=reading.article.topic_key)
+            if self.feature_audio:
+                citation['in_depth'] = True
+                if reading.brief:
+                    citation['brief'] = True
+                    citation['brief_end'] = index+1 == len(reading.lines)
+            if line.source_urls:
+                citation['research_urls'] = line.source_urls
             if line.source:
                 citation.update(research_url=line.source, question=line.question, check=line.check,
                                 evidence_sha256=line.evidence_sha256)
-            if line.kind=='quote':
-                citation['quote']=line.text
+            if line.kind=='quote' or omitted:
+                citation['quote'] = speech
+            if omitted:
+                citation['omitted_sentences'] = omitted
             if line.kind == 'clarification':
                 citation['clarification_url'] = next(url for n,url,_ in reading.article.edition.clarifications if n == line.number)
             from ravora.article_reading import OnAirTopic
@@ -1098,15 +1610,19 @@ class ConversationSeries:
             # Public, display-only fields. Neither queued text nor the investigation ledger goes on stage.
             focus = line.question or (citation['quote'] if line.kind == 'reaction' else '')
             topic = OnAirTopic.from_article(reading.article, line.kind, index+1, line.number,
-                                            focus=focus, source_url=line.source or citation.get('clarification_url') or e.url)
+                                            focus=focus, check=line.check, desk_note=line.desk_note,
+                                            source_url=line.source or citation.get('clarification_url') or e.url)
             if not stream or self.feature_audio:
                 self.store.finish(turn,'','text_validated' if text_only else 'prepared',dict(article=citation))
             return SeriesOpening('learning',preparation=turn,lines=parts,clips=tuple(clips),
-                                 prepared_seconds=seconds,article_url=url,article_index=index,article_citation=citation,current_topic=topic)
+                                 prepared_seconds=seconds,article_url=url,article_index=index,article_citation=citation,current_topic=topic,
+                                 reading_key=unit_key,omitted_sentences=omitted)
         except EditionHeld as exc:
             with self.lock:
-                self.held_articles[exc.article.edition.url] = (exc.article.source_sections if exc.article.x_poll
-                                                               else exc.article.sentences)
+                self.held_articles[exc.article.edition.url] = exc.article.sentences
+                if self.reading and self.reading.article == exc.article:
+                    self.reading = None
+                    self.feature_audio.clear()
                 self.pipe.world_topics.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
             self.store.finish(turn,'','held',dict(reason=str(exc),article_url=exc.article.edition.url))
             raise
@@ -1164,6 +1680,12 @@ class ConversationSeries:
     def _prepare(self, parent, epoch, *, text_only=False, stream_reading=False):
         world = self.pipe.world_topics
         with self.lock:
+            if (getattr(world,'japanese_program',None) is not None and not getattr(world,'trend_program',False)
+                    and not self.reading and not self._available_articles(world)):
+                raise ProviderError('SERIES_TOPIC_GOAL_REACHED')
+            if self.in_depth() and not world.needs_topics() and not self.reading:
+                self.prepared_readings.clear()
+                raise ProviderError('SERIES_TOPIC_GOAL_REACHED')
             while not self.reading and self.prepared_readings:
                 candidate = self.prepared_readings.popleft()
                 if self.reading_current(candidate):
@@ -1171,30 +1693,30 @@ class ConversationSeries:
                     self.research_article = None
             if self.prepared_only and not self.reading:
                 raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
-        if self.english_features():
-            if text_only:
-                raise ProviderError('SERIES_FEATURE_REQUIRES_AUDIO')
+        if (self.in_depth() and not self.reading and world.completed_topics and world.signal_readings
+                and getattr(parent,'stance','') != 'signal'):
+            signal = self._available_signal(world,parent,epoch)
+            if signal:
+                try:
+                    return self._read_signal(world,signal,epoch,text_only)
+                except (ProviderError,OSError):
+                    if not self._valid(epoch):
+                        raise
+                    # A missed interlude must not delay the next substantive story.
+                    self.oversize_signals.update((s.poll,s.revision) for s in world.signal_readings.values()
+                                                 if s.poll == signal.poll)
+        if getattr(world,'articles',()) or self.reading or self.research_article or self.pending_research:
+            articles = self._available_articles(world)
             with self.lock:
                 if self.reading and not self.reading_current(self.reading):
                     self.reading = None
                     self.feature_audio.clear()
-            articles = tuple(a for a in world.articles if a.origin == 'x_event' and a.discovery == 'x_us'
-                             and a.x_poll and a.x_ranks and a.expires > world.clock()
-                             and a.topic_key not in world.completed_topics
-                             and self.held_articles.get(a.edition.url) != a.source_sections)
-            if not self.reading and (not articles or len(world.completed_topics) >= world.opts.slot_topic_goal):
-                raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
-            return self._prepare_reading(articles,epoch,text_only,stream=stream_reading)
-        if getattr(world,'articles',()) or self.reading or self.research_article or self.pending_research:
-            articles = tuple(a for a in world.articles if a.expires > world.clock()
-                             and a.edition.url not in self.finished_articles
-                             and self.held_articles.get(a.edition.url) != a.sentences)
-            with self.lock:
-                if self.reading and not self.reading_current(self.reading):
-                    self.reading = None
                 if not self.reading and not self.research_article and not articles and self.pending_research:
                     self.research_article = self.pending_research.popleft()
                 research = self.research_article
+                if (research and articles and not self.reading and getattr(world,'needs_topics',lambda:False)()):
+                    self.pending_research.append(research)
+                    self.research_article = research = None
             if self.clock() >= self.article_backoff:
                 try:
                     if not self.reading and research:
@@ -1205,12 +1727,23 @@ class ConversationSeries:
                                     self.research_article = None
                     if self.reading or articles:
                         return self._prepare_reading(articles,epoch,text_only,stream=stream_reading)
+                except EditionHeld:
+                    if self.in_depth():
+                        raise
+                    self.article_backoff = self.clock() + 30
                 except (ProviderError, OSError) as exc:
                     if not self._valid(epoch):
                         raise
                     self.article_backoff = self.clock() + (300 if 'LIMIT' in str(exc) else 30)
             if self.prepared_only:
                 raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
+        if self.awaiting_first_article:
+            raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
+        if self.in_depth() and world.needs_topics():
+            signal = self._available_signal(world,parent,epoch) if world.signal_readings else None
+            if signal:
+                return self._read_signal(world,signal,epoch,text_only)
+            raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
         if not getattr(world,'signal_readings',None):
             return self._prepare_beat(parent,epoch,text_only=text_only)
         if self.clock() >= self.round_budget_retry_at:
