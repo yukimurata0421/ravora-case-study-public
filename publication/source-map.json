@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v2 news desk, article preparation, separate desk notes, chat handoff, speech and layered avatar preview.",
+  "source_state": "Ray v2 studio with source-backed Japanese news editing, rejected paragraph revision, playback and speech coverage checks.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -15,7 +15,7 @@
     "model weights",
     "host-specific installed units and production service controls"
   ],
-  "updated_at_jst": "2026-12-12T14:10:42+09:00",
+  "updated_at_jst": "2026-12-14T06:31:05+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -57,8 +57,8 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "54c2300f000038c8fb06072293001fd7f23c40fb59597f64edf385abec513510",
-      "note": "Public documentation, dependency metadata or preserved validation record."
+      "sha256": "32f65bfb117739e1556afab0f05f34f55d4f05b712040a6bfb6439426bce4e52",
+      "note": "Public case study and link to the editorial replay."
     },
     {
       "path": "avatar/README.md",
@@ -250,6 +250,13 @@
       "kind": "generated",
       "source": "case-study",
       "note": "Portable documentation, fixture, or package validation."
+    },
+    {
+      "path": "docs/japanese-news-editing.md",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "cafe5434fab32a1755b6c5b41079c5f98c53bb2baded1d0cdcb11b71daf59674",
+      "note": "Japanese news editing, offline examples and aggregate replay observations."
     },
     {
       "path": "docs/live-evaluation-20261117.md",
@@ -578,8 +585,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e1c2743154681ee9199b900215ef18184920fd0dd9a17b75894439b4997b6ab9",
-      "note": "Public documentation, dependency metadata or preserved validation record."
+      "sha256": "c392853fa57d0638d8b42afa91c614003a463395e7db4b73b54ae1df4db43857",
+      "note": "Public scope and editorial checks."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -802,6 +809,13 @@
       "note": "Public documentation, dependency metadata or preserved validation record."
     },
     {
+      "path": "publication/history/2026-12-12-ray-desk-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "3d58492d2afd9ece3ca6a4cbff69722c88e75d58810f6baa25281dd18469648e",
+      "note": "Previous local validation for the Ray v2 news desk."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -837,6 +851,14 @@
       "source_sha256": "59549167bb3e1cc7148549c19cff98d5dcb9233c615da4c95d96498586b68a95",
       "sha256": "59549167bb3e1cc7148549c19cff98d5dcb9233c615da4c95d96498586b68a95",
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "scripts/check_ja_slot_ready.py",
+      "kind": "adapted",
+      "source": "scripts/check_ja_slot_ready.py",
+      "source_sha256": "6167b80a36c841ee8ec6945c39b2f8f96c154e3ffafbcd2ce62402e53e814c3a",
+      "sha256": "485751775cdf5964c25da14840948abff17e0cdbefe873ed94ee4b94fe039fc9",
+      "note": "Portable local news preparation and timing checks without host service controls."
     },
     {
       "path": "scripts/collect_ray_public.py",
@@ -917,9 +939,9 @@
       "path": "scripts/prepare_japanese_news.py",
       "kind": "adapted",
       "source": "scripts/prepare_japanese_news.py",
-      "source_sha256": "9eefbd7a8b92aaf018834ab7f3e8310728d7d4fb47a97b099701b609fb6c9743",
-      "sha256": "5c226b91fea6fd7b66469d0d6b7f948633ac5becee66717c4da48faaefd2a6c0",
-      "note": "Portable news preparation with local diagnostics and no notification endpoint."
+      "source_sha256": "cafa6f3f5f210a454c27785bb96664ceced788a01284cd08f0782e275d2976ac",
+      "sha256": "6e1dc1c730fbd87713a18c680181aa2ffc3c46f2c0b3b93c9c59ad8d62576d7d",
+      "note": "Portable local news preparation and timing checks without host service controls."
     },
     {
       "path": "scripts/ray-studio-console.sh",
@@ -1013,9 +1035,9 @@
       "path": "src/ravora/article_reading.py",
       "kind": "adapted",
       "source": "src/ravora/article_reading.py",
-      "source_sha256": "af6f4c8c39dd90cda782eb0ae4528b90ea8eefa6649ea06d47d6c8251d8b062a",
-      "sha256": "23fdafccbcbd4eb34048288e10bbe5b186bb7010db03eb529e874c6ab9d8b830",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "4c4912c0458b5e3a6634caa617001e316f20d61230a9ff35647ed625a642c5d2",
+      "sha256": "74c2484e5ed0c39ef25e52afd7d961ad8eb850c41076abc853e0aa2e44406db0",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
     },
     {
       "path": "src/ravora/budget_status.py",
@@ -1092,9 +1114,9 @@
       "path": "src/ravora/conversation_series.py",
       "kind": "adapted",
       "source": "src/ravora/conversation_series.py",
-      "source_sha256": "fd7737477e5f40b0b3a76932bf58abca1788bc85a1dcda48cebe15419fdd3f18",
-      "sha256": "f6e7d504e18519270058ca57e8c347319724b923d14e6aa528cb755090a543b2",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "a6db2c28f4a5e4416d959dc72961f052d5ead740af6e27b0c574ad3d2fba1147",
+      "sha256": "af819922f76326b5d5faba5ef1bfe3bf5895db3d4296b9310194cf8eba2d0b4b",
+      "note": "Integrate prepared stories, airtime and playback with the public studio."
     },
     {
       "path": "src/ravora/culture_evidence.py",
@@ -1300,17 +1322,65 @@
       "path": "src/ravora/japanese_news_bank.py",
       "kind": "copied",
       "source": "src/ravora/japanese_news_bank.py",
-      "source_sha256": "b9ed16d69d45f93ee9855da97a3c56d341e06ee843174315dfe30dd3826bb02a",
-      "sha256": "b9ed16d69d45f93ee9855da97a3c56d341e06ee843174315dfe30dd3826bb02a",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "a39be837813deda76a76a88394ffa88f529426fab9f2be540033279a241a9735",
+      "sha256": "a39be837813deda76a76a88394ffa88f529426fab9f2be540033279a241a9735",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
     },
     {
       "path": "src/ravora/japanese_news_desk.py",
       "kind": "adapted",
       "source": "src/ravora/japanese_news_desk.py",
-      "source_sha256": "e5288e9f2bf660b8c40cec1237a864c756cbddcafe4c61650e34b2fbffe727f1",
-      "sha256": "94be7e978b215bd182a0f25e33671bb28539956e4a90a01b0b744062627dd599",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "39b22993c1384cf0ccb96c12388c299d392f4077deca6e30b0bca16d68a34a34",
+      "sha256": "a81ec35db29c6854599dab411961ba11250a42e50efa90117ecbc8fdf4b54a6b",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_edit.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_edit.py",
+      "source_sha256": "212285066daeb7839daf773c9b62369754d6961fd838b97d9282ba191c6639a1",
+      "sha256": "212285066daeb7839daf773c9b62369754d6961fd838b97d9282ba191c6639a1",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_evidence.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_evidence.py",
+      "source_sha256": "92a6ea3cb5270cfe16a12d8d8569ef46562c0401205c82bbe0d95e70196af97b",
+      "sha256": "92a6ea3cb5270cfe16a12d8d8569ef46562c0401205c82bbe0d95e70196af97b",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_perspectives.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_perspectives.py",
+      "source_sha256": "4624a87bef203a0a763d6c62033bf95954fc5445d68ba857773af01389171c95",
+      "sha256": "4624a87bef203a0a763d6c62033bf95954fc5445d68ba857773af01389171c95",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_quality.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_quality.py",
+      "source_sha256": "f75aeee2c6ce4bc40f925d0253ea5c6c092227ca0e485b87085e182c24be5310",
+      "sha256": "f75aeee2c6ce4bc40f925d0253ea5c6c092227ca0e485b87085e182c24be5310",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_radio.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_radio.py",
+      "source_sha256": "39d99132b90a445e72c8351f482800052067f6828f869061ee6b5bf66b163ee9",
+      "sha256": "39d99132b90a445e72c8351f482800052067f6828f869061ee6b5bf66b163ee9",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
+    },
+    {
+      "path": "src/ravora/japanese_news_rewrite.py",
+      "kind": "copied",
+      "source": "src/ravora/japanese_news_rewrite.py",
+      "source_sha256": "7a3197eb2ad1898942460442d28d7875bf19b09555a721b5e53d5e7c6a3233c8",
+      "sha256": "7a3197eb2ad1898942460442d28d7875bf19b09555a721b5e53d5e7c6a3233c8",
+      "note": "Source checks, editorial review and reuse of approved Japanese news."
     },
     {
       "path": "src/ravora/japanese_perspective.py",
@@ -1452,9 +1522,9 @@
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "803d79b7fdb3b51d2045dac06058b6e74a76e0818fdd84975901bbe6b5e617b9",
-      "sha256": "7cc06a9d256998ce91c63d0af44721d576f99167fbe32390390047d97295b814",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "c0aeedace476184b360cffb10e6b1c07ad581c5603eee5ee84cf602d8910da66",
+      "sha256": "36be9baf9fa253704fc08a5fb27789fafd79e93aa709e18ca936fe7a22fde014",
+      "note": "Integrate prepared stories, airtime and playback with the public studio."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -2016,11 +2086,11 @@
     },
     {
       "path": "src/ravora/ray_emotion.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_emotion.py",
-      "source_sha256": "f1f6bde2a2e1fd1e78a681134a0ccf0cb5a0c189904ad82043537b10552b120c",
-      "sha256": "f1f6bde2a2e1fd1e78a681134a0ccf0cb5a0c189904ad82043537b10552b120c",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "82c91d257136d37e3736540a50a5aeec0bae1ce6fa21d516610b23b9077235b9",
+      "sha256": "cbfaee469ea0762272e6d1cfc97494d645eaa5503c5bac6cf2233377ce007da0",
+      "note": "Integrate prepared stories, airtime and playback with the public studio."
     },
     {
       "path": "src/ravora/ray_memory.py",
@@ -2095,11 +2165,11 @@
     },
     {
       "path": "src/ravora/ray_v2_voice.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_v2_voice.py",
       "source_sha256": "bb712b9310b9e440094a1ac3dde98953c2ec796dc0e305e4edd953478a5d05a5",
-      "sha256": "bb712b9310b9e440094a1ac3dde98953c2ec796dc0e305e4edd953478a5d05a5",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "sha256": "f7948dc446777af173569456a00ee441167c60747a23d443e310352a0b717b0b",
+      "note": "Load the media dependency only when processing audio so timing lookup also works without media extras."
     },
     {
       "path": "src/ravora/relationship_demo.py",
@@ -2239,9 +2309,9 @@
       "path": "src/ravora/studio_observations.py",
       "kind": "adapted",
       "source": "src/ravora/studio_observations.py",
-      "source_sha256": "c0c678e305d0c5fe43c8d2b942975d042c6839cb8f6bd86fe133590a931f66be",
-      "sha256": "a9e8f2b92ac55800120b7b2eaf7c478a34edcd7318badbbefb4b0c41c9ca95fe",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "35690c1a686fa7eeea7bcb3fdb31318ade10e90df1616fc4831222503f156bf4",
+      "sha256": "9a5750b5431d705801ae1cc68b7f3b693150ed7324ff78aeeacdc90ef6b2e59b",
+      "note": "Bounded retries when the program observation database is busy."
     },
     {
       "path": "src/ravora/studio_operator.py",
@@ -3030,9 +3100,9 @@
       "path": "src/ravora/world_topics.py",
       "kind": "adapted",
       "source": "src/ravora/world_topics.py",
-      "source_sha256": "b3865e8d14bf1ec712c6533f161efb03ac337711d75e7c64025cd04010212d39",
-      "sha256": "2e769f1c08c7a9cd996cbd368027fb3870b95732ca373067097adc5a1d2bc08b",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "9f5fa4e350616f16bb84cf3b2e8ef103e2e8a31cf9f1f3aa7b15fe4a1b084339",
+      "sha256": "08168192602f7f66e0cc2deb853f203f377a08898b657fed6a3ec5739fc90538",
+      "note": "Integrate prepared stories, airtime and playback with the public studio."
     },
     {
       "path": "src/ravora/youtube.py",
@@ -3307,9 +3377,9 @@
       "path": "tests/test_japanese_news_bank.py",
       "kind": "adapted",
       "source": "tests/test_japanese_news_bank.py",
-      "source_sha256": "bc108c0da2c15352c9378045e2d0aa3836c1ecf3947e6a7c6ad65f672b66648e",
-      "sha256": "1c8e2eec7c852149807a8c42de430a80452fd59d34ea08db6562a326caa04f90",
-      "note": "Offline regression coverage for the portable studio."
+      "source_sha256": "7899c78e28046a39141907b718b867bec102b54a3b97147290ddfe0d98eafe63",
+      "sha256": "2a7cd2d24538194f1568c88f47113a80cf63dc8decadc68d0d24400a50059e45",
+      "note": "Checks for Japanese news editing and local playback."
     },
     {
       "path": "tests/test_japanese_news_desk.py",
@@ -3318,6 +3388,54 @@
       "source_sha256": "174152b3a50b9f9053667bca1499e0806b79d9f7f24567e46cef1baf3ad4488b",
       "sha256": "174152b3a50b9f9053667bca1499e0806b79d9f7f24567e46cef1baf3ad4488b",
       "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_japanese_news_edit.py",
+      "kind": "adapted",
+      "source": "tests/test_japanese_news_edit.py",
+      "source_sha256": "f721f41f4ec392f9c8ba9945761a399bcf9fdc7525903b5e3d394c62ec8c7403",
+      "sha256": "1ce37367ffeff222e2598f3ae83a84761e94deac59d84a9e716965e593e1f45a",
+      "note": "Checks for Japanese news editing and local playback."
+    },
+    {
+      "path": "tests/test_japanese_news_evidence.py",
+      "kind": "adapted",
+      "source": "tests/test_japanese_news_evidence.py",
+      "source_sha256": "a87a5ada077c53d663f02c845af84544a8fb4ed5ad390c7c25036b837e82e086",
+      "sha256": "b70ca370f75b3af8768275272156f1a1311f4e9d5a0114294c3c1bf3466fd41e",
+      "note": "Checks for Japanese news editing and local playback."
+    },
+    {
+      "path": "tests/test_japanese_news_perspectives.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_news_perspectives.py",
+      "source_sha256": "fb91db431035001229a9bca02371f66f1f14ec12c7339b4dfa1fa4b9997457f0",
+      "sha256": "fb91db431035001229a9bca02371f66f1f14ec12c7339b4dfa1fa4b9997457f0",
+      "note": "Checks for Japanese news editing and local playback."
+    },
+    {
+      "path": "tests/test_japanese_news_quality.py",
+      "kind": "adapted",
+      "source": "tests/test_japanese_news_quality.py",
+      "source_sha256": "398779e73a00b7c95ba2e085ecafd7430d4ed236b737e6520bada567af159993",
+      "sha256": "40359cfe857b37537bcf5d849e720fc7c8641a391139f6a7713d59934bb34fce",
+      "note": "Checks for Japanese news editing and local playback."
+    },
+    {
+      "path": "tests/test_japanese_news_radio.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_news_radio.py",
+      "source_sha256": "a5dd52fbb775b6117b4d0eecd1e1d6ed130119a4d8867eba9dd2771e53fea15b",
+      "sha256": "a5dd52fbb775b6117b4d0eecd1e1d6ed130119a4d8867eba9dd2771e53fea15b",
+      "note": "Checks for Japanese news editing and local playback."
+    },
+    {
+      "path": "tests/test_japanese_news_rewrite.py",
+      "kind": "copied",
+      "source": "tests/test_japanese_news_rewrite.py",
+      "source_sha256": "c350b40d9f8fbaf42bbfa2c0ce8d4efe7ac51d24a4bff397f34a529d141a6e32",
+      "sha256": "c350b40d9f8fbaf42bbfa2c0ce8d4efe7ac51d24a4bff397f34a529d141a6e32",
+      "note": "Checks for Japanese news editing and local playback."
     },
     {
       "path": "tests/test_japanese_primary.py",
@@ -3418,9 +3536,9 @@
       "path": "tests/test_on_air_thread.py",
       "kind": "adapted",
       "source": "tests/test_on_air_thread.py",
-      "source_sha256": "7b74ede6023c825d954048e27211a8e1fa4fd1b06949d666001d4aa2e484e39e",
-      "sha256": "8582168f496c01d389b14a2c655f374516775ebcc6a8c5e0222b96a39d13c619",
-      "note": "Offline regression coverage for the portable studio."
+      "source_sha256": "191d486bc264aaf0f004ee1f2ee3ee01864357e5d39283a5f24ea6b7d9934eb2",
+      "sha256": "f1238c93ce3f8a7ea5fedc09044a6c22951b36a666768fd86a660820c17f95fa",
+      "note": "Checks for Japanese news editing and local playback."
     },
     {
       "path": "tests/test_persona.py",
@@ -3575,9 +3693,9 @@
       "path": "tests/test_studio_observations.py",
       "kind": "adapted",
       "source": "tests/test_studio_observations.py",
-      "source_sha256": "a4a74aae1510ffec1fae9e3ea0614bb187bbc74bd1a586d98b2ed8d9c41ffb51",
-      "sha256": "bc1e2a4450543c19f881434a4f563f54c0bc04c84e3879e8da81c97f0711feb1",
-      "note": "Portable coverage for per-broadcast observations, reply denominators and audience authentication failures."
+      "source_sha256": "b385b098fd38331c381d0f55bf6bab909c62619c426b6f3520e918ae59f16216",
+      "sha256": "ebeefbe740419342c11b308e4a47aec4d221018f1bdfeaef8f15be171d116406",
+      "note": "Bounded retries when the program observation database is busy."
     },
     {
       "path": "tests/test_studio_operator.py",

@@ -22,6 +22,18 @@ class ObservationTests(unittest.TestCase):
         inbox = CommentInbox(self.store, scope='cloud')
         return inbox, StudioObservations(inbox, 'twitch', True, 'twitch', identity, sample_rate=48000, fps=30)
 
+    def test_timing_worker_waits_out_a_short_write_lock_without_duplicate_events(self):
+        inbox, obs = self.session()
+        with self.store.connect() as db:
+            db.execute('BEGIN IMMEDIATE')
+            obs.provider_event('live')
+            time.sleep(.19)
+        obs.close(0, 'stopped')
+        self.assertEqual((obs.failed, obs.dropped), (0, 0))
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT status FROM studio_provider_events WHERE session=?',
+                                        (inbox.session,)).fetchall(), [('live',)])
+
     def test_helix_last_success_and_consecutive_auth_errors_are_independent_of_end_state(self):
         from ravora.studio_report import audience_health
         rows = [{'observed':i,'status':status} for i,status in enumerate(('http_401','live','http_401','http_401'))]

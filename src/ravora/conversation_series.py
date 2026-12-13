@@ -449,6 +449,8 @@ class ConversationSeries:
         self.feature_worker = None
         self.next_feature = None
         self.feature_titles = []
+        self.delivery_history = deque(maxlen=20)
+        self.news_airtime = None
         self.feature_sentences = set()
         self.prepared_readings = deque()
         self.prepared_reading_ids = set()
@@ -701,6 +703,8 @@ class ConversationSeries:
         with self.lock:
             if self.active is beat and beat is not None:
                 self.aired, self.active = beat, None
+                if self.lang == 'ja' and beat.article_url:
+                    self.delivery_history.append(''.join(beat.aired_prefix + beat.lines))
                 if not beat.depth:
                     self.recent.append(beat.topic)
                 self.after = self.clock()
@@ -750,13 +754,15 @@ class ConversationSeries:
             return ()
         from ravora.world_topics import recorded_trend_feature
         now = world.clock()
-        return tuple(a for a in world.articles if a.expires > now
+        candidates = tuple(a for a in world.articles if a.expires > now
                      and a.topic_key not in getattr(world, 'completed_topics', ())
                      and a.topic_key not in getattr(world, 'finished_briefs', ())
                      and a.edition.url not in self.finished_articles
                      and self.held_articles.get(a.edition.url) != a.sentences
                      and (self.lang != 'ja' or not self.in_depth()
                           or recorded_trend_feature(a.citation(0), world.opts)))
+        mix = getattr(self, 'news_airtime', None)
+        return mix.order(candidates) if mix else candidates
 
     def article_current(self, url):
         world = self.pipe.world_topics
@@ -807,13 +813,18 @@ class ConversationSeries:
             self.reading = None
             self.feature_audio.clear()
 
-    def article_written(self, beat):
+    def article_written(self, beat, *, seconds=0):
         # Called only after the final full PCM frame of the verbatim unit was written.
         with self.lock:
             if (self.active is not beat or not self.reading or self.read_index != beat.article_index
                     or self.reading.article.edition.url != beat.article_url):
                 return
             line = self.reading.lines[self.read_index]
+            if (seconds > 0 and self.lang == 'ja' and self.reading.article.discovery == 'yahoo_jp_news'):
+                from ravora.japanese_news_radio import AirTime
+                if not getattr(self, 'news_airtime', None):
+                    self.news_airtime = AirTime()
+                self.news_airtime.add(self.reading.article, seconds)
             if beat.reading_key and line.kind in ('text', 'quote'):
                 _, _, facts = self._remaining_facts(line)
                 self.heard_facts.update(facts)
@@ -1407,6 +1418,13 @@ class ConversationSeries:
         else:
             desk = getattr(world,'japanese_news_desk',None)
             chapters = feature_paragraphs(article,checks,ask,previous,news_bank=getattr(desk,'bank',None))
+        if self.lang == 'ja' and article.discovery == 'yahoo_jp_news':
+            from ravora.japanese_news_edit import varied_delivery
+            with self.lock:
+                recent = list(self.delivery_history)
+                if self.reading and self.reading.article != article:
+                    recent.extend(line.text for line in self.reading.lines[self.read_index:])
+            chapters = varied_delivery(chapters, recent)
         if text_only:
             from ravora.article_reading import Reading, FEATURE_MIN_SECONDS
             lines=tuple(line for chapter in chapters if chapter for line in chapter)
@@ -1455,7 +1473,7 @@ class ConversationSeries:
             self.store.finish(turn,'','held',dict(reason=str(exc) if isinstance(exc,ProviderError) else type(exc).__name__))
             raise
 
-    def _repeats_news(self, reading):
+    def _repeats_news(self, reading, *, followups=None):
         from ravora.japanese_news_desk import event_evidence, repeated_event, report_line
         world = self.pipe.world_topics
         previous = getattr(world, 'news_reports', None)
@@ -1467,8 +1485,45 @@ class ConversationSeries:
         event = event_evidence(reading.article.edition.title, reports)
         for key in world.finished_briefs | world.completed_topics:
             if key in previous and key != reading.article.topic_key and repeated_event(event_evidence(*previous[key]), event):
+                if followups is not None:
+                    old = ''.join(previous[key][1])
+                    # 発表予定から確定へ進んだ、単独で意味が通る報道だけを続報にする。
+                    for planned, confirmed in (
+                            (r'被害届.{0,6}(方向|予定|検討)', r'被害届を(?:出した|提出した)'),
+                            (r'開催.{0,5}(検討|予定)', r'開催を(?:決定した|正式に発表した)'),
+                            (r'出場.{0,5}(検討|予定)', r'出場を(?:決定した|正式に発表した)')):
+                        if not re.search(planned, old) or re.search(confirmed, old):
+                            continue
+                        for line in reading.lines:
+                            if (report_line(line.check) and re.search(confirmed, line.text)
+                                    and any(source == line.source and re.search(confirmed, body)
+                                            for _, body, source, _ in reading.article.source_sections)
+                                    and not re.search('かどうか|可能性|かもしれ|との噂|なら|仮に|[？?]',line.text)
+                                    and re.match(r'[^、。]{2,20}(?:は|が)',line.text)):
+                                followups.append(line)
+                                break
+                        if followups:
+                            break
                 return True
         return False
+
+    def _followup_reading(self, reading, report, turn, epoch, text_only):
+        from ravora.article_reading import speech_parts, safe_text
+        # 主体、媒体、進展が揃わないときは前の話を再放送しない。
+        publisher = next((p for _,_,url,p in reading.article.source_sections if url == report.source), '')
+        subject = next((q for q in re.findall(r'「([^」]{3,16})」', reading.article.edition.title)
+                        if safe_text(q)), '')
+        if not publisher or not subject:
+            return None
+        text = f'さっきの「{subject}」の件、{publisher}によると、{report.text}'
+        if not safe_text(text) or len(text)>140:
+            return None
+        parts = speech_parts(text, 'ja', max_chunks=self.settings.max_chunks)
+        if not parts or len(parts)>self.settings.max_chunks:
+            return None
+        clips, _ = self._render(turn, parts, epoch, text_only)
+        line = replace(report, text=text, check='ja-news/report/update', desk_note='')
+        return replace(reading, lines=(line,), brief=True), dict(zip(parts, clips))
 
     def _prepare_feature(self, articles, turn, epoch, text_only, pending):
         from ravora.article_reading import EditionHeld
@@ -1490,7 +1545,13 @@ class ConversationSeries:
                 else:
                     result = self._feature(article,turn,epoch)
                 # Recheck prefetched copy here: the predecessor can finish during synthesis.
-                if self.lang == 'ja' and getattr(self.pipe.world_topics, 'news_reports', None) and self._repeats_news(result[0]):
+                followups = []
+                if (self.lang == 'ja' and getattr(self.pipe.world_topics, 'news_reports', None)
+                        and self._repeats_news(result[0], followups=followups)):
+                    if followups:
+                        update = self._followup_reading(result[0], followups[0], turn, epoch, text_only)
+                        if update:
+                            return update
                     print('JA_NEWS_REPEATED_EVENT_HELD', flush=True)
                     raise EditionHeld(article)
             except EditionHeld:
@@ -1734,7 +1795,10 @@ class ConversationSeries:
                 except (ProviderError, OSError) as exc:
                     if not self._valid(epoch):
                         raise
-                    self.article_backoff = self.clock() + (300 if 'LIMIT' in str(exc) else 30)
+                    if self.lang == 'ja' and str(exc) == 'SERIES_NO_CURRENT_ARTICLE':
+                        self.article_backoff = self.clock() + 1
+                    else:
+                        self.article_backoff = self.clock() + (300 if 'LIMIT' in str(exc) else 30)
             if self.prepared_only:
                 raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
         if self.awaiting_first_article:

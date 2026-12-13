@@ -771,8 +771,12 @@ def feature_sentences(text, language='ja'):
             start = boundary.end()
         sentences.append(normalized[start:].strip())
         return [''.join(s.casefold().split()) for s in sentences if s]
+    normalized = unicodedata.normalize('NFKC', text)
+    # Repeated punctuation in a credited outlet (e.g. アニメ！アニメ！) is part of
+    # the name. It must not invalidate the whole first chapter as duplicate facts.
+    normalized = re.sub(r'^([^。!?]{1,16})!\1!(?=の報道|によると|によれば|では)', r'\1\1', normalized)
     return [''.join(sentence.casefold().split())
-            for sentence in re.split(r'(?<=[。!?])',unicodedata.normalize('NFKC',text)) if sentence.strip()]
+            for sentence in re.split(r'(?<=[。!?])',normalized) if sentence.strip()]
 
 
 def feature_balance_ok(lines, credit_words=0):
@@ -867,9 +871,11 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
         if story:
             raise EditionHeld(article)
     if article.discovery == 'yahoo_jp_news' and article.edition.language == 'ja':
+        bulletin = bool(lines) and all(l.check == 'ja-news/report/trend' or (
+            l.check.startswith('ja-news/report/') and l.check.endswith('/bulletin')) for l in lines)
         if not (any(line.check.startswith('ja-news/report/') and line.check != 'ja-news/report/trend' for line in lines)
-                and any(line.check.startswith('ja-news/view/') and not line.check.startswith('ja-news/view/answer-')
-                        for line in lines)):
+                and (bulletin or any(line.check.startswith('ja-news/view/') and not line.check.startswith('ja-news/view/answer-')
+                                     for line in lines))):
             raise EditionHeld(article)
         # A trimmed or repeated paragraph must not leave half an exchange.
         def exchange(line):
@@ -877,6 +883,8 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
                 re.fullmatch(r'ja-news/question/[0-9]+', line.check))
         if sum(exchange(line) for line in lines) == 1:
             lines = [line for line in lines if not exchange(line)]
+        from ravora.japanese_news_quality import check_reports
+        check_reports(article, lines)
         allow_brief = True
     brief = allow_brief and seconds < FEATURE_MIN_SECONDS
     if not lines or not (brief or FEATURE_MIN_SECONDS <= seconds <= max_seconds) or not feature_balance_ok(lines,credit_words):

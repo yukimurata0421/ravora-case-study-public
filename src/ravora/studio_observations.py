@@ -45,13 +45,22 @@ class StudioObservations:
 
     def _write(self):
         while (event := self.events.get()) is not None:
-            try:
-                with self.store.connect() as db:
-                    db.execute('PRAGMA busy_timeout=100')
-                    db.execute(*event)
-            except sqlite3.Error:
-                self.failed += 1
-                logging.getLogger(__name__).warning('STUDIO_TIMING_WRITE_FAILED')
+            # 競合時のみ待つ。順番を保ち、結果が不明な書き込みを再送しない。
+            for timeout in (100, 250, 500):
+                try:
+                    with self.store.connect() as db:
+                        db.execute(f'PRAGMA busy_timeout={timeout}')
+                        db.execute(*event)
+                    break
+                except sqlite3.Error as exc:
+                    code = getattr(exc, 'sqlite_errorcode', 0) or 0
+                    if code & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED) and timeout < 500:
+                        time.sleep(.02)
+                        continue
+                    self.failed += 1
+                    logging.getLogger(__name__).warning('STUDIO_TIMING_WRITE_FAILED code=%d operation=%s',
+                                                        code, event[0].split()[0])
+                    break
 
     def speech_policy(self, frame, version):
         with self.store.connect() as db:

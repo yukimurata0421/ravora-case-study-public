@@ -159,14 +159,44 @@ def chapter_writer(skip=(), same=-1):
     calls = []
     def ask(purpose, prompt, data, schema, tokens, temperature):
         calls.append(purpose)
+        if purpose == 'ja_deep_sequence':
+            return dict(omit=[])
+        if purpose == 'ja_deep_plan':
+            keys = [key for doc in data['sources'] for key in doc['excerpts']]
+            plan = {name: [] for name in schema['properties']}
+            for role, key in zip(('what','ray','background','impact','views'), keys):
+                plan[role].append(key)
+            return plan
         if purpose == 'ja_deep_write':
             name = data['chapter']
             if name in skip:
                 return dict(recap='', lines=[])
             kind = 'view' if name == 'ray' else 'report'
+            if 'recapは空文字' in prompt:
+                # 新しい特集は各章に割り当てられた原文だけを引用できる。
+                anchors = [(doc['id'], key) for doc in data['sources'] for key in doc['excerpts']]
+                fact, view = {
+                    'what': ('交通局が週末の試験運行を始めたよ。', '私は土曜日の移動で使ってみたいな。'),
+                    'background': ('利用状況に応じて内容を見直すそうだよ。', '時刻表だけでは予想が難しいね。'),
+                    'impact': ('調査結果を年明けに公表するんだ。', '混む時間帯が分かると助かるな。'),
+                    'views': ('来年度の増便案も出ているよ。', '朝と夕方なら私は帰り道を選ぶかな。'),
+                    'ray': ('三路線の乗り継ぎが気になるんだ。', '乗り換えが短いと家に早く帰れるからね。'),
+                }[name]
+                return dict(recap='', lines=[
+                    dict(source=anchors[0][0],anchor=anchors[0][1],kind=kind,speech=fact),
+                    dict(source=anchors[-1][0],anchor=anchors[-1][1],
+                         kind=kind if 'broadcast_jst' in data else 'view',speech=view)])
+            # 旧形式でも再紹介なしで主題が分かり、各章に異なる情報がある。
+            first, second = {
+                'what': ('市の交通局が週末の試験運行を始めたよ。', '来年度に本数を倍にする案もあるんだ。'),
+                'background': ('対象は市内の三路線だよ。', '利用が少なければ見直すんだって。'),
+                'impact': ('利用者の声を集めるそうだよ。', '市が調査結果を公表するんだ。'),
+                'views': ('本格運行するかどうかはこれから決めるよ。', '発表の時期は年明けだよ。'),
+                'ray': ('週末の買い物に使える路線が気になるな。', '昼と夕方で乗客の数を比べたいからね。'),
+            }[name]
             return dict(recap=f'いま話しているのは試験運行の件で、ここからは{name}の話です。',
-                        lines=[dict(source='0',anchor=ANCHOR,kind='report',speech=f'{name}について、放送局の報道から整理します。'),
-                               dict(source='1',anchor=ANCHOR2,kind=kind,speech=f'{name}では、本数を倍にする案が鍵だと私は考えます。')])
+                        lines=[dict(source='0',anchor=ANCHOR,kind=kind,speech=first),
+                               dict(source='1',anchor=ANCHOR2,kind=kind,speech=second)])
         if purpose == 'ja_deep_review':
             ray = '見立て' in data['question']
             return dict(accepted=[0, 1], recap_ok=True, reason_index=1 if ray else -1)
@@ -191,6 +221,58 @@ class DeepDiveTests(TestCase):
         from dataclasses import replace
         return replace(deep_article(**kw), planned_minutes=10)
 
+    def test_deep_draft_can_leave_slots_blank_and_must_match_the_source(self):
+        from ravora.japanese_news_desk import _paragraphs
+        def ask(purpose, prompt, data, schema, tokens, temperature):
+            if purpose == 'ja_deep_review':
+                self.assertEqual(len(data['lines']), 2)
+                self.assertEqual(data['lines'][0]['anchor'], BODY.split('。')[0]+'。')
+                return dict(accepted=[0, 1], recap_ok=False, reason_index=-1)
+            self.assertIn('12〜16文', prompt)
+            self.assertNotIn('8〜12文', prompt)
+            slots = schema['properties']['lines']
+            self.assertEqual((slots['minItems'], slots['maxItems']), (12,16))
+            row, blank = slots['items']['anyOf']
+            self.assertEqual(blank, {'type':'null'})
+            if data['chapter'] == 'ray':
+                self.assertEqual(row['properties']['kind']['enum'], ['view'])
+            if data['chapter'] != 'what':
+                return dict(lines=[None]*12)
+            self.assertIn('0-0', data['sources'][0]['excerpts'])
+            line = dict(source='0', anchor='0-0', kind='report', speech='試験運行が始まったよ。')
+            return dict(lines=[line, dict(line, anchor='1-0', speech='別の媒体の話だよ。'),
+                               dict(line, anchor='0-1', speech='対象は市内の三路線だよ。')]+[None]*9)
+        chapters = list(_paragraphs(self.deep(), ask, self.bank))
+        self.assertEqual([len(chapter) for chapter in chapters], [2])
+        self.assertEqual(list(_paragraphs(self.deep(), Mock(side_effect=AssertionError), self.bank)), chapters)
+
+    def test_editor_checks_at_most_twenty_candidates_and_may_accept_fewer(self):
+        from ravora.japanese_news_desk import _paragraphs
+        def ask(purpose, prompt, data, *args):
+            if purpose == 'ja_deep_review':
+                self.assertEqual(len(data['lines']), 20)
+                return dict(accepted=[0,19], recap_ok=False, reason_index=-1)
+            return dict(lines=[dict(source='0', anchor='0-0', kind='report', speech=f'週末の試験運行の候補{i}だよ。')
+                               for i in range(21)] if data['chapter'] == 'what' else [])
+        chapters = list(_paragraphs(self.deep(), ask, self.bank))
+        self.assertEqual([line.check for line in chapters[0]], ['ja-news/report/what-0','ja-news/report/what-19'])
+
+    def test_old_deep_script_replays_from_literal_sources_without_network(self):
+        from ravora.japanese_news_desk import deep_prompt, deep_sources, deep_schema
+        from ravora.japanese_news_edit import newsroom_ask
+        story = self.deep()
+        sources = deep_sources(story)
+        prompt = deep_prompt(story, 'what', legacy=True)
+        self.assertIn('8〜12文', prompt)
+        params = dict(topic='試験運行', chapter='what', earlier=[])
+        saved = dict(lines=[dict(anchor=ANCHOR, source='0', kind='report', speech='試験運行の話だよ。')])
+        self.bank.ask(story, lambda *_: saved)('ja_deep_write', prompt, dict(params, sources=sources),
+                                                deep_schema(sources), 2400, .6)
+        offline = newsroom_ask(story, Mock(side_effect=AssertionError), self.bank)
+        replay = offline('ja_deep_write', deep_prompt(story, 'what'), dict(params, sources=[]),
+                         deep_schema(sources, {'0-0': ('0', BODY)}), 2400, .6)
+        self.assertEqual(replay, saved)
+
     def test_pickup_reads_the_related_report_and_category_but_not_rankings(self):
         from ravora.japanese_news_desk import read_pickup
         ld = lambda title, publisher: json.dumps({'@type':'NewsArticle','headline':title,'datePublished':'2026-12-09T14:30:00+09:00',
@@ -208,12 +290,13 @@ class DeepDiveTests(TestCase):
         self.assertEqual([s[2] for s in a.source_sections], [REPORT, RELATED])
         self.assertEqual(meta, {'category': 'local'})
 
-    def test_every_chapter_after_the_first_opens_with_a_reminder_and_replays_offline(self):
+    def test_chapters_do_not_restart_the_story_and_replay_offline(self):
         ask = chapter_writer()
         chapters = list(paragraphs(self.deep(), ask, self.bank))
         self.assertEqual(len(chapters), 5)
         self.assertNotIn('recap', chapters[0][0].check)
-        self.assertTrue(all(c[0].check.endswith('-recap') and c[0].text.startswith('いま話しているのは') for c in chapters[1:]))
+        self.assertFalse(any(l.check.endswith('-recap') or 'いま話しているのは' in l.text
+                             for c in chapters for l in c))
         self.assertEqual(ask.calls.count('ja_deep_write'), 5)
         offline = list(paragraphs(self.deep(), Mock(side_effect=AssertionError('model called on air')), self.bank))
         self.assertEqual(offline, chapters)
@@ -278,7 +361,11 @@ class DeepDiveTests(TestCase):
     def test_middle_chapters_give_way_so_rays_view_fits(self):
         from unittest.mock import patch
         import ravora.japanese_news_desk as desk
-        with patch.object(desk, 'DEEP_SPOKEN', 50), patch.object(desk, 'RAY_RESERVE', 10):
+        # 見出しを含めず、実際にこの原稿で中間の章が一つ収まらなくなる長さを使う。
+        full = list(desk._paragraphs(self.deep(), chapter_writer(), self.bank))
+        from ravora.conversation_series import estimated_seconds
+        required = sum(estimated_seconds([l.text for l in c], 'ja') for c in full[:-1])
+        with patch.object(desk, 'DEEP_SPOKEN', required + 9), patch.object(desk, 'RAY_RESERVE', 10):
             chapters = list(paragraphs(self.deep(), chapter_writer(), self.bank))
         names = [c[-1].check.split('/')[2].split('-')[0] for c in chapters]
         self.assertEqual(names[-1], 'ray')
@@ -446,16 +533,16 @@ class WidenTests(TestCase):
 
 
 class ScheduleTests(TestCase):
-    def test_seven_deep_dives_fall_due_a_quarter_hour_apart_inside_the_slot(self):
+    def test_eight_deep_dives_leave_time_for_the_last_story(self):
         from ravora.japanese_news_desk import DEEP_AT
         from ravora.twitch_schedule import DURATION
         desk = Desk()
-        desk.deep = [deep_article(f'd{i}', f'https://news.yahoo.co.jp/pickup/65100{i}', f'題{i}') for i in range(7)]
+        desk.deep = [deep_article(f'd{i}', f'https://news.yahoo.co.jp/pickup/65100{i}', f'題{i}') for i in range(8)]
         short = article()
         desk.rows = {short.edition.url: short}
-        due = [next(m for m in range(0, 121) if len(desk.items(SLOT + m*60, SLOT)) > i + 1) for i in range(7)]
-        self.assertEqual(due, [10, 25, 40, 55, 70, 85, 100])
-        self.assertEqual(len(DEEP_AT), 7)
+        due = [next(m for m in range(0, 121) if len(desk.items(SLOT + m*60, SLOT)) > i + 1) for i in range(8)]
+        self.assertEqual(due, [10, 24, 38, 52, 66, 80, 94, 108])
+        self.assertEqual(len(DEEP_AT), 8)
         self.assertLess(DEEP_AT[-1]*60 + 600, DURATION)  # the last one can finish before the slot ends
 
 

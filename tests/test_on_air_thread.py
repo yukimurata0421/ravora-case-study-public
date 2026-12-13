@@ -82,14 +82,27 @@ class CopyTests(unittest.TestCase):
         result = [line for part in paragraphs(story, ask) for line in part]
         return [line.check for line in result]
 
-    def test_reviewed_hook_and_solo_answer(self):
+    def test_reviewed_hook_follows_context_and_precedes_the_answer(self):
         self.assertEqual(self.draft('e', [0,1,2,3], 2),
-                         ['ja-news/question/hook-0','ja-news/report/1','ja-news/view/2','ja-news/view/answer-3'])
+                         ['ja-news/report/1','ja-news/view/2','ja-news/question/hook-0','ja-news/view/answer-3'])
         self.assertEqual(self.draft('b', [0,1,2,3], 1)[2:], ['ja-news/question/2','ja-news/view/answer-3'])
 
     def test_unpaired_question_or_answer_is_omitted(self):
         for accepted in ([0,1,2],[0,1,3]):
             self.assertEqual(self.draft('b', accepted, 1), ['ja-news/report/0','ja-news/view/1'])
+
+    def test_no_procedural_quiz_or_duplicate_personal_answer(self):
+        ask = dict(source='0', anchor='0-0', question='手続きはどうやって進める？', answer='番号を使うよ。')
+        self.assertEqual(self.draft('e', [0,1,2,3], 2, exchange=ask), ['ja-news/report/1','ja-news/view/2'])
+        for choice in ('私がもし近所に住んでいたら、まずは公園に行きたいな。',
+                       '私なら一人で市場を歩きたいかな。', '私ならまず俺も朝市に行くって言うかも。'):
+            lines = DRAFT['lines'] + [dict(DRAFT['lines'][1], speech=choice)]
+            self.assertEqual(self.draft('e', [0,1,2,3,4], 2, lines=lines),
+                             ['ja-news/report/1','ja-news/view/2','ja-news/question/hook-0','ja-news/view/answer-4'])
+
+    def test_required_reason_is_kept_instead_of_a_second_answer(self):
+        lines = [DRAFT['lines'][0], dict(DRAFT['lines'][1], speech='私なら買い物に便利だから朝市に行くよ。')]
+        self.assertEqual(self.draft('b', [0,1,2,3], 1, lines=lines), ['ja-news/report/0','ja-news/view/1'])
 
     def test_empty_source_and_answer_instead_of_reason_are_held(self):
         with self.assertRaises(EditionHeld):

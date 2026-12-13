@@ -1016,7 +1016,7 @@ class LiveProgram:
                     and self.clip.position >= len(self.clip.pcm) and (self.last_signal or self.frame_signal)
                     and getattr(self.clip,'chunk_index',None) == len(beat.lines)-1
                     and ''.join(''.join(self.clip.pages).split()) == ''.join(beat.lines[-1].split())):
-                if self.pipeline.series.article_written(beat) and self.token:
+                if self.pipeline.series.article_written(beat, seconds=self.unit_samples/RATE) and self.token:
                     self.finished_article_turn = self.token['turn_id']
                     if not self.news_show:
                         self.audible_article_topic = replace(beat.current_topic, phase='finished', sentence=0, focus='')

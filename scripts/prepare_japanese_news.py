@@ -22,6 +22,7 @@ import uuid
 from ravora.article_reading import EditionHeld
 from ravora.japanese_announcements import JST
 from ravora.japanese_news_bank import Bank
+from ravora.japanese_news_evidence import planned_feature
 from ravora.japanese_news_desk import (DEEP_AT, TREND_ARCHIVE, DEEP_MINUTES, SourceBusy, YahooCooldown, deep_suitable,
                                        paragraphs, prioritize_trends, read_pickup, recent_aliases, recent_links, recent_trends,
                                        same_event, same_story, todays_pickups, trend_article, trend_key, trend_revision, widen)
@@ -139,7 +140,8 @@ def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=8
     if yahoo.until > clock() and counts['stopped'] in (None, 'limit'):
         counts['stopped'] = 'source_busy'
     if counts['stopped'] in (None, 'limit', 'short_budget'):
-        counts['deep'] = deepen(bank, slot, ask_for, clock=clock, log=log, get=get)
+        counts['deep'] = deepen(bank, slot, ask_for, clock=clock, log=log, get=get,
+                                trend_links=trend_links, fetch_primary=paced(fetch_primary) if fetch_primary else None)
     counts['bank'] = bank.summary(slot)
     return counts
 
@@ -229,7 +231,8 @@ def decline_all(bank, slot, pickups):
         bank.decline(slot, pickup)
 
 
-def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chapters=3, log=print, get=None, max_tries=14):
+def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chapters=3, log=print, get=None,
+           max_tries=14, trend_links=None, fetch_primary=None):
     """Promote banked stories into the slot's deep dives.
 
     Stories are taken one per Yahoo category while possible, those already holding more
@@ -259,7 +262,7 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
         if clock() >= slot - STOP_BEFORE:
             result['stopped'] = 'deadline'
             break
-        deep = replace(article, planned_minutes=DEEP_MINUTES)
+        deep = planned_feature(replace(article, planned_minutes=DEEP_MINUTES), slot=slot)
         try:
             ask = ask_for(deep)
             if same_event(deep, [a for _, a in bank.deep(slot, 0)], bank.ask(deep, ask)) >= 0:
@@ -269,7 +272,8 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
                 continue
             if get is not None:
                 try:
-                    wider = widen(deep, get, clock(), bank.ask(deep, ask))
+                    links = (trend_links or {}).get(trend_key(deep.trend)[6:], ()) if deep.trend_observation else ()
+                    wider = widen(deep, get, clock(), bank.ask(deep, ask), links=links, fetch_primary=fetch_primary)
                 except SourceBusy as exc:
                     # Not a one-source story, just an unanswered search: try it again next run.
                     log(f'JA_NEWS_PREP deep source busy {exc.url} limited={exc.limited}')
@@ -299,7 +303,7 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
             break
         kinds = {line.check.split('/')[1] for chapter in chapters for line in chapter}
         names = {line.check.split('/')[2].split('-')[0] for chapter in chapters for line in chapter}
-        if len(chapters) < min_chapters or 'what' not in names or 'ray' not in names or kinds != {'report', 'view'}:
+        if len(chapters) < min_chapters or 'what' not in names or 'ray' not in names or not {'report', 'view'} <= kinds:
             decline_all(bank, slot, twins[article.edition.url])
             result['declined'] += 1
             log(f'JA_NEWS_PREP deep declined {article.edition.title} chapters={len(chapters)}')
@@ -312,6 +316,151 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
     return result
 
 
+def prepare_additions(bank, slot, ask_for, deadline):
+    """Add independently reviewed passages to short deep dives. No on-air writes."""
+    from ravora.japanese_news_edit import expanded, revise
+    from ravora.japanese_news_desk import _paragraphs
+
+    def missing(*_):
+        raise LookupError
+
+    def time_left():
+        return time.monotonic() < deadline and time.time() < slot - 240
+
+    if not time_left():
+        return 0
+    count = count_regular = 0
+    deep = bank.deep(slot, slot)
+    # 深掘りを優先し、残りの時間と短報枠で通常解説を補う。
+    extra = bank.ready(slot, slot) if len(deep) >= len(DEEP_AT) or time.time() >= slot - 3600 else []
+    for position, (_, article) in enumerate((*deep, *extra)):
+        if not time_left():
+            break
+        try:
+            base = revise(article, _paragraphs(article, missing, bank))
+            if not article.planned_minutes and count_regular >= 20:
+                break
+            writer = ask_for(article)
+            def write(*args):
+                if not time_left():
+                    raise LookupError
+                return writer(*args)
+            corner = {0:'design', 1:'switch'}.get(position) if len(deep) >= len(DEEP_AT) else None
+            added = len(expanded(article, base, bank, write, corner=corner)) - len(base)
+            count += added
+            if not article.planned_minutes:
+                count_regular += added
+        except (EditionHeld, LookupError):
+            continue
+    return count
+
+
+def news_writer(store, settings, model, slot):
+    from ravora.conversation_series import budgeted_inquiry
+    def ask_for(article):
+        def ask(purpose, prompt, data, schema, tokens, temperature):
+            turn = uuid.uuid4().hex
+            radio = purpose.startswith('ja_radio_')
+            extra = radio or (purpose == 'ja_deep_plan' and 'supplement_slot' in dict(article.retrieval)) or purpose in (
+                                'ja_deep_dialogue_write', 'ja_deep_dialogue_review',
+                                'ja_deep_angle_plan', 'ja_deep_angle_write', 'ja_deep_angle_review')
+            if extra:
+                from ravora.japanese_news_bank import request_key
+                key = request_key(purpose, prompt, data, schema, tokens, temperature)
+                if not article.planned_minutes:
+                    purpose = 'ja_news_write' if purpose.endswith('_write') else 'ja_news_review'
+                turn = f'ja-extra-{slot}-{article.source_revision}-{key}'
+            try:
+                store.start(turn, 'series-preparation:ja', article.topic_key, usage_session=f'ja-news-prep-{slot}')
+            except sqlite3.IntegrityError:
+                if not extra:
+                    raise
+                # An interrupted/unknown prior request must not be sent again.
+                raise LookupError from None
+            try:
+                value = budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature,
+                                         news_prep_slot=slot, compact=radio)
+            except Exception as exc:
+                store.finish(turn, '', 'held', dict(reason=str(exc) if isinstance(exc, ProviderError) else type(exc).__name__))
+                raise
+            store.finish(turn, '', 'prepared', dict(article_url=article.edition.url, purpose=purpose))
+            return value
+        return ask
+
+    return ask_for
+
+
+def duration_key(slot, text):
+    from hashlib import sha256
+    from ravora.ray_v2_voice import INTONATION, PITCH_RATIO, RATE, SEMITONES
+    from ravora.aivis_voice import KANON_STYLE
+    profile = (slot, KANON_STYLE, RATE, SEMITONES, PITCH_RATIO, INTONATION, text)
+    return 'ja-duration-' + sha256(json.dumps(profile, ensure_ascii=False).encode()).hexdigest()
+
+
+def measured_chunks(store, slot):
+    with store.connect() as db:
+        rows = db.execute("""SELECT id,status,metrics FROM conversation_turns
+            WHERE usage_session=? AND viewer='ray-ja-duration'""", (f'ja-news-prep-{slot}',))
+        return {key: json.loads(metrics).get('seconds') if status == 'prepared' else None
+                for key, status, metrics in rows}
+
+
+def measure_voice(store, settings, bank, slot, deadline):
+    """事前原稿の音声秒数だけを記録。失敗・中断済みの同一チャンクを再送しない。"""
+    from tempfile import TemporaryDirectory
+    import wave
+    import numpy as np
+    from ravora.aivis_voice import KanonSpeech
+    from ravora.ray_emotion import news_chunks
+
+    if settings.twitch_ja_tts != 'aivis':
+        return dict(reason='voice_profile')
+    voice = KanonSpeech(settings)
+    voice.enable_ray_v2()
+    voice.tail_socket = None
+    voice.gpu_required = 'ja'
+    voice.timeout = min(8, voice.timeout)
+    known = measured_chunks(store, slot)
+    count = 0
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp)/'duration.wav'
+        for _, data in news_chunks(bank, slot, settings.max_chunks):
+            if time.monotonic() >= deadline or time.time() >= slot - 240:
+                break
+            text = data['current']
+            key = duration_key(slot, text)
+            if key in known:
+                continue
+            try:
+                store.start(key, 'ray-ja-duration', '', usage_session=f'ja-news-prep-{slot}')
+            except sqlite3.IntegrityError:
+                continue
+            call = store.prepare_call(key,'tts','synthesize',dict(characters=len(text)),model=voice.voice,mode='local')
+            store.call_state(call, 'dispatched', attempted=True)
+            try:
+                voice.create(text, path)
+                with wave.open(str(path), 'rb') as wav:
+                    seconds = wav.getnframes()/wav.getframerate()
+                    if (wav.getframerate() != voice.sample_rate or wav.getsampwidth()!=2 or wav.getnchannels()!=1
+                            or not 0 < seconds <= 25):
+                        raise ProviderError('INVALID_TTS_RESULT')
+                    samples = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
+                    if not np.any((samples >= 33) | (samples <= -33)):
+                        raise ProviderError('SILENT_TTS_RESULT')
+            except Exception as exc:
+                code = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
+                store.call_state(call,'failed',code=code)
+                store.finish(key,'','held',dict(reason=code))
+                return dict(measured=count,reason=code)
+            store.call_state(call,'accepted')
+            store.finish(key,'','prepared',dict(seconds=seconds))
+            known[key] = seconds
+            count += 1
+            time.sleep(.1)
+    return dict(measured=count)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--hour', type=int, default=19)
@@ -319,6 +468,7 @@ def main():
     p.add_argument('--state', type=Path, required=True, help='directory holding world_topics.sqlite3')
     p.add_argument('--account-db', type=Path, required=True, help='conversation.sqlite3 (budget ledger)')
     p.add_argument('--env-file', type=Path, required=True)
+    p.add_argument('--measure-voice', action='store_true', help='Measure prepared speech with the local GPU voice')
     p.add_argument('--max-new', type=int, default=5, help='pickups to write in this run')
     p.add_argument('--max-ready', type=int, default=80, help='banked stories per slot')
     p.add_argument('--trends', type=Path, default=TREND_ARCHIVE,
@@ -330,7 +480,6 @@ def main():
 
     from ravora.budget_status import scheduled_limits
     from ravora.conversation import MemoryStore
-    from ravora.conversation_series import budgeted_inquiry
     from ravora.japanese_primary import fetch_public
     from ravora.providers import GeminiText
     from ravora.settings import load_settings
@@ -345,19 +494,7 @@ def main():
     store = MemoryStore(args.account_db)
     store.scheduled_budget = True
 
-    def ask_for(article):
-        def ask(purpose, prompt, data, schema, tokens, temperature):
-            turn = uuid.uuid4().hex
-            store.start(turn, 'series-preparation:ja', article.topic_key, usage_session=f'ja-news-prep-{slot}')
-            try:
-                value = budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature,
-                                         news_prep_slot=slot)
-            except Exception as exc:
-                store.finish(turn, '', 'held', dict(reason=str(exc) if isinstance(exc, ProviderError) else type(exc).__name__))
-                raise
-            store.finish(turn, '', 'prepared', dict(article_url=article.edition.url, purpose=purpose))
-            return value
-        return ask
+    ask_for = news_writer(store, settings, model, slot)
 
     args.state.mkdir(parents=True, exist_ok=True)
     with (args.state/'.ja-news-prep.lock').open('a') as lock:
@@ -368,6 +505,20 @@ def main():
                          trends=recent_trends(args.trends, now), max_trends=args.max_trends,
                          trend_links=recent_links(args.trends, now), trend_aliases=recent_aliases(args.trends, now),
                          max_trend_searches=args.max_trend_searches)
+        if args.hour == 19 and slot - START_BEFORE <= time.time() < slot - 240:
+            try:
+                from ravora.japanese_news_radio import prepare_radio
+                bank = Bank(args.state/'ja-news-bank.sqlite3')
+                result['extra_chapters'] = prepare_radio(bank, slot, ask_for, started + 11*60)
+            except (ProviderError, sqlite3.Error, OSError, ValueError) as exc:
+                result['extra_stopped'] = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
+        if args.measure_voice and args.hour == 19 and slot - START_BEFORE <= time.time() < slot - 240:
+            deadline = min(started + 13*60, time.monotonic() + 120)
+            if time.monotonic() < deadline:
+                try:
+                    result['voice'] = measure_voice(store, settings, Bank(args.state/'ja-news-bank.sqlite3'), slot, deadline)
+                except (OSError, ValueError, sqlite3.Error, ProviderError) as exc:
+                    result['voice'] = dict(reason=type(exc).__name__)
         # The writer and editor have priority. Finish before the 18-minute unit timeout
         # and before the live newsroom starts. An expression outage cannot hold a story.
         if (args.hour == 19 and settings.jev_key and settings.jev_model == 'jev-1.14.0'

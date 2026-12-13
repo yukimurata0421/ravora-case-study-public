@@ -6,7 +6,7 @@ responses through the same validation, so a banked story starts without a model 
 still has to pass every evidence check at the moment it airs.
 """
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -132,13 +132,20 @@ class Bank:
 
     def ready(self, slot, now):
         """Banked short stories for this slot, newest pickup first, still valid at ``now``."""
-        return self._articles("""SELECT pickup, article FROM stories WHERE slot=? AND status='ready' AND deep<=0
+        rows = self._articles("""SELECT pickup, article FROM stories WHERE slot=? AND status='ready' AND deep<=0
             ORDER BY listed DESC, prepared""", slot, now)
+
+        return [(key, replace(a, retrieval=(*a.retrieval, ('brief_slot', str(int(slot)))))) for key,a in rows]
 
     def deep(self, slot, now):
         """Deep dives for this slot in their planned order."""
-        return self._articles("""SELECT pickup, article FROM stories WHERE slot=? AND status='ready' AND deep>0
+        rows = self._articles("""SELECT pickup, article FROM stories WHERE slot=? AND status='ready' AND deep>0
             ORDER BY deep""", slot, now)
+        # 旧版で準備済みの本文はそのまま復元する。追加取材の日時だけを読み出した枠に固定する。
+        from ravora.japanese_news_evidence import broadcast_at
+        return [(key, article if broadcast_at(article) else
+                 replace(article, retrieval=(*article.retrieval, ('supplement_slot', str(int(slot))))))
+                for key, article in rows]
 
     def deep_categories(self, slot):
         with self.connect() as db:

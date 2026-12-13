@@ -426,7 +426,7 @@ class WorldTopics:
         from ravora.japanese_news_desk import report_line
         if report_line(article.get('check') or ''):
             title, reports = self.news_reports.get(subject, (article.get('title') or '', ()))
-            if len(reports) < 3:
+            if len(reports) < 6:
                 self.news_reports[subject] = title, (*reports, speech)
 
     def acknowledge_topic(self, opening, complete, *, samples=0, rate=48000):
@@ -894,13 +894,24 @@ class WorldTopics:
                     self.japanese_news_desk.trend_dir = Path(self.opts.x_archive).parent
             desk = self.japanese_news_desk
             done = self.completed_topics | getattr(self, 'finished_briefs', set())
+            if now >= desk.due:
+                seconds = {False: [], True: []}
+                for a in (*desk.rows.values(), *desk.deep):
+                    units = self.feature_units.get(a.topic_key)
+                    if a.topic_key in done and units:
+                        seconds[bool(a.planned_minutes)].append(sum(units.values()))
+                typical = {kind: sum(values)/len(values) if values else (194 if kind else 40)
+                           for kind, values in seconds.items()}
+                desk.stock(now, self.slot.start, done, self.unavailable_readings, typical)
             try:
                 outcome = desk.refresh(self.get, now, self.slot.end, self.active, done) or 'ok'
             except (ValueError, OSError, KeyError, TypeError) as exc:
                 outcome = type(exc).__name__
-            news_items = tuple(a for a in desk.items(now, self.slot.start, done) if not any(
+            news_items = tuple(a for a in desk.items(now, self.slot.start, done, include_future=True) if not any(
                 term and term in sources.key(a.edition.title) for term in held))
-            self.source_health['yahoo_jp_news'] = dict(outcome=outcome, articles=len(news_items))
+            self.source_health['yahoo_jp_news'] = dict(
+                outcome=outcome, articles=len(news_items), remaining_seconds_estimate=desk.remaining_seconds,
+                unavailable=sum(a.edition.url in self.unavailable_readings for a in news_items))
             keys = {a.topic_key for a in news_items}
             articles = (*news_items, *(a for a in articles if a.topic_key not in keys))
         self.snapshot = offers

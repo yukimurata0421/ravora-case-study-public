@@ -22,6 +22,10 @@ the next news chunk. If a reply is ready with more than a second of speech left,
 the current chunk fades over two frames. Otherwise Ray finishes the line.
 The player checks the turn and chunk before accepting audio.
 
+The [Japanese news editor](docs/japanese-news-editing.md) revisits rejected
+commentary using the reporting behind each story. A 46-story replay gained
+18 minutes of speech. It also repeated more phrases.
+
 ### Screen gallery
 
 These 1280 × 720 design references use staged chat and example stories. Each image

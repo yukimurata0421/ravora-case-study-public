@@ -6,8 +6,6 @@ import io
 import json
 import zipfile
 
-import numpy as np
-
 RATE = 44100
 # Japanese Kanon defaults for prepared news, chat and host replies.
 SEMITONES = -0.8
@@ -49,6 +47,7 @@ def pitch_down(pcm, *, gpu=False):
     # independently changes pitch from one sentence to the next.
     if not len(pcm):
         return pcm
+    import numpy as np
     low, high = PITCH_RATIO
     multiple = _smooth((len(pcm) + low - 1) // low)
     n, m = low*multiple, high*multiple
@@ -71,6 +70,7 @@ def pitch_down(pcm, *, gpu=False):
 
 def mouth_plan(query, pcm):
     """Use timings where available. For zero-duration moras, fit the voiced envelope."""
+    import numpy as np
     duration = len(pcm)/RATE
     units = []
     for phrase in query.get('accent_phrases', ()):

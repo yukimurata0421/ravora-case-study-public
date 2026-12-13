@@ -43,6 +43,10 @@ at commit `9af86c6` instead of being kept in the clone.
 
 ## Japanese news desk
 
+The [editorial walkthrough](../docs/japanese-news-editing.md) covers source
+selection, rejected paragraphs, a second review and speech duration checks.
+It includes aggregate replay results and offline tests with fictional stories.
+
 The [offline preview](../README.md#render-this-preview-offline) uses a fictional story.
 The optional [preparation script](../scripts/prepare_japanese_news.py) reads publisher
 materials and uses an operator-supplied budget ledger. Live preparation can incur

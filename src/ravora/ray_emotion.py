@@ -50,12 +50,12 @@ def section_for(check, phase):
 def news_chunks(bank, slot, max_chunks):
     """Reuse only approved, stored news. No fetching and no calls to the writer."""
     from ravora.article_reading import EditionHeld, speech_parts
-    from ravora.japanese_news_desk import paragraphs
+    from ravora.japanese_news_desk import paragraphs, Desk
 
     def missing(*_):
         raise LookupError
 
-    for _, article in (*bank.deep(slot, 0), *bank.ready(slot, 0)):
+    for article in Desk(bank, slot, slot).edition(slot):
         try:
             for chapter in paragraphs(article, missing, bank):
                 for line in chapter:
