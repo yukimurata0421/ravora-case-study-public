@@ -26,6 +26,15 @@ The [Japanese news editor](docs/japanese-news-editing.md) revisits rejected
 commentary using the reporting behind each story. A 46-story replay gained
 18 minutes of speech. It also repeated more phrases.
 
+### From news to a tier board
+
+In the optional Japanese evening program, Ray ranks ten items at a time.
+Viewers can dispute a rank or ask for a verdict. Everyday chat stays in the
+conversation. [Run the offline demo](docs/participation.md) to replay an
+appeal and draw the cards without a streaming account.
+
+![A completed tier board of ten household chores](docs/media/ray-desk-v2/participation-tier.png)
+
 ### Screen gallery
 
 These 1280 × 720 design references use staged chat and example stories. Each image

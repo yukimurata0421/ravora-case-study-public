@@ -232,6 +232,7 @@ class Overlay:
         else:
             self.backgrounds['neutral'] = backdrop()
         self._desk_key = self._caption_key = None
+        self._last_topic_layer = self._last_show_note = None
 
     def clock_changed(self):
         return self._minute != int(time.time() // 60)
@@ -298,6 +299,14 @@ class Overlay:
             _text(d, 38, 281, 'RAYの好きなこと' if ja else 'Ray likes', 18, AMBER, True)
             likes = '星空観察・謎解き・身近な道具の設計' if ja else 'Stargazing, puzzles and designing everyday objects'
             _text(d, 1027, 281, likes, 18, MUTED, anchor='rm')
+        return card
+
+    def _show_card(self, view):
+        if self._last_topic_layer and self._last_topic_layer[0] == view:
+            return self._last_topic_layer[1]
+        from ravora.desk_artwork import show_card
+        card = show_card(view)
+        self._last_topic_layer = view, card
         return card
 
     def _article(self, stage):
@@ -435,6 +444,8 @@ class Overlay:
             tag = f'Line {topic.sentence}' if topic.sentence and step == 0 else 'In the news'
             label = 'Ray’s question' if step == 2 else 'In focus'
             return label, tag, title, stage.caption or stage.previous or topic.title
+        if stage.desk_card:
+            return stage.desk_card
         if stage.what_if_entries:
             author, idea = stage.what_if_entries[-1]
             return ('みんなのアイデア', 'もしもノート', author, idea) if ja else ('Ideas', 'What if…', author, idea)
@@ -492,12 +503,23 @@ class Overlay:
         if not solo:
             d.line((DESK_X+25, y+178, DESK_X+484, y+178), RULE)
 
-    def _draw_note(self, d, stage, y):
+    def _draw_note(self, base, stage, y):
         active = bool(stage.recalled and _picked(stage) and not _intro(stage))
         x, y = DESK_X+25, y+198
         note = self._note(stage)
         if not note:
             return
+        if note is stage.desk_card:
+            # 字幕のページ送りでは、同じ背景に半透明の縁を重ねない。
+            if self._caption_key is not None:
+                return
+            if not self._last_show_note or self._last_show_note[0] != note:
+                from ravora.desk_artwork import listener_note
+                self._last_show_note = note, listener_note(note)
+            layer = self._last_show_note[1]
+            base.paste(layer, (x, y), layer)
+            return
+        d = ImageDraw.Draw(base)
         d.rectangle((x, y, x+459, y+165), PANEL)
         d.rounded_rectangle((x, y, x+459, y+165), 18, '#352D26' if active else '#212127',
                             '#87623A' if active else RULE)
@@ -506,7 +528,7 @@ class Overlay:
         w = round(typeface(tag, 15).getlength(tag)) + 30
         _pill(d, x+439-w, y+19, tag, AMBER if active else '#473B30', '#241508' if active else '#F5C78D', 15, height=28)
         if not title:
-            for i, line in enumerate(_rows(body, 23, 420)):
+            for i, line in enumerate(_rows(body, 23, 420, 2, True)):
                 _text(d, x+19, y+84+36*i, line, 23, CREAM, True, width=420)
             return
         _text(d, x+19, y+68, title, 20, CREAM, True, width=420)
@@ -518,7 +540,10 @@ class Overlay:
         d = ImageDraw.Draw(base)
         self._header(d, stage)
         news = stage.display_topic and not (_host_active(stage) or _intro(stage))
-        card = self._article(stage) if news else self._what_if_card(stage)
+        if stage.desk_card and not (_host_active(stage) or _intro(stage)):
+            card = self._show_card(stage.desk_card)
+        else:
+            card = self._article(stage) if news else self._what_if_card(stage)
         base.paste(card, (DESK_X, COLUMN_TOP), card)
         y = COLUMN_TOP + card.height + 21
         active = stage.recalled and _picked(stage) and not _intro(stage)
@@ -541,6 +566,8 @@ class Overlay:
             return ('ホスト（開発者）' if ja else 'Host'), SAGE
         if target := _picked(stage):
             return target.name, BLUE
+        if stage.desk_card:
+            return ('AIジャッジ' if stage.desk_card.kind == 'judge' else '勝手にTier表'), AMBER
         if not stage.speaker and not stage.thinking and stage.previous and not stage.replying:
             return ('ひとこと' if ja else 'Chat'), AMBER
         if stage.display_topic:
@@ -611,7 +638,7 @@ class Overlay:
         host = stage.speaker == 'Host'
         solo = self._note(stage) is None
         key = (self._minute, solo, stage.language, stage.header_subtitle, stage.prompt_title, stage.prompt_body,
-               stage.prompt_starters, stage.what_if_entries, stage.listener_card, headline,
+               stage.prompt_starters, stage.what_if_entries, stage.listener_card, headline, stage.desk_card,
                stage.chat, stage.chat_glance, stage.selected, stage.replying, stage.thinking, stage.expression, stage.motion, stage.mood, stage.emotion,
                _host_active(stage), stage.host_speaking, stage.host_caption, stage.recalled, stage.speaker,
                stage.caption if host else '')
@@ -621,7 +648,7 @@ class Overlay:
             self._caption_key = None
         caption_key = stage.speaker, stage.caption, stage.previous, stage.caption_font
         if caption_key != self._caption_key:
-            self._draw_note(ImageDraw.Draw(self._base), stage, self._row_y)
+            self._draw_note(self._base, stage, self._row_y)
             self._panel = self._subtitles(stage)
             self._caption_key = caption_key
         image = self._base.copy()

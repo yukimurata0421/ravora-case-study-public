@@ -6,6 +6,10 @@ observation is that weekend passenger counts tell us little about weekday rush
 hour demand. The editor can make that point without inventing passenger counts
 or claiming that Ray took the bus.
 
+The optional [evening program](participation.md) uses this editor for its
+opening news segment. It checks news coverage separately from the tier boards
+that follow.
+
 ## How a paragraph reaches playback
 
 1. The [news desk](../src/ravora/japanese_news_desk.py) groups reports about the

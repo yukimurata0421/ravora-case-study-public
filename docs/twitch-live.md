@@ -17,7 +17,7 @@ The scheduled studio can prepare a reviewed article in the language of the slot.
 Enable `world_topics.enabled` and `world_topics.article_reading` in the studio
 TOML, then set `twitch_live.conversation_series` and the preparation socket for
 that language. The [example configuration](../examples/studio-nvenc.toml) keeps
-these options off. The default collection windows start at 09:00 and 21:00 JST.
+these options off. Its example collection hours are 11:00 and 19:00 JST.
 Google Trends can run with a zero X budget. X collection requires a bearer token
 and a positive monthly allowance.
 
@@ -39,6 +39,23 @@ stage feed, a delayed speech chunk, comment priority and the resumed audio with
 synthetic inputs.
 
 For longer English segments from US X trends, see [English trend features for Ray](english-trend-features.md).
+
+## News and audience participation
+
+The [19:00 JST program](participation.md) opens with edited news. Ray then
+ranks everyday items on a board. A viewer can ask for a ruling during this
+part of the show. The [example settings](../examples/news-tier.toml) enable
+this sequence for an existing scheduled studio.
+
+The [catalog](../src/ravora/desk_catalog.py) and [starter prompts](../src/ravora/desk_topics.py)
+provide 105 boards of ten items and 516 fictional cases. The program adapts
+item and activity categories from the Statistics Bureau of Japan's
+[Family Income and Expenditure Survey](https://www.stat.go.jp/data/kakei/5.html)
+(2023 to 2025 averages) and [2021 Survey on Time Use and Leisure Activities, Questionnaire A](https://www.stat.go.jp/data/shakai/2021/pdf/qua.pdf),
+and question 2, follow-up 3 of the Agency for Cultural Affairs'
+[2024 survey on the Japanese language](https://www.bunka.go.jp/tokei_hakusho_shuppan/tokeichosa/kokugo_yoronchosa/pdf/94433201_01.pdf).
+The cases, comparisons and rankings are original to the show. The surveys
+are editorial references. The studio does not fetch them at runtime.
 
 ## Configure the channel
 

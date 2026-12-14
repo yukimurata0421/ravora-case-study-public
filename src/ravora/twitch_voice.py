@@ -17,11 +17,14 @@ from ravora.providers import GeminiText, ProviderError
 def profile_live_turn(program, bridge, comment, language):
     from ravora.live_program import youtube_reply_language
 
+    show = getattr(program, 'desk_show', None)
+    if show:
+        bridge.controller.desk_turn = show.viewer(comment)
     if not program.reply_profiles:
         return
     viewer = comment['source'] in VIEWER_CHAT_SOURCES
     if viewer:
-        language = youtube_reply_language(comment['comment'], language)
+        language = 'ja' if show and bridge.controller.desk_turn else youtube_reply_language(comment['comment'], language)
     elif comment['source'] == 'ray-initiative':
         language = program.initiative_language
     controller = bridge.controller
@@ -53,6 +56,11 @@ def profile_live_turn(program, bridge, comment, language):
                 'in supplied facts; say what you do know. Continue the actual topic when invited. '
                 'No stage directions, automatic questions, or filler before the answer.'
             )
+            if ((show and controller.desk_turn is None) or
+                    getattr(getattr(program, 'pipeline', None), 'upcoming_desk', None)):
+                controller.text.prompt += (
+                    '\nThis is ordinary chat. Reply conversationally. Do not issue a verdict, '
+                    'assign a rank or continue a previous case or appeal.')
         else:
             controller.text.prompt = controller.text.viewer_prompt + (
                 '\nLive Twitch audience turn — be a cheeky, quick-witted 2D AI VTuber who drives lively banter (ツッコミ多め・ちょっと生意気寄り), NOT a passive Q&A bot. '
@@ -74,7 +82,7 @@ def profile_live_turn(program, bridge, comment, language):
                 'sentence, roughly 6–16 Japanese characters or 3–8 English words. Put the explanation in '
                 'the next sentence. Honor the listener’s explicit format. Skip acknowledgments and filler.')
         from ravora.conversation_grounding import public_context
-        topics = getattr(getattr(program, 'pipeline', None), 'world_topics', None)
+        topics = None if show else getattr(getattr(program, 'pipeline', None), 'world_topics', None)
         controller.public_grounding = public_context(comment, getattr(program, 'on_air_opening', None),
                                                      topics, time.monotonic(),
                                                      aired_round=tuple(getattr(program,'aired_round',())),

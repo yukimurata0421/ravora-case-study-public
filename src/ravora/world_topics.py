@@ -251,7 +251,7 @@ def archived_rankings(directory, slot, region, now):
     return rows,observed.timestamp()
 
 
-def poll(store, slot, source, region, opts, now, get, *, active=None):
+def poll(store, slot, source, region, opts, now, get, *, active=None, failure_delay=None):
     with store.connect() as db:
         ticket = reserve(db,slot,source,region,opts,now)
     if ticket is None:
@@ -269,15 +269,24 @@ def poll(store, slot, source, region, opts, now, get, *, active=None):
     except Exception as exc:
         outcome = f'http_{exc.code}' if isinstance(exc, HTTPError) else type(exc).__name__
         due = now + (60 if archived else 180 if source == 'google' else 3600)
+        if failure_delay:
+            due = max(due, now + failure_delay(store, source, region, exc))
         if isinstance(exc, HTTPError):
-            retry = exc.headers.get('Retry-After','') if exc.headers else ''
-            if retry.isdecimal():
-                due = max(due, now+int(retry))
+            headers = exc.headers or {}
+            retry = (headers.get('Retry-After') or '').strip()
+            if source == 'x' and exc.code == 429:
+                reset = (headers.get('x-rate-limit-reset') or headers.get('X-Rate-Limit-Reset') or '').strip()
+                if re.fullmatch('[0-9]{1,11}', reset):
+                    due = max(due, int(reset))
+            if retry.isascii() and retry.isdecimal():
+                # Limit integer conversion even on malformed, very long headers.
+                delay = (retry.lstrip('0') or '0')[:12]
+                due = max(due, now + min(int(delay), 253402300799))
             elif retry:
                 from email.utils import parsedate_to_datetime
                 try:
                     due = max(due, parsedate_to_datetime(retry).timestamp())
-                except (TypeError, ValueError, OverflowError):
+                except (OSError, TypeError, ValueError, OverflowError):
                     pass
             exc.close()
         with store.connect() as db:
@@ -1275,7 +1284,15 @@ def start_scheduled(pipeline, slot, profiles, config, env_file, path, stop, *, p
         key = 'conversation_series_' + slot.language + '_socket'
         socket = twitch.get(key)
         article_first = bool(worker and worker.opts.article_reading)
+        desk = getattr(pipeline, 'upcoming_desk', None)
         def attach(socket):
+            if desk is None:
+                return start_series(socket)
+            # A late voice must not reattach news after the switch to the board.
+            with pipeline.lock:
+                if pipeline.upcoming_desk is desk:
+                    start_series(socket)
+        def start_series(socket):
             extra = twitch.get('conversation_series_' + slot.language + '_lookahead_socket')
             try:
                 pipeline.series = ConversationSeries(pipeline, profiles[slot.language], preparation_socket=socket,

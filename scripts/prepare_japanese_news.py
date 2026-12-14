@@ -1,4 +1,4 @@
-"""Write today's Yahoo Japan news stories for the Japanese slot before it opens.
+"""Prepare a Japanese news or participation program for a scheduled slot.
 
 Run before the slot using an operator-provided schedule.
 Each run reads the dated top-picks listing, skips pickups already banked for the slot,
@@ -17,6 +17,7 @@ import sqlite3
 import sys
 import time
 import uuid
+import tomllib
 
 
 from ravora.article_reading import EditionHeld
@@ -53,7 +54,8 @@ def slot_start(day, hour):
 
 
 def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=80, log=print, fetch_primary=None,
-            trends=(), max_trends=5, trend_links=None, trend_aliases=None, max_trend_searches=TREND_SEARCH_LIMIT):
+            trends=(), max_trends=5, trend_links=None, trend_aliases=None, max_trend_searches=TREND_SEARCH_LIMIT,
+            deep_count=len(DEEP_AT)):
     """One pass. Returns counts. ``ask_for(article)`` returns the budgeted model call.
 
     ``max_new`` counts stories sent to the writer. The listing is newest first, so a small
@@ -140,7 +142,7 @@ def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=8
     if yahoo.until > clock() and counts['stopped'] in (None, 'limit'):
         counts['stopped'] = 'source_busy'
     if counts['stopped'] in (None, 'limit', 'short_budget'):
-        counts['deep'] = deepen(bank, slot, ask_for, clock=clock, log=log, get=get,
+        counts['deep'] = deepen(bank, slot, ask_for, clock=clock, log=log, get=get, count=deep_count,
                                 trend_links=trend_links, fetch_primary=paced(fetch_primary) if fetch_primary else None)
     counts['bank'] = bank.summary(slot)
     return counts
@@ -463,11 +465,12 @@ def measure_voice(store, settings, bank, slot, deadline):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--config', type=Path, help='Studio TOML, defaults to studio.toml if present')
     p.add_argument('--hour', type=int, default=19)
     p.add_argument('--date', type=lambda v: datetime.strptime(v, '%Y-%m-%d').date(), help='slot date (JST); default today')
     p.add_argument('--state', type=Path, required=True, help='directory holding world_topics.sqlite3')
-    p.add_argument('--account-db', type=Path, required=True, help='conversation.sqlite3 (budget ledger)')
-    p.add_argument('--env-file', type=Path, required=True)
+    p.add_argument('--account-db', type=Path, help='conversation.sqlite3 (budget ledger)')
+    p.add_argument('--env-file', type=Path)
     p.add_argument('--measure-voice', action='store_true', help='Measure prepared speech with the local GPU voice')
     p.add_argument('--max-new', type=int, default=5, help='pickups to write in this run')
     p.add_argument('--max-ready', type=int, default=80, help='banked stories per slot')
@@ -477,7 +480,22 @@ def main():
     p.add_argument('--max-trend-searches', type=int, default=TREND_SEARCH_LIMIT, help='trend candidates to search in this run')
     args = p.parse_args()
     started = time.monotonic()
-
+    from ravora.desk_show import NEWS_MINUTES, program_mode
+    config_path = args.config or Path('studio.toml')
+    config = tomllib.loads(config_path.read_text()) if args.config or config_path.is_file() else {}
+    mode = program_mode(config) if args.hour == 19 else None
+    if mode:
+        from ravora.desk_sources import prepare as prepare_desk
+        from ravora.twitch_schedule import Slot, PREPARE_SECONDS
+        window = Slot(slot_start(args.date or datetime.now(JST).date(), args.hour), 'ja-19')
+        args.state.mkdir(parents=True, exist_ok=True)
+        preroll = time.time() >= window.start - PREPARE_SECONDS
+        result = prepare_desk(args.state, window, mode, config, env=args.env_file, preroll=preroll)
+        print('JA_DESK_PREP ' + json.dumps(dict(slot=window.start, program=mode, **result)))
+        if mode != 'news_tier':
+            return
+    if not args.account_db or not args.env_file:
+        p.error('News preparation requires --account-db and --env-file')
     from ravora.budget_status import scheduled_limits
     from ravora.conversation import MemoryStore
     from ravora.japanese_primary import fetch_public
@@ -504,7 +522,8 @@ def main():
                          max_new=args.max_new, max_ready=args.max_ready, fetch_primary=fetch_public,
                          trends=recent_trends(args.trends, now), max_trends=args.max_trends,
                          trend_links=recent_links(args.trends, now), trend_aliases=recent_aliases(args.trends, now),
-                         max_trend_searches=args.max_trend_searches)
+                         max_trend_searches=args.max_trend_searches,
+                         deep_count=sum(m < NEWS_MINUTES for m in DEEP_AT) if mode == 'news_tier' else len(DEEP_AT))
         if args.hour == 19 and slot - START_BEFORE <= time.time() < slot - 240:
             try:
                 from ravora.japanese_news_radio import prepare_radio

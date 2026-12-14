@@ -61,8 +61,14 @@ class LiveProgram:
     def __init__(self, pipeline, audio_directory, *, host_language=None, reply_profiles=None,
                  onset_dbfs=None, silence_ms=800, host_trim_db=0.0, host_mic_cleanup=True,
                  ray_reverb_mix=DEFAULT_RAY_REVERB_MIX, bgm=None, prefetch=False, initiative_language=None,
-                 interrupt_initiatives=False, what_if_board=None, reply_extension=False, prompt_title=''):
+                 interrupt_initiatives=False, what_if_board=None, reply_extension=False, prompt_title='', desk_show=None,
+                 upcoming_desk=None):
         self.pipeline = pipeline
+        self.desk_show = desk_show
+        self.desk_turn = None
+        pipeline.upcoming_desk = upcoming_desk
+        if desk_show is not None:
+            pipeline.desk_show = desk_show
         self.pipeline.program_readings = True
         self.reading_beat = None
         self.bridge = pipeline.bridge
@@ -94,7 +100,7 @@ class LiveProgram:
         self.policy_generation = 0
         if interrupt_initiatives:
             from ravora.speech_priority import SpeechPriority
-            self.speech_policy = SpeechPriority(board=what_if_board is not None)
+            self.speech_policy = SpeechPriority(board=what_if_board is not None or bool(desk_show or upcoming_desk))
             tail = self.reverb.tail_samples / RATE if self.reverb.mix else 0
             self.bridge.controller.initiative_audio_limit = self.speech_policy.max_seconds - tail
             self.bridge.controller.initiative_max_sentences = self.speech_policy.max_initiative_sentences
@@ -191,7 +197,7 @@ class LiveProgram:
     _profile = profile_live_turn
 
     def _prefetch_viewer(self, *, sentence_end=False):
-        if self.slot_draining:
+        if self.slot_draining or (self.desk_turn and not self.desk_turn.announced):
             return
         pipeline = self.pipeline
         pending = pipeline.prepared
@@ -324,6 +330,28 @@ class LiveProgram:
             host_in_progress = self.drain_host and (self.host_recognition or self.pending_host or self.speech_policy.host_speaking(self))
             return bool((self.token and not self._interruptible_initiative()) or host_in_progress)
 
+    def start_tier(self, reason):
+        """記事とTier表の切替は発話の間だけ。同一のチャット、音声、送出を使い続ける。"""
+        pipe = self.pipeline
+        desk = pipe.upcoming_desk
+        with pipe.lock:
+            if pipe.series:
+                pipe.series.stop_preparing()
+                pipe.retired_series, pipe.series = pipe.series, None
+            if pipe.world_topics:
+                pipe.world_topics.stop.set()
+            pipe.upcoming_desk = None
+            self.desk_show = pipe.desk_show = desk
+            self.news_show = False
+            self.audible_article_topic = self.audible_reading = None
+            self.presented_headline = self.on_air_opening = self.round_on_air = None
+            self.listener_card = ()
+            self.series_signal_at = 0
+            if self.on_air_thread:
+                from ravora.on_air_thread import OnAirThread
+                self.on_air_thread = pipe.inbox.on_air_thread = OnAirThread()
+        print(f'JA_TIER_START elapsed_s={desk.now:.1f} reason={reason}', flush=True)
+
     def _begin(self):
         if self.twitch_intake:
             self.twitch_intake.wake_idle(self)
@@ -368,9 +396,19 @@ class LiveProgram:
         else:
             if self.pipeline.prepared:
                 return
+            if desk := self.pipeline.upcoming_desk:
+                voice = getattr(self.pipeline.world_topics, 'voice_thread', None)
+                preparing = bool(voice and voice.is_alive())
+                if reason := desk.news_end_reason(self.pipeline.series, preparing=preparing):
+                    self.start_tier(reason)
             drain_args = {'only_receipt':self.host_recognition[0]} if self.slot_draining else {}
             select_started = time.time()
             allow_initiative = quiet and not self.slot_draining and not (self.topic_ending and self.topic_ending.pending)
+            if self.desk_show or self.pipeline.upcoming_desk:
+                if self.desk_show:
+                    self.desk_show.sync()
+                if self.transport and self.transport.status()['state'] != 'writing':
+                    allow_initiative = False
             value = self.pipeline.next(allow_host_input=True, allow_initiative=allow_initiative,
                                        prefer_host=self.interrupt_initiatives, **drain_args)
             if not value['available']:
@@ -416,6 +454,9 @@ class LiveProgram:
         self.host_turn = comment['source'] == 'live-host'
         self.initiative_waiting = comment['source'] == 'ray-initiative'
         opening = self.pipeline.active_followup
+        if self.desk_show:
+            self.desk_turn = getattr(opening, 'desk_turn', None) or self.bridge.controller.desk_turn
+            self.desk_show.begin(self.desk_turn)
         self.reading_beat = opening if getattr(opening, 'article_url', '') else None
         self.reading_chunks = self.unit_samples = 0
         self.reading_progress = time.monotonic()
@@ -459,7 +500,10 @@ class LiveProgram:
         import importlib
         from ravora import speech_priority
         with self.lock:
-            replacement = importlib.reload(speech_priority).SpeechPriority(board=getattr(self, 'what_if_board', None) is not None)
+            board = (getattr(self, 'what_if_board', None) is not None
+                     or getattr(self, 'desk_show', None) is not None
+                     or getattr(self.pipeline, 'upcoming_desk', None) is not None)
+            replacement = importlib.reload(speech_priority).SpeechPriority(board=board)
             refresh_english_voice(self)
             if self.observations and replacement.version != self.speech_policy.version:
                 self.observations.speech_policy(self.frame,replacement.version)
@@ -522,6 +566,9 @@ class LiveProgram:
 
     def _end(self, played=False, *, keep_prepared=False):
         self._flush_signal()
+        if self.desk_show:
+            self.desk_show.finish(self.desk_turn, played)
+            self.desk_turn = None
         self.prefetched_comment = None
         if self.pipeline.prepared:
             if not played and not keep_prepared:
@@ -584,6 +631,18 @@ class LiveProgram:
 
     def next_frame(self):
         with self.lock:
+            if self.desk_show:
+                inbox = self.pipeline.inbox
+                if inbox.removal_revision != self.desk_show.removal_revision:
+                    self.desk_show.remove_deleted(inbox)
+                    for bridge in (self.bridge, self.pipeline.prepared.bridge if self.pipeline.prepared else None):
+                        turn = getattr(getattr(bridge, 'controller', None), 'desk_turn', None)
+                        if turn and turn.cue.origin and inbox.removed_turn(turn.cue.origin):
+                            if bridge is self.bridge and self.token:
+                                self.pipeline.cancel('source_deleted')
+                                self._end()
+                            elif bridge is not self.bridge:
+                                self.pipeline.discard_prepared('source_deleted')
             if self.topic_ending:
                 self.topic_ending.observe(self)
                 if self.topic_ending.ended:
@@ -652,6 +711,10 @@ class LiveProgram:
             prompt = getattr(self, 'prompt_title', '')
             extra = {'prompt_title': prompt, 'language': self.initiative_language if prompt else
                      self.conversation_language or self.pipeline.s.language[:2]}
+            if self.desk_show:
+                card = self.desk_show.snapshot(self.desk_turn)
+                extra.update(language='ja', desk_card=card,
+                             header_subtitle='勝手にTier表' if card.kind == 'tier' else 'AIジャッジ')
             if getattr(self, "what_if_board", None) is not None:
                 display_lang = self.initiative_language or self.conversation_language or self.pipeline.s.language[:2]
                 board = self.what_if_board.snapshot(display_lang)
@@ -921,11 +984,12 @@ class LiveProgram:
             played = self.pipeline.played(self.token, program_latency=self.latency)
             if played:
                 if self.last_signal:
-                    self.unit_complete = (self.finished_article_turn == self.token['turn_id'] or bool(
+                    self.unit_complete = (bool(self.desk_turn and self.desk_turn.announced)
+                        or self.finished_article_turn == self.token['turn_id'] or bool(
                         getattr(opening, 'offer', None) and not getattr(opening,'article_url','')
                         and not getattr(opening,'upcoming',()) and not getattr(opening,'sections',())))
                     world = self.pipeline.world_topics
-                    if hasattr(world, 'acknowledge_topic'):
+                    if not self.desk_show and hasattr(world, 'acknowledge_topic'):
                         last_unit = self.unit_complete
                         self.unit_complete = world.acknowledge_topic(opening,last_unit,samples=self.unit_samples)
                         citation = getattr(opening,'article_citation',None) or {}
@@ -983,6 +1047,15 @@ class LiveProgram:
 
     def encoded(self, stage):
         with self.lock:
+            turn = getattr(self, 'desk_turn', None)
+            if (turn and turn.decision and not turn.announced and stage.speaker == 'Ray' and self.clip
+                    and getattr(self.clip, 'chunk_index', None) == turn.stamp_index
+                    and self.bridge.fence.current(self.token)):
+                if self.frame_signal and self.clip.frame_start < len(self.clip.pcm):
+                    turn.voiced = True
+                if (turn.voiced and self.clip.done and self.clip.position >= len(self.clip.pcm)
+                        and ''.join(self.clip.pages) == turn.cue.announcement(turn.decision.value)):
+                    self.desk_show.announce(turn, self.token['turn_id'])
             if stage.speaker == 'Host':
                 self.round_on_air = None
                 self.on_air_opening = None

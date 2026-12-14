@@ -884,10 +884,14 @@ class ConversationSeries:
                 sentence = line.number
             return OnAirTopic.from_article(article, line.kind, self.read_index + 1, sentence, check=line.check)
 
-    def close(self):
+    def stop_preparing(self):
+        """送出スレッドでは新たな先読みだけを止め、ワーカーの回収は終了時に行う。"""
         with self.lock:
             self.closed = True
             self._invalidate()
+
+    def close(self):
+        self.stop_preparing()
         self.thread.join(timeout=self.settings.timeout + 2)
         if self.feature_worker:
             self.feature_worker.shutdown(wait=True,cancel_futures=True)
@@ -1801,7 +1805,7 @@ class ConversationSeries:
                         self.article_backoff = self.clock() + (300 if 'LIMIT' in str(exc) else 30)
             if self.prepared_only:
                 raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
-        if self.awaiting_first_article:
+        if self.awaiting_first_article or getattr(self.pipe, 'upcoming_desk', None):
             raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
         if self.in_depth() and world.needs_topics():
             signal = self._available_signal(world,parent,epoch) if world.signal_readings else None

@@ -27,7 +27,7 @@ def bgm_tracks(config, root):
 
 
 def stereo_blocks(path):
-    resampler = av.AudioResampler(format='s16', layout='stereo', rate=RATE)
+    resampler = av.AudioResampler(format='s16', layout='stereo', rate=RATE, threads=1)
     with path.open('rb') as file, av.open(file, format='mp3') as source:
         if not source.streams.audio:
             raise ValueError('BGM_AUDIO_STREAM_MISSING')

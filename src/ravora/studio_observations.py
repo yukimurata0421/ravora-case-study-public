@@ -150,7 +150,8 @@ class StudioObservations:
         from ravora.world_topics import spoken_phase, spoken_topic_key
         article = getattr(beat, 'article_citation', {}) or {}
         topic = spoken_topic_key(beat)
-        phase = spoken_phase(beat)
+        desk = getattr(beat, 'desk_turn', None)
+        phase = 'desk_' + desk.cue.kind if desk else spoken_phase(beat)
         self._enqueue('INSERT INTO studio_program_units(turn_id,session,topic_key,phase,sentence,opened) VALUES(?,?,?,?,?,?)',
                       (turn,self.session,topic,phase,article.get('sentence'),stamp))
 

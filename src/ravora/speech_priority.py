@@ -73,7 +73,7 @@ class SpeechPriority:
             if getattr(program, 'reading_beat', None) and program.initiative_language == 'ja':
                 self._news_boundary(program, turn)
                 return False
-            if getattr(program.pipeline.active_followup, 'preparation', ''):
+            if getattr(program.pipeline.active_followup, 'preparation', '') or getattr(program, 'desk_turn', None):
                 if self.fading_turn != turn:
                     program.clip.fade_to_boundary()
                     self.fading_turn = turn

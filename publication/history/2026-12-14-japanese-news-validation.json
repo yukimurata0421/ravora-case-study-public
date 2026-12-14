@@ -1,0 +1,62 @@
+{
+  "status": "PASS_JAPANESE_NEWS_RADIO",
+  "validated_at_jst": "2026-12-14T06:31:05+09:00",
+  "scope": "Offline installed package and fictional news. The coverage command read synthetic timing records. Live collection, paid inference, GPU speech generation and broadcast delivery are outside these checks.",
+  "checks": {
+    "python_version": "3.14.4",
+    "installed_with_media": {
+      "discovered": 1185,
+      "passed": 1183,
+      "skipped": 2,
+      "failures": 0,
+      "errors": 0
+    },
+    "installed_without_media": {
+      "discovered": 1051,
+      "passed": 915,
+      "skipped": 136,
+      "failures": 0,
+      "errors": 0
+    },
+    "external_socket_guard_rejections": 0,
+    "cli": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "character_interview_matches_fixture": true,
+    "node_media_tests": {
+      "passed": 14,
+      "skipped": 0,
+      "failed": 0
+    },
+    "wheel": {
+      "sha256": "01a2a77457d4450e0035be6eae7ce86025040b5355bbf234795adfa2158e3446",
+      "package_files_compared": 271
+    },
+    "japanese_news": {
+      "rewrite_and_replay": true,
+      "approved_report_only_playback": true,
+      "duplicate_request_held": true,
+      "synthetic_clips_reused": true,
+      "synthetic_timing_chunks": 4,
+      "synthetic_seconds": 30,
+      "shortfall_detected": true
+    },
+    "publication": {
+      "files": 507,
+      "hashes": 505,
+      "unexpected_files": 0,
+      "private_defaults": 0,
+      "broken_local_links": 0,
+      "secret_scan_findings": 0
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "started_broadcast": false,
+  "production_deployment": false,
+  "previous_validation": "publication/history/2026-12-12-ray-desk-validation.json"
+}

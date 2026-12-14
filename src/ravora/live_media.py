@@ -56,7 +56,8 @@ def decode_wav(data):
     if not 0 < len(data) <= 12 * 1024 ** 2:
         raise ValueError('INVALID_PROGRAM_AUDIO')
     parts = bytearray()
-    convert = av.AudioResampler(format='s16', layout='mono', rate=RATE)
+    # 発話ごとのフィルターが循環参照の回収までスレッド群を保持しないようにする。
+    convert = av.AudioResampler(format='s16', layout='mono', rate=RATE, threads=1)
     with av.open(io.BytesIO(data), format='wav') as source:
         for frame in source.decode(audio=0):
             for converted in convert.resample(frame):
@@ -102,6 +103,7 @@ class Stage:
     emotion: object = None  # Immutable ray_emotion.Expression shared by the rig and desk.
     voice: float = 0.0  # dry Ray PCM, never the background track
     chat_glance: bool = False
+    desk_card: object = None
 
     @property
     def display_topic(self):
@@ -189,7 +191,7 @@ class SpeechPrefix:
         self.text = text
         self.layout = caption_layout(text)
         self.single_page = len(self.layout[1]) == 1
-        self.converter = av.AudioResampler(format='s16', layout='mono', rate=RATE)
+        self.converter = av.AudioResampler(format='s16', layout='mono', rate=RATE, threads=1)
         self.pending = bytearray()
         self.consumed = 0
 

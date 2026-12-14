@@ -1,0 +1,23 @@
+# Merge these keys into the operator's studio.toml for the Japanese 19:00 slot.
+# Supply an MP3 you may broadcast, relative to that file.
+[youtube_live]
+bgm_tracks = ["music/bed.mp3"]
+
+[twitch_live]
+ja_program = "news_tier"
+conversation_series = true
+managed_preparation_voice = true
+managed_preparation_voice_ja_gpu = true
+# For a managed worker, supply your own pinned preparation_image_ja.
+# Alternatively configure conversation_series_ja_socket for an existing voice.
+
+[world_topics]
+enabled = true
+article_reading = true
+hours_jst = [19]
+ja_region = "JP"
+x_monthly_cents = 0
+
+[desk_sources]
+google = true
+x = false

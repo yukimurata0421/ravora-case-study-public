@@ -29,6 +29,9 @@ class InputPipeline:
         self.audience_present = None
         self.audience_size = None
         self.opening_prompt = None
+        self.desk_show = None
+        self.upcoming_desk = None
+        self.retired_series = None
         self.world_topics = None
         self.series = None
         self.program_readings = False
@@ -94,6 +97,8 @@ class InputPipeline:
                 'fixture_page':getattr(self,'fixture_result',None),'memory_worker':self.bridge.controller.memory_worker.snapshot()}
 
     def audience_allows_initiative(self):
+        if self.desk_show is not None or self.upcoming_desk is not None:
+            return True
         if self.audience_size is None:
             return self.audience_present is None or bool(self.audience_present())
         return bool(self.audience_size())
@@ -129,8 +134,19 @@ class InputPipeline:
             live = self.s.comment_source in VIEWER_CHAT_SOURCES or (allow_host_input and self.s.comment_source=='developer')
             if (live and allow_initiative and character and self.s.character_initiative_enabled
                     and not self.retiring_initiative):
-                series_beat = (self.series.peek() if self.series and self.audience_size and self.audience_allows_initiative()
+                series_beat = (self.series.peek() if self.series and (self.audience_size or self.upcoming_desk) and self.audience_allows_initiative()
                                and character.max_initiatives == -1 else None)
+                if desk := self.upcoming_desk:
+                    # 事前に用意した挨拶と記事だけを受け取る。原稿待ちを雑談で埋めない。
+                    if not getattr(series_beat, 'article_url', ''):
+                        if desk.news_waiting is None:
+                            desk.news_waiting = desk.now
+                        return {'available':False, 'finished':False}
+                    desk.news_waiting = None
+                if self.desk_show:
+                    series_beat = self.desk_show.offer()
+                    if not series_beat:
+                        return {'available':False, 'finished':False}
                 if not series_beat and (getattr(self.series,'prepared_only',False) or
                                         getattr(self.series,'measuring_feature',False) is True or
                                         getattr(getattr(self.world_topics,'opts',None),'in_depth',False) is True or
@@ -151,10 +167,10 @@ class InputPipeline:
                         thread = replace(thread, topic=board['category'], angle='', board_question=board['prompt'])
                 if self.inbox.store.can_initiate(thread,self.s.mode):
                     initiative = Comment('ray-initiative',self.inbox.session,offer.message_id if offer and not getattr(thread,'depth',0) else uuid.uuid4().hex,'ray','Ray',
-                                         thread.message,time.time())
+                                         thread.message,self.inbox.clock())
                     comment = self.inbox.claim_idle_initiative(initiative)
                     if comment:
-                        if series_beat:
+                        if series_beat and not self.desk_show:
                             self.series.claim(series_beat)
                         if offer:
                             self.world_topics.taken.add(offer.revision)
@@ -382,6 +398,8 @@ class InputPipeline:
         self.stop.set();self.cancel('session_closed')
         if self.series:
             self.series.close()
+        if self.retired_series:
+            self.retired_series.close()
         if self.prepared:
             self.prepared.bridge.worker.join(timeout=self.s.turn_timeout + self.s.timeout + 1)
             self.reap_prepared()

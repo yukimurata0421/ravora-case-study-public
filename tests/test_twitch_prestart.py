@@ -196,6 +196,102 @@ class PrestartTests(unittest.TestCase):
             with av.open(str(target)) as media:
                 self.assertIsNotNone(next(media.decode(**{stream:0})))
 
+    @unittest.skipUnless(__import__('importlib.util').util.find_spec('av'), 'studio extra required')
+    def test_news_and_tier_share_one_scheduled_receiver(self):
+        from test_twitch_playout import _wav_bytes
+        self.slot = next(slot for slot in slots_on(date(2026,12,8)) if slot.arm == 'ja-19')
+        self.clock = float(self.slot.start)
+        def speak(text, path, **kwargs):
+            Path(path).write_bytes(_wav_bytes(.1))
+            return dict(duration=.1,source='fixture')
+        def decide(prompt, data, schema, limit, temperature, dispatch, **kwargs):
+            dispatch(512,limit)
+            if data['action']=='tier_review':
+                return dict(edits=[],extra='',question='一番好きなのはどれ？'),{}
+            return dict(rank='S',before='ここは勢いを買いたい。',after='手間が減るのもいいね。',
+                        question='違う見方はある？'),{}
+        self.enterContext(patch('ravora.aivis_voice.KanonSpeech.create', side_effect=speak))
+        self.enterContext(patch('ravora.providers.GeminiText.inquiry_request',side_effect=decide))
+        self.enterContext(patch('ravora.providers.GeminiStreamConnection.prepare_for_turn',return_value=False))
+        import av
+        import numpy as np
+        from ravora.live_transport import rtmps_output
+        root=self.db.path.parent.parent
+        config = root/'studio.toml'
+        config.write_text('[youtube_live]\nbgm_tracks=["bed.mp3"]\n[twitch_live]\nja_program="news_tier"\n'
+                          'conversation_series=true\n[world_topics]\nenabled=true\narticle_reading=true\n')
+        series = None
+        def newsroom(pipe, slot, profiles, *args, **kwargs):
+            nonlocal series
+            import time
+            from ravora.article_reading import Article, EDITIONS, Line, Reading
+            from ravora.conversation_series import ConversationSeries
+            from ravora.world_topics import Options, WorldTopics
+            world = pipe.world_topics = WorldTopics(root/'topics.db',pipe.inbox.store,pipe.inbox.session,
+                    self.slot,Options('ja','JP','JP',0,''),clock=lambda:self.clock)
+            world.thread = Mock()
+            lines = ('新しい路線の運行が始まります。',)
+            article = Article(EDITIONS[0],lines,'rail',(),self.slot.end)
+            world.articles = (article,)
+            series = pipe.series = ConversationSeries(pipe,profiles['ja'],prepared_only=True,article_first=True)
+            self.assertTrue(series.stage_reading(Reading(article,(Line('text',1,lines[0]),))))
+            deadline = time.monotonic()+4
+            while not series.opening_headline():
+                self.assertLess(time.monotonic(),deadline,series.error)
+                time.sleep(.01)
+            return world
+        self.enterContext(patch('ravora.world_topics.start_scheduled',side_effect=newsroom))
+        bed = np.tile(np.array([10000,-10000],dtype=np.int16),(4800,1))
+        self.enterContext(patch('ravora.live_bgm.stereo_blocks',side_effect=lambda _:iter([bed])))
+        target=root/'receiver.flv'
+        cards = []
+        news = []
+        def render(stage):
+            if stage.current_topic and stage.caption == '新しい路線の運行が始まります。':
+                news.append(stage.caption)
+                self.clock = self.slot.start + 3001
+            if stage.desk_card:
+                cards.append(stage.desk_card)
+            return av.VideoFrame(160,96,'yuv420p')
+        scene=SimpleNamespace(render=render,avatar=None,clip=None)
+        @contextmanager
+        def local_receiver(_destination,streams):
+            with rtmps_output(str(target),streams) as out:
+                yield out
+        healthy=dict(offline=True,matches_slot=True,user_id='41',client_id='test')
+        env=dict(RAVORA_API_ENABLED='true', RAVORA_CHARACTER_INITIATIVE_ENABLED='true',RAVORA_CHARACTER_MAX_INITIATIVES='-1',
+                 GEMINI_API_KEY='a',JEV_API_KEY='b',GOOGLE_TTS_API_KEY='c',
+                 TWITCH_STREAM_KEY='dummy-publish-key-for-test')
+        output = io.StringIO()
+        def studio(args, *, scheduled):
+            args[args.index('--seconds')+1]='4'
+            args.extend(['--scene-dir', str(root), '--config', str(config)])
+            youtube_live.main(args,scheduled=scheduled,operator_stop=self.stop)
+        # Keep the local receiver test off the host's GPU and voice sockets.
+        with (patch.dict(os.environ,env,clear=True), redirect_stdout(output),
+              patch('ravora.twitch_voice.warm_twitch_voices') as warm,
+              patch.object(youtube_live.signal,'signal'), patch('ravora.live_media.SIZE',(160,96)),
+              patch('ravora.live_media.Scene',return_value=scene),
+              patch('requests.Session.request',side_effect=AssertionError('unexpected HTTP request')),
+              patch('ravora.twitch_schedule_api.prepare_channel',return_value=healthy),
+              patch('ravora.twitch_ack.TwitchPeer._resolve'), patch('ravora.twitch_audience.TwitchAudience'),
+              patch('ravora.input_pipeline.InputPipeline.start'), patch('ravora.live_transport.rtmps_output',local_receiver)):
+            twitch_schedule.launch(self.slot,self.db,studio,clock=lambda:self.clock)
+        warm.assert_called_once()
+        self.assertTrue(news and series.closed)
+        self.assertIn('reason=article_boundary',output.getvalue())
+        from ravora.database import Connection
+        from ravora.desk_bank import DB_NAME
+        self.assertTrue(any(c.board and c.result == 'S' for c in cards), output.getvalue()[-600:])
+        with Connection(root/'state'/DB_NAME, readonly=True) as db:
+            heard = db.execute('SELECT title FROM plays WHERE slot=?', (self.slot.start,)).fetchall()
+        self.assertEqual(heard, [(next(c.title for c in cards if c.board),)])
+        with self.db.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM twitch_schedule_runs r JOIN studio_sessions s USING(session)').fetchone()[0],1)
+        for stream in ('video','audio'):
+            with av.open(str(target)) as media:
+                self.assertIsNotNone(next(media.decode(**{stream:0})))
+
     def test_uncertain_publish_is_terminal(self):
         def run(args,**kw):
             args.publish_attempted=True

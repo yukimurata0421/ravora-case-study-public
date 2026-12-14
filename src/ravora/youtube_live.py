@@ -70,7 +70,8 @@ def run(args, *, scheduled=None, operator_stop=None):
     live_config = config.get('youtube_live', {})
     if not isinstance(live_config, dict):
         raise SettingsError('INVALID_PROGRAM_VIDEO_ENCODER')
-    scheduled_idle = None
+    from ravora.desk_show import DeskShow, NEWS_MINUTES, program_mode
+    scheduled_idle = desk_mode = None
     if twitch:
         twitch_config = config.get('twitch_live', {})
         if not isinstance(twitch_config, dict):
@@ -80,7 +81,12 @@ def run(args, *, scheduled=None, operator_stop=None):
             limits = scheduled_limits(s)
             s = replace(s, monthly_reply_llm_usd=limits['reply_llm_usd'],
                         monthly_tts_chars=limits['tts_characters'], stt_monthly_audio_seconds=limits['cloud_stt_seconds']).validate()
-        scheduled_idle = twitch_config.get('scheduled_audience_idle_seconds', 120) if scheduled else None
+            desk_mode = program_mode(config, scheduled.language) if scheduled.arm == 'ja-19' else None
+            if desk_mode and (not s.character_enabled or not s.character_initiative_enabled
+                              or s.character_max_initiatives != -1 or s.max_chunks < 6):
+                raise SettingsError('JA_DESK_REQUIRES_RECURRING_SPEECH_AND_SIX_CHUNKS')
+        if scheduled and not desk_mode:
+            scheduled_idle = twitch_config.get('scheduled_audience_idle_seconds', 120)
         if scheduled_idle is not None:
             s = replace(s, character_idle_seconds=scheduled_idle).validate()
         video_encoder = validate_video_encoder(twitch_config.get('video_encoder', 'libx264'), twitch=True)
@@ -133,6 +139,7 @@ def run(args, *, scheduled=None, operator_stop=None):
                   'bgm_missing_tracks': [track.stem for track in playlist if not track.is_file()]}
         if twitch:
             from ravora.twitch_chat import cli_config_path
+            report['ja_program'] = program_mode(config) or 'news'
             report.update(twitch_ja_tts=s.twitch_ja_tts, twitch_en_tts=s.twitch_en_tts,
                           tts_language_confidence=s.tts_language_confidence)
             report.update(publish_destination=destination, chat_input='twitch' if twitch_chat else 'host_only',
@@ -191,6 +198,8 @@ def run(args, *, scheduled=None, operator_stop=None):
         bgm = LoopingMusic(playlist, bgm_db) if playlist else None
         if bgm is not None:
             stack.callback(bgm.close)
+        if desk_mode and (not bgm or not bgm.prime()):
+            raise SettingsError('DESK_WAITING_MUSIC_UNAVAILABLE')
         broadcast = None
         previous_id = None
         if scheduled:
@@ -248,19 +257,24 @@ def run(args, *, scheduled=None, operator_stop=None):
         if type(silence) is not int or not 300 <= silence <= 2500:
             raise SettingsError('INVALID_END_SILENCE_MS')
         from ravora.what_if_board import WhatIfBoard, select_prompt
-        board = WhatIfBoard(select_prompt(now=scheduled.start)) if twitch and scheduled else None
+        desk = DeskShow.for_slot(stack, store.path.parent, desk_mode, scheduled) if desk_mode else None
+        news_first = (desk_mode == 'news_tier' and not desk.tier_started
+                      and desk.now < NEWS_MINUTES*60 and config.get('world_topics', {}).get('article_reading')
+                      and config['world_topics'].get('enabled') and twitch_config.get('conversation_series'))
+        board = WhatIfBoard(select_prompt(now=scheduled.start)) if twitch and scheduled and not desk else None
         program = LiveProgram(pipeline, audio, host_language=language, reply_profiles=profiles,
                               onset_dbfs=onset, silence_ms=silence, host_trim_db=host_trim_db,
                               host_mic_cleanup=host_mic_cleanup, ray_reverb_mix=ray_reverb_mix, bgm=bgm, prefetch=args.prefetch,
                               initiative_language=scheduled.language if scheduled else None, interrupt_initiatives=bool(scheduled),
-                              what_if_board=board, reply_extension=bool(twitch and scheduled))
+                              what_if_board=board, reply_extension=bool(twitch and scheduled),
+                              desk_show=None if news_first else desk, upcoming_desk=desk if news_first else None)
         program.voice_env_file = args.env
         if scheduled and profiles:
             from ravora.ray_emotion import attach
             attach(stack, pipeline, scheduled, config)
-            program.news_show = bool(config.get('world_topics', {}).get('article_reading'))
+            program.news_show = bool(news_first or (not desk and config.get('world_topics', {}).get('article_reading')))
         stack.callback(program.close)
-        if scheduled and profiles:
+        if scheduled and profiles and (not desk or news_first):
             from ravora.world_topics import start_scheduled
             topics = start_scheduled(pipeline, scheduled, profiles, config, args.env, ROOT/'state/world_topics.sqlite3', stop)
             if topics:
@@ -364,7 +378,7 @@ def run(args, *, scheduled=None, operator_stop=None):
             observations = program.observe('youtube', s.youtube_video_id, 'configured_youtube_video')
         else:
             observations = program.observe(destination or 'local')
-        if scheduled_idle is not None:
+        if scheduled_idle is not None or news_first:
             pipeline.audience_present = observations.has_audience
             pipeline.audience_size = observations.audience_size
         if scheduled:

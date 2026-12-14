@@ -553,6 +553,7 @@ class SpeechController:
         start=self.clock();wall_start=time.time();deadline=start+self.s.turn_timeout
         initiative=viewer.startswith('ray-initiative:')
         brief = initiative and self.initiative_audio_limit is not None
+        desk = getattr(followup, 'desk_turn', None) if initiative else getattr(self, 'desk_turn', None)
         live_host = viewer == viewer_key('live-host','host')
         take = studio_take.for_turn(self.store, turn_id) if live_host else None
         character_epoch = None
@@ -1007,7 +1008,7 @@ class SpeechController:
             self.store.call_state(key,state,code=code);publish('call_failed',call_id=key,provider=provider,code=code,state=state)
             return code
 
-        extension = getattr(self, 'extension_turn', None) if self.s.api_enabled and voices and not claimed_role else None
+        extension = getattr(self, 'extension_turn', None) if self.s.api_enabled and voices and not claimed_role and not desk else None
         if twitch_viewer:
             from ravora.twitch_banter import mode_for
             viewer_tone = mode_for(comment)
@@ -1016,14 +1017,16 @@ class SpeechController:
                 extension = None
         original_pieces = []
 
-        def inquiry_call(offer, purpose, generate):
-            if not current() or not self.grounding_current(offer):
+        def inquiry_call(offer, purpose, generate, *, valid=None):
+            if valid is None:
+                valid = lambda: self.grounding_current(offer)
+            if not current() or not valid():
                 return False
             job = prepared('gemini','generate',{'purpose':purpose})
             sent = False
             def book(size, limit):
                 nonlocal sent
-                if not current() or not self.grounding_current(offer):
+                if not current() or not valid():
                     raise ProviderError('TURN_CANCELLED')
                 if self.s.mode=='cloud' and self.s.monthly_reply_llm_usd:
                     self.store.dispatch_budgeted_reply(job,size,limit,1,self.s.monthly_reply_llm_usd)
@@ -1038,7 +1041,7 @@ class SpeechController:
                 self.store.call_usage(job,usage)
                 received(job,'gemini')
                 accepted(job,'gemini')
-                return value if current() and self.grounding_current(offer) else None
+                return value if current() and valid() else None
             except Exception as exc:
                 # No generated text may be aired on an inconclusive review.
                 code = str(exc) if isinstance(exc,ProviderError) else 'TOPIC_REVIEW_UNAVAILABLE'
@@ -1176,6 +1179,26 @@ class SpeechController:
                 return output
 
             try:
+                if desk:
+                    def ask(prompt, data, schema):
+                        review = data.get('action') == 'tier_review'
+                        tokens = 1200 if desk.cue.kind == 'tier' else 512
+                        return inquiry_call(None, 'desk_' + data['action'],
+                            lambda book: self.text.inquiry_request(prompt, data, schema, tokens, .25 if review else .65, book, compact=True),
+                            valid=lambda: self.reply_playable is None or self.reply_playable())
+
+                    cloud = self.s.mode == 'cloud' and self.s.api_enabled and self.s.monthly_reply_llm_usd
+                    metrics['desk'] = {}
+                    for output in desk.outputs(ask if cloud else None, metrics['desk'], max_chunks=self.s.max_chunks):
+                        if initiative:
+                            metrics['initiative_lines_selected'] = desk.chunks
+                        if not current():
+                            return
+                        if metrics['first_sentence_ms'] is None:
+                            metrics['first_text_ms'] = metrics['first_sentence_ms'] = round((self.clock()-start)*1000,2)
+                        publish('character_action', **output.action())
+                        put(output)
+                    return
                 if series:
                     metrics['conversation_series'] = dict(preparation=series.preparation, parent=series.parent,
                         depth=series.depth, question=series.question, next_question=series.next_question,
@@ -2020,7 +2043,7 @@ class SpeechController:
                     # Validate each mini-talk segment WAV before publishing.
                     with wave.open(str(path),'rb') as wav:
                         seconds = wav.getnframes()/wav.getframerate()
-                    if seconds > (25 if series else self.initiative_audio_limit):
+                    if seconds > (25 if series or desk else self.initiative_audio_limit):
                         if index == 0 or metrics.get('world_topic_inquiry'):
                             metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
                         path.unlink(missing_ok=True)
@@ -2031,7 +2054,7 @@ class SpeechController:
                 self.store.record_utterance(turn_id,index,sentence,path,duration)
                 if metrics['first_audio_ready_ms'] is None:metrics['first_audio_ready_ms']=round((self.clock()-start)*1000,2)
                 opening = {}
-                if brief and (series or getattr(self.text.stream, 'ray_public_output', False)) and 'initiative_lines_selected' in metrics:
+                if brief and (series or desk or getattr(self.text.stream, 'ray_public_output', False)) and 'initiative_lines_selected' in metrics:
                     opening['initiative_has_tail'] = index + 1 < metrics['initiative_lines_selected']
                 caption = timing.get('trend_caption',sentence) if (getattr(series,'stance','') == 'signal' or
                     (recap_clip and public_ground.aired_revision.startswith('x-signal-'))) else sentence
@@ -2058,6 +2081,8 @@ class SpeechController:
             elif self.clock()>=deadline:raise ProviderError('TURN_DEADLINE')
             elif brief and metrics.get('initiative_hold') and (not reply or (metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG' and metrics['first_audio_ready_ms'] is None)):
                 status,code='held',metrics['initiative_hold']
+            elif desk and brief and len(reply) != desk.chunks:
+                status,code='held','DESK_INCOMPLETE_WORDING'
             elif (account := metrics.get('world_topic_inquiry')) and len(reply) != len(account['parts']):
                 status,code='held','WORLD_TOPIC_INCOMPLETE_WORDING'
             elif not reply:raise ProviderError('EMPTY_GENERATED_REPLY')
