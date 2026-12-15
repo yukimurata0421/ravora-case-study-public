@@ -113,6 +113,9 @@ DRAFT = (
     'この件でしか成立しない疑問を自分で発見し、矛盾に見える二つがなぜ両立するか、具体的な選択の代償、'
     '判断を覆す条件など、今回本当に面白いところだけを掘る。仮定と報道を区別し、資料にない人名、数字、'
     '経験、出来事、引用や当事者の本音を作らない。人間の家族、生活、過去、身体や配信歴を捏造しない。'
+    '資料にない原因や落ち度を推量で補わない。再発しただけで以前の対策の中身や成否を決めない。'
+    '別々のfactsで伝えた割合を一文に並べ直さない。考察は数字を再読せず、'
+    '対象の違いや、どんな条件なら判断が変わるかから始める。割合から当事者の意志や動機を推測しない。'
     '前向きな一般論、応援、担当者ごっこ、日常への置換、資料や構成への言及は禁止。'
     'blocksの各段落は同じ話題を一歩進める独立した考え。anchorは中心となるfactsのキー。'
     'pointは結論と根拠を端的に示す内部用の短文。speechは実際の口語を一文ずつ配列に。'
@@ -221,6 +224,7 @@ EDIT = (
     'reportもspeechも親しみのあるタメ口。論文やニュース記事の文末、解説の予告、見出しは使わない。'
     'speechはその事実から進んだ私独自の考え。どこで引っかかって、何を比べたら考えがどう変わるのか、'
     '言い切れないならどんな条件で変わるのか、具体的に。言葉の選び方や数字が持つ限界を見つけるのも好き。'
+    '別々の報道を「一方で」とつないで数値を再掲しない。数値から当事者の意志や動機を推測しない。'
     '同じ結論の繰り返しや、単なる言い直しにしない。毎回同じ型で始めたり締めたりしない。'
     '記事固有の疑問を深められる限り話す。一つの考えにつき3〜6文程度を目安に、各文を句点で終える。'
     '特集は材料が多ければ、立場を変えたり、判断が変わる具体例を挙げてじっくり考えを話し切る。'
@@ -446,7 +450,7 @@ def speakable(text, reference, *, question=False):
     if re.search(r'[■◆●【】▶※]|(?:です|ます|でした|である|について|と考える|といえる|に注目したい)。$|'
                  r'(?:僕|俺)(?:は|が|の|なら)|(?:[0-9〇一二三四五六七八九]{2,})[一二三四五六七八九]', text):
         return ''
-    if not supported_detail(text, reference):
+    if not supported_detail(text, reference) or unsupported_blame(text, reference):
         return ''
     if question != text.endswith(('？','?')) or (not question and not text.endswith(('。','！'))):
         return ''
@@ -471,6 +475,54 @@ def sentences(parts):
     if not isinstance(parts, list) or not all(isinstance(s, str) for s in parts):
         return []
     return [part.strip() for s in parts for part in re.split(r'(?<=[。！])(?=[^」』])', s) if part.strip()]
+
+
+def unsupported_blame(text, reference):
+    """推量形でも、当事者の落ち度や実施した措置は根拠が要る。"""
+    blame = (r'その場しのぎ|場当たり的|手抜き|ずさん|杜撰|隠蔽|隠ぺい|見て見ぬふり|'
+             r'(?:固い|強い|揺るぎない)(?:意志|決意)(?:で|を持|がある)|'
+             r'(?:管理|対策|点検|整備|監督|確認|補修|修理)(?:の|が|は|を)?'
+             r'(?:不足|不備|ミス|漏れ|怠|不十分|甘かった|できていなかった)')
+    if any(word not in reference for word in re.findall(blame, text)):
+        return True
+    if re.search(r'原因|せいで|ために起き|から起き|できていなかった|不十分|甘かった|見落とし|だけで済ま', text):
+        actions = r'補修|修繕|修理|改修|点検|検査|整備|監視|管理|保守|監督|安全対策'
+        return any(word not in reference for word in re.findall(actions, text))
+    return False
+
+
+METRIC = re.compile(r'\d+(?:\.\d+)?(?:割|%|人|件|円|社|年|回|倍|位)')
+
+
+def metrics(text):
+    return set(METRIC.findall(numbers(text).replace('パーセント', '%')))
+
+
+def restates(text, previous):
+    """数字や語尾だけで判断せず、同じ説明が所感の大半を占める場合に限る。"""
+    numeric = metrics(text)
+    # 別の文から集めた既報の割合は、接続詞や感想を足すだけでも文単位の一致率が下がる。
+    # 分母の異なる比率を比較できない理由など、数字の読み方を説明する文は残す。
+    if (sum(value.endswith(('割','%')) for value in numeric) >= 2
+            and not re.search(r'分母|母集団|調査対象|集計方法|単純に比べ|比較でき|とは限ら|仮に|だったら|私なら', text)
+            and numeric <= set().union(*(metrics(old) for old in previous))):
+        return True
+    if re.search(r'私なら|^もし|と比べ|反対に|一方で|だったら|であれば|が違う|に対して|[？?]', text):
+        return False
+    # 導入の感想と同じ語尾の有無で、事実の一致率がぶれないようにする。
+    core = re.sub(r'^(?:面白い|気になる|驚いた)のは、?', '', text)
+    key = grams(re.sub(r'(?:なん)?だよね。$', '', core), 3)
+    if len(key) < 14:
+        return False
+    for old in previous:
+        common = len(key & grams(old, 3))
+        if common < 12 or common < .44 * len(key):
+            continue
+        if numeric and not numeric <= metrics(old):
+            continue
+        if numeric or (common >= 16 and common >= .60 * len(key)):
+            return True
+    return False
 
 
 def echoes_report(text, heard):
@@ -560,7 +612,8 @@ def assemble(article, facts, story, decision, history, *, rejected=None):
             continue
         basis = heard + [grams(l.text, 10) for l in group]
         # 途中の一文だけを消すと後続の指示語が浮く。審査後は段落単位で扱う。
-        if any(echoes_report(t, basis) for t in spoken):
+        earlier = [l.text for chapter in result for l in chapter] + [l.text for l in group]
+        if any(echoes_report(t, basis) or restates(t, earlier + spoken[:j]) for j,t in enumerate(spoken)):
             reject('echo')
             continue
         for j, raw in enumerate(spoken):
@@ -593,7 +646,9 @@ def assemble(article, facts, story, decision, history, *, rejected=None):
         answer = speakable(story.get('answer'), words)
         # 自分で解説し終わった答えを当てさせるクイズにはしない。
         quiz = re.search(r'正解|手順|何番|(?:理由|原因|注意点|落とし穴|見落としがちなこと).{0,9}何(?:だと思う|かな|[？?])', question)
+        earlier = [l.text for chapter in result for l in chapter]
         if (listener_choice(question) and answer and not quiz and not repeated('', question, history)
+                and not restates(question, earlier) and not restates(answer, earlier)
                 and not repeated_sentence(answer, used)):
             line = result[-1][-1]
             result.append((replace(line, text=question, check='ja-news/question/hook-radio'),
@@ -646,6 +701,7 @@ def candidates(article, facts, story):
             continue
         start = spoken[0]
         if (repeated_sentence(start, existing) or repeats_lead(start, facts)
+                or restates(start, [l.text for l in facts] + [row['report']])
                 or any(similar(start, l.text) for l in facts)
                 or (row['report'] and similar(start, row['report']))
                 or (proof and compact(start) in compact(proof))):
@@ -671,6 +727,9 @@ REVIEW = (
     'factsは話し終えた報道。各段落のreportとspeechを一組として、factsとその段落のevidenceだけで審査する。'
     'evidence自体は聞き手に届かない。事実・人物・引用・時期・数値・意味が食い違う、根拠が聞き取れない、'
     '別の段落を省くと話が通じない、架空の実体験、一般的な励まし、見出しだけならその段落をfalseに。'
+    '「かもしれない」「じゃないかな」でも当事者の落ち度、原因や動機、過去の対応を資料なく推定した段落はfalse。'
+    '複数のfactsの割合を一文に並べ直しただけの所感もfalse。数字だけから意志の強さや本音は判断できない。'
+    '数字と結論を語順だけ変えて繰り返す所感もfalse。比較や選択に新しい理由がある場合は残す。'
     '特に、一人への評価を二人やグループに拡大していないか、話者と発言の対象を個別に照合する。'
     '報道から一歩進んだ判断や仮定があり、自然に話せていればtrue。同じ場面の再紹介や結論の反復は良い一方だけを残す。'
     'earlierは以前の別の記事の判断や質問。事実の根拠として使わない。似た題材でも異なる判断なら残す。'

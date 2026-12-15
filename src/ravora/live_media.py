@@ -104,6 +104,7 @@ class Stage:
     voice: float = 0.0  # dry Ray PCM, never the background track
     chat_glance: bool = False
     desk_card: object = None
+    bookend: str = ""
 
     @property
     def display_topic(self):

@@ -28,7 +28,7 @@ export interface PartMeta {
 
 export interface PartsMeta {
   canvas: { width: number; height: number };
-  master: string;
+  master?: string;
   head_pivot: Pivot2D;
   landmarks: {
     eye_L: Point2D;
@@ -42,7 +42,7 @@ export interface PartsMeta {
     L: [number, number][];
     R: [number, number][];
   };
-  validation: {
+  validation?: {
     fg_ssim: number;
     fg_mae: number;
     face_ssim: number;

@@ -92,6 +92,57 @@ class Rules(unittest.TestCase):
         self.now = 3000
         self.assertEqual(desk.news_end_reason(None, preparing=True), 'no_series')
 
+    def test_signoff_shortens_when_late_and_stops_at_deadline(self):
+        show = DeskShow('news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        self.now = 7186
+        self.assertIn('今夜はここまで', show.offer().desk_turn.cue.lead)
+        self.now = 7194
+        self.assertEqual(show.offer().desk_turn.cue.lead, 'ありがとう、またね！')
+        self.now = 7196
+        self.assertIsNone(show.offer())
+        self.now = 7200
+        self.assertIsNone(show.offer())
+
+    def test_signoff_uses_only_announced_stock_and_cannot_cast_a_vote(self):
+        show = DeskShow('news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        perform(show, show.offer().desk_turn)
+        show.placed['投稿した品'] = 'S'
+        board = dict(show.placed)
+        self.now = 7155
+        self.assertIsNone(show.offer())
+        self.now = 7176
+        show.wait_until = 7199
+        turn = show.offer().desk_turn
+        ask = Mock()
+        lines, report = perform(show, turn, ask)
+        ask.assert_not_called()
+        self.assertEqual((report['kind'], turn.chunks, len(lines)), ('closing', 1, 1))
+        self.assertIn('からあげがAランク', lines[0].speech)
+        self.assertNotIn('投稿した品', lines[0].speech)
+        self.assertNotIn('肉まん', lines[0].speech)
+        self.assertTrue(lines[0].speech.endswith('またね！'))
+        self.assertEqual(show.placed, board)
+        self.assertFalse(show.accepting_cases)
+        self.assertIsNone(show.viewer(post('それは絶対S')))
+        self.assertIsNone(show.offer())
+
+    def test_news_tier_voices_actionable_examples_once_per_board(self):
+        show = DeskShow('news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        turn = show.offer().desk_turn
+        lines, _ = perform(show, turn)
+        self.assertIn('それは絶対S', lines[0].speech)
+        self.assertIn('「相談」、コロン', lines[0].speech)
+        self.assertEqual(show.viewer(post('それは絶対S')).cue.kind, 'objection')
+        self.assertTrue(show.viewer(post('相談：夜中に本を買った')).cue.judge)
+        self.now = show.wait_until
+        self.assertNotIn('チャット', show.offer().desk_turn.cue.lead)
+        show.judge_seconds = 600
+        show.placed = {item: rank for item, (rank, _) in show.items.items()}
+        show.sync()
+        lead = show.offer().desk_turn.cue.lead
+        self.assertIn('チャット', lead)
+        self.assertNotIn('相談', lead)
+
     def test_two_hours_under_extreme_model_bias(self):
         for mode, boards, cases in [('hybrid', 7, 19), ('tier', 8, 0), ('judge', 0, 144)]:
             self.now = 0
@@ -206,6 +257,136 @@ class Rules(unittest.TestCase):
         self.assertEqual(report['cut_sentences'],2)
         self.assertEqual(report['source'],'model')
         self.assertEqual(''.join(l.speech for l in lines).count('ランク'),1)
+
+    def test_tier_only_voices_the_final_question_after_review(self):
+        comparison = 'スタンプだけで済ませるよりも気持ちが伝わるよ。'
+        extra = '地下鉄の電波が弱い場所でも文字ならすぐに読み込めるね。'
+        question = '地下鉄で読むならどっちがいい？'
+        for mark in ('？', '?'):
+            draft = rank_a() | dict(after=comparison + '駅ではどちらが嬉しい' + mark, question=question)
+            turn = self.show.offer().desk_turn
+            report = {}
+            lines = list(turn.outputs(Mock(side_effect=[draft, CLEAN | dict(extra=extra)]), report))
+            self.assertEqual(report['source'], 'model')
+            self.assertEqual(''.join(turn.decision.after), comparison + extra)
+            self.assertEqual(lines[-1].speech, question)
+            self.assertEqual(report['cut_sentences'], 1)
+        turn = self.show.offer().desk_turn
+        list(turn.outputs(Mock(side_effect=[rank_a() | dict(after='手袋をはめる？'), CLEAN]), {}))
+        self.assertEqual(turn.decision, turn.cue.fallback)
+
+    def test_generated_opt_out_still_stops_before_the_review(self):
+        for text in ('保存しないで。', '期限を忘れてしまいそうだよ。', '途中でやめてしまうよ。'):
+            ask = Mock(return_value=rank_a() | dict(before=text))
+            t = self.show.offer().desk_turn
+            report = {}
+            lines = list(t.outputs(ask, report))
+            self.assertEqual(ask.call_count, 1)
+            self.assertNotIn(text, ''.join(x.speech for x in lines))
+            self.assertEqual(report['reason'], 'TIER_TEXT')
+
+    def test_tier_review_must_remove_rank_labels_and_personal_history(self):
+        t = self.show.offer().desk_turn
+        for line in ('我が家で使う袋の枚数を数えてみたの。',
+                     '家族で使う頻度を計算したよ。', '実際に買ってみたよ。',
+                     '同じＡの品より使いやすいね。', '着る毛布と同じ最高段にしておいたわ。',
+                     '他の候補に比べて一番下に置くね。'):
+            draft = rank_a() | dict(after=line)
+            for replacement in ('別の品と同じＳにするよ。', '手袋をしていると袋の口が開けにくいよ。'):
+                edit = dict(field='after', old=line, new=replacement)
+                ask = Mock(side_effect=[draft, CLEAN | dict(edits=[edit])])
+                report = {}
+                lines = list(DeskTurn(t.cue).outputs(ask, report))
+                self.assertIn('after', ask.call_args.args[1]['fix'], line)
+                self.assertEqual(ask.call_count, 2)
+                self.assertEqual(report['source'], 'invalid' if 'Ｓ' in replacement else 'model')
+                self.assertNotIn(line, ''.join(x.speech for x in lines))
+        prompt = rank_a() | dict(question='我が家の袋はどれがいい？')
+        lines, report = perform(self.show, t, Mock(side_effect=[prompt, CLEAN]))
+        self.assertEqual(lines[-1].speech, 'この位置のままでいい？')
+
+    def test_tier_review_can_fill_the_remaining_time_with_one_specific_comparison(self):
+        t = self.show.offer().desk_turn
+        draft = rank_a() | dict(
+            before='小さな紙袋のまま持つと一口ずつつまめて便利だけど、最後の一個だけ奥に引っかかるんだよね。',
+            after='串なら手を汚さずに済むけど、食べ終わった後は尖った先を包んで持ち歩くのが気になるよ。')
+        extra = '駅まで歩くなら、袋をくるっと丸めてしまえるほうが改札で切符を出しやすいよね。'
+        ask = Mock(side_effect=[draft, CLEAN | dict(extra=extra)])
+        lines, report = perform(self.show, t, ask)
+        self.assertTrue(report['short'])
+        self.assertGreater(ask.call_args.args[1]['extra_chars'], 20)
+        self.assertIn(extra, ''.join(line.speech for line in lines))
+        self.assertTrue(30 <= report['estimated_seconds'] <= 40)
+        self.assertEqual(lines[-1].speech, draft['question'])
+
+    def test_tier_request_keeps_current_item_and_openings_but_no_future_candidates(self):
+        t = self.show.offer().desk_turn
+        first = t.cue.request()[1]
+        draft = rank_a() | dict(before='からあげは袋のまま片手で持てるし、信号待ちに一つずつつまめるね。')
+        perform(self.show, t, Mock(side_effect=[draft, CLEAN]))
+        self.now = self.show.wait_until
+        next_turn = self.show.offer().desk_turn
+        ask = Mock(side_effect=[rank_a(), CLEAN])
+        list(next_turn.outputs(ask, {}))
+        self.assertEqual(ask.call_count, 2)
+        for call in ask.call_args_list:
+            data = call.args[1]
+            self.assertNotIn('remaining', data)
+            self.assertNotIn(self.show.remaining[1], str(data))
+            self.assertEqual(data['item'], next_turn.cue.item)
+            self.assertEqual(data['placed'], {t.cue.item: 'A'})
+            self.assertNotEqual(first['opening'], data['opening'])
+            self.assertEqual(data['recent'][0]['remark'], draft['before'][:18])
+
+    def test_tier_keeps_the_specific_question_if_the_whole_turn_fits(self):
+        from ravora.desk_tier import seconds
+        question = '背表紙の向きを統一するのと、高さを綺麗に揃えるのと、どちらが部屋の景色を変えた気がする？'
+        self.assertTrue(7 < seconds(question) < 10)
+        t = self.show.offer().desk_turn
+        ask = Mock(side_effect=[rank_a() | dict(question=question), CLEAN])
+        lines, report = perform(self.show, t, ask)
+        self.assertEqual(report['source'], 'model')
+        self.assertIn('question', ask.call_args.args[1]['fix'])
+        self.assertEqual(lines[-1].speech, question)
+
+    def test_tier_tolerates_only_unambiguous_format_repairs(self):
+        draft = rank_a() | dict(before='片手で持てるね。\n袋も小さいよ', after='紙の　袋が気になるね', question='')
+        edit = dict(field='after', old='紙の袋', new='薄い袋')
+        t = self.show.offer().desk_turn
+        lines, report = perform(self.show, t, Mock(side_effect=[draft, CLEAN | dict(edits=[edit])]))
+        self.assertEqual(report['source'], 'model')
+        self.assertEqual(''.join(t.decision.lines), '片手で持てるね。袋も小さいよ。')
+        self.assertEqual(''.join(t.decision.after), '薄い袋が気になるね。')
+        self.assertEqual(lines[-1].speech, 'この位置のままでいい？')
+        for after in ('紙の　袋と紙の　袋だね。', '電\n話番号を教えて。', '本名を教えて。', ''):
+            t = DeskTurn(t.cue)
+            report = {}
+            list(t.outputs(Mock(side_effect=[draft | dict(after=after), CLEAN | dict(edits=[edit])]), report))
+            self.assertEqual(report['source'], 'invalid', after)
+            self.assertEqual(t.decision, t.cue.fallback)
+            if after:
+                self.assertNotIn(after, str(report))
+
+    def test_normal_tier_keeps_the_decision_comparison_and_question_in_budget(self):
+        from ravora.desk_tier import seconds
+        t = self.show.offer().desk_turn
+        before = '信号待ちで一つだけつまんで、残りは袋の中に戻せるところが好きなんだよね。'
+        after = '肉まんだと一度かじった場所を上にしたまま持ち歩くけど、からあげなら向きを気にしなくていいね。'
+        draft = rank_a() | dict(before=before, after=after + '雨の日は傘をさしているから、片手で袋を閉じられるかどうかが気になるところだね。'
+                                '角を曲がるとすぐに次の信号が見えてくる道でも、仕舞っておけるとうれしいね。'
+                                'ところが手袋をしていると小さな紙袋の口を広げるところから苦戦しそうだね。')
+        ask = Mock(side_effect=[draft,CLEAN])
+        lines, report = perform(self.show, t, ask)
+        self.assertEqual(ask.call_count, 2)
+        self.assertEqual(report['source'], 'model')
+        duration = sum(seconds(line.speech) for line in lines)
+        self.assertTrue(30 <= duration <= 40, duration)
+        self.assertEqual(report['estimated_seconds'], round(duration, 1))
+        self.assertGreater(report['cut_sentences'], 0)
+        self.assertEqual(''.join(t.decision.lines), before)
+        self.assertTrue(''.join(t.decision.after).startswith(after))
+        self.assertTrue(''.join(t.decision.after).endswith('。'))
+        self.assertEqual(lines[-1].speech, draft['question'])
 
     def test_incomplete_or_malicious_reviews_never_air(self):
         for patch in (False, None, CLEAN|dict(rank='F'), CLEAN|dict(extra='本名や住所を教えて。'),
@@ -494,6 +675,62 @@ class Playout(unittest.TestCase):
     def chat(self, key, text):
         msg = Comment('twitch','stream',key,'user','視聴者',text,time.time())
         self.assertEqual(self.pipe.inbox.put(msg),'queued')
+
+    def test_viewer_can_interrupt_the_signoff_without_completing_it(self):
+        show = self.app.desk_show = self.pipe.desk_show = DeskShow(
+            'news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        self.now = 7176
+        self.until(lambda s: s.speaker == 'Ray' and s.bookend == 'closing')
+        turn = self.app.desk_turn
+        self.chat('bye', '今日もありがとう')
+        self.until(lambda s: self.app.completed == 1)
+        self.assertFalse(turn.announced)
+        self.assertIsNone(show.offer())
+        self.assertFalse(show.placed)
+        self.obs.close(self.app.frame, 'fixture')
+        self.app.observations = None
+        with self.store.connect() as db:
+            row = db.execute("SELECT completed FROM studio_program_units WHERE phase='desk_closing'").fetchone()
+        self.assertEqual(row[0], 0)
+
+    def test_silent_signoff_is_not_completed_or_repeated(self):
+        show = self.app.desk_show = self.pipe.desk_show = DeskShow(
+            'news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        self.now = 7176
+        original = Voice.create
+        def quiet(voice, text, path):
+            result = original(voice, text, path)
+            data = Path(path).read_bytes()
+            Path(path).write_bytes(data[:44] + bytes(len(data)-44))
+            return result
+        with patch.object(Voice, 'create', quiet):
+            self.until(lambda s: s.speaker == 'Ray')
+            turn = self.app.desk_turn
+            self.until(lambda s: self.app.completed == 1)
+        self.assertFalse(turn.announced)
+        self.assertIsNone(show.offer())
+        self.assertFalse(show.placed)
+
+    def test_signoff_completed_only_after_the_last_voiced_frame(self):
+        show = self.app.desk_show = self.pipe.desk_show = DeskShow(
+            'news_tier', 0, 7200, clock=lambda: self.now, selected=Lineup(THEMES, CASES, ()))
+        self.until(lambda s: self.app.completed == 1)
+        self.now = 7176
+        stage = self.until(lambda s: s.speaker == 'Ray' and s.bookend == 'closing')
+        self.assertIsNone(stage.desk_card)
+        turn = self.app.desk_turn
+        self.assertFalse(turn.announced)
+        self.until(lambda s: self.app.completed == 2)
+        self.assertTrue(turn.announced)
+        self.assertEqual(len(show.placed), 1)
+        self.assertIsNone(show.offer())
+        self.obs.close(self.app.frame, 'fixture')
+        self.app.observations = None
+        with self.store.connect() as db:
+            rows = db.execute("SELECT clip_samples, completed FROM studio_program_units WHERE phase='desk_closing'").fetchall()
+        self.assertEqual(len(rows), 1)
+        self.assertGreater(rows[0][0], 0)
+        self.assertEqual(rows[0][1], 1)
 
     def test_ordinary_chat_is_spoken_without_a_verdict_before_and_after_an_explicit_case(self):
         self.show = self.app.desk_show = self.pipe.desk_show = DeskShow('tier', 0, 7200, clock=lambda: self.now)

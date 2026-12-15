@@ -291,6 +291,7 @@ class BankTests(TestCase):
         argv.extend(['--config',str(self.state/'config.toml')])
         with (patch.object(sys,'argv',argv),
               patch('ravora.desk_sources.prepare',side_effect=isolated),
+              patch.object(prep.time, 'time', return_value=self.now),
               contextlib.redirect_stdout(stream)):
             prep.main()
         result = json.loads(stream.getvalue().removeprefix('JA_DESK_PREP '))

@@ -1,24 +1,25 @@
 {
-  "status": "PASS_JAPANESE_NEWS_TIER",
-  "validated_at_jst": "2026-12-15T07:35:39+09:00",
-  "scope": "Offline wheel with synthetic news, chat, voice and a local receiver. No external collection, public stream or live audience was tested.",
+  "status": "PASS_BOARD_SIGNOFF_AND_AVATAR_TOOLS",
+  "validated_at_jst": "2026-12-15T22:42:07+09:00",
+  "scope": "Installed offline package and repository tools. Movie rendered from synthetic tones and poses using software WebGL. Speech service responses were simulated.",
   "checks": {
     "python_version": "3.14.4",
     "installed_with_media": {
-      "discovered": 1244,
-      "passed": 1242,
+      "discovered": 1267,
+      "passed": 1265,
       "skipped": 2,
       "failures": 0,
       "errors": 0
     },
     "installed_without_media": {
-      "discovered": 1104,
-      "passed": 958,
-      "skipped": 146,
+      "discovered": 1122,
+      "passed": 972,
+      "skipped": 150,
       "failures": 0,
       "errors": 0
     },
     "external_socket_guard_rejections": 0,
+    "browser_timing_tests": 14,
     "cli": [
       "replay",
       "early-reaction",
@@ -27,23 +28,30 @@
       "media-timing",
       "ravora-desk-preview"
     ],
-    "browser_timing_tests": 14,
-    "interview_matches_example": true,
-    "participation": {
-      "board_themes": 105,
-      "items_per_board": 10,
-      "stock_cases": 516,
-      "demo_initial_verdicts": 1,
-      "demo_appeals": 1,
-      "demo_messages_routed_to_chat": 4,
-      "news_and_board_in_one_local_session": true,
-      "interrupted_and_silent_stamps_held": true,
-      "synthetic_404_and_429": true,
-      "airtime_recovery": true
+    "desk": [
+      "spoken instructions",
+      "signoff completion, interruption and silence",
+      "preparation clock",
+      "repeated percentages and unsupported commentary"
+    ],
+    "avatar": {
+      "layers": 27,
+      "contour_points_per_eye": 64,
+      "expression_presets": 8,
+      "rebuilt_bundle_matches": true,
+      "rendered_frames": 168,
+      "frame_rate": 30,
+      "dimensions": [
+        1080,
+        1080
+      ],
+      "video_seconds": 5.6,
+      "audio_seconds": 5.6,
+      "sample_rate": 44100
     },
     "publication": {
-      "files": 524,
-      "hashes": 522,
+      "files": 530,
+      "hashes": 528,
       "unexpected_files": 0,
       "private_defaults": 0,
       "broken_local_links": 0,
@@ -54,5 +62,5 @@
   "new_inference_api_calls": 0,
   "started_broadcast": false,
   "production_deployment": false,
-  "previous_validation": "publication/history/2026-12-14-japanese-news-validation.json"
+  "previous_validation": "publication/history/2026-12-15-news-tier-validation.json"
 }

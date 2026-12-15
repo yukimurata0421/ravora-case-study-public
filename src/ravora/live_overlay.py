@@ -342,6 +342,13 @@ class Overlay:
 
     def _what_if_card(self, stage):
         ja = stage.language.startswith('ja')
+        if stage.bookend:
+            closing = stage.bookend == 'closing'
+            return self._topic_card(stage, '今夜の振り返り' if closing else '配信へようこそ',
+                                    '日本語配信' if closing else '日本語 · English',
+                                    stage.prompt_title, stage.prompt_body,
+                                    ('またね', '面白かった話', '次に聞きたい話') if closing else
+                                    ('こんばんは', '初見です', '今日の話題は？'))
         if _host_active(stage):
             quote = stage.host_caption or (stage.caption if stage.speaker == 'Host' else '')
             title = quote or ('ホストとレイの雑談' if ja else 'Ray and the host')
@@ -637,7 +644,7 @@ class Overlay:
                     topic.sentence, topic.focus, topic.desk_note, topic.url, topic.source_url, bool(stage.resume_topic)) if topic else None
         host = stage.speaker == 'Host'
         solo = self._note(stage) is None
-        key = (self._minute, solo, stage.language, stage.header_subtitle, stage.prompt_title, stage.prompt_body,
+        key = (self._minute, solo, stage.bookend, stage.language, stage.header_subtitle, stage.prompt_title, stage.prompt_body,
                stage.prompt_starters, stage.what_if_entries, stage.listener_card, headline, stage.desk_card,
                stage.chat, stage.chat_glance, stage.selected, stage.replying, stage.thinking, stage.expression, stage.motion, stage.mood, stage.emotion,
                _host_active(stage), stage.host_speaking, stage.host_caption, stage.recalled, stage.speaker,

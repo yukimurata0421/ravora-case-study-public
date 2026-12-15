@@ -63,6 +63,25 @@ last frame of an audible announcement. Silent or interrupted stamps do not
 count. The [topic history](../src/ravora/desk_bank.py) stores played topics
 and case airtime for recovery. It omits the viewer's message and identity.
 
+## What viewers hear
+
+In `news_tier`, the first item on a board explains how to dispute a rank
+and request a verdict. Once the case budget is spent, the invitation covers
+objections only. The preview above uses the shorter standalone board mode.
+
+For regular items the target is 30 to 40 seconds of speech. The writer sees
+the current item, announced results and short excerpts from recent openings.
+The editor can add a specific comparison when the draft is short. It keeps
+one closing question and screens for leaked ranks and invented personal
+experience. An estimate cannot guarantee the duration of synthesized speech.
+
+With fewer than 46 seconds left, Ray holds new automatic rankings. In the
+last 24 seconds Ray can recap the highest announced stock item on the current
+board and say goodbye. A short window allows just a greeting, and under five
+seconds the player skips it. Viewer replies take priority. A silent or
+interrupted goodbye stays incomplete and never changes a rank.
+The [playback tests](../tests/test_desk_show.py) cover these cases.
+
 ## Prepare a scheduled slot
 
 Merge the [example settings](../examples/news-tier.toml) into `studio.toml`

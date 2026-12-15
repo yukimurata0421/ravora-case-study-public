@@ -10,6 +10,86 @@ The loopback server verifies the manifest digest and each asset before serving
 the model. A changed layer or script fails the check until its hash and the
 manifest digest are updated together.
 
+## Render eight expressions
+
+From the repository root, use a fresh Python environment, Chromium with WebGL
+and FFmpeg with the H.264 and AAC encoders. Choose new output paths.
+
+```bash
+python3 -m pip install '.[youtube-live]'
+python3 avatar/scripts/validate_parts.py
+python3 avatar/scripts/jev_lipsync_bridge.py
+python3 avatar/scripts/build_demo_audio.py /tmp/ray-phrases
+python3 avatar/scripts/render_demo_video.py /tmp/ray-phrases /tmp/ray.mp4 --software
+```
+
+The demo plays five short tones per pose. It takes 168 video frames at 30 fps
+to cover all eight poses. The WAV and MP4 each last 5.6 seconds. The software
+renderer can take longer than that to produce the movie. Omit `--software`
+to let the browser use hardware acceleration when available.
+
+### From a score to a frame
+
+1. [The bridge](scripts/jev_lipsync_bridge.py) accepts a JEV reaction with
+   joy, surprise and concern in the range 0 to 1. It picks a pose, intensity,
+   head angles and gaze direction. The example supplies eight synthetic inputs.
+   Pass your own scores to `map_jev_to_avatar` to try a different reaction.
+2. [The audio builder](scripts/build_demo_audio.py) writes `demo_audio.wav`
+   and `timeline.json`. It uses vowel durations when present. When
+   `vowel_length` is zero, it estimates boundaries from the voiced interval,
+   the ordered moras and pause weights. Energy controls jaw opening. Each of
+   the five Japanese vowels changes the shape or rounding of the mouth.
+3. [The renderer](scripts/render_demo_video.py) checks that the sample and
+   frame counts agree. It drives headless Chromium through the local program
+   WebSocket and sends one JPEG per frame to FFmpeg. The server exposes only
+   the pinned model and its background. The audio stays local.
+
+To use a separately installed AivisSpeech engine with the Kanon style, set
+`AIVIS_SOCKET` to its Unix socket and choose your own lines. Each `--text`
+adds one phrase. Set `--style` if the installation uses another style ID.
+
+```bash
+python3 avatar/scripts/build_demo_audio.py /tmp/ray-voice --socket "$AIVIS_SOCKET" --text "Aiueo"
+python3 avatar/scripts/render_demo_video.py /tmp/ray-voice /tmp/ray-voice.mp4 --software
+```
+
+The builder requests mono 16-bit PCM at 44.1 kHz, adjusts the requested
+speech speed and uses FFT-based sinc resampling to shift pitch by -0.80
+semitones. It processes a complete phrase at a time. Synthesis and rendering
+both take time. The repository includes no voice model or speech service.
+
+## Measure the layers
+
+For this step alone, install `python3 -m pip install '.[avatar]'`. The
+[validator](scripts/validate_parts.py) reads the PNGs without changing them.
+It checks canvas size, transparency and coverage, measures bounding boxes
+and alpha-weighted centroids, and derives pivots and landmarks. Sampling
+32 positions along each lid gives 64 points per eye. Earlier sampling could
+skip translucent end columns and produce only 60 points.
+
+```bash
+python3 avatar/scripts/validate_parts.py --output /tmp/parts_meta.json
+cmp /tmp/parts_meta.json src/ravora/web/live/ray-v2/assets/parts_meta.json
+```
+
+Use `--parts` to select a directory of matching layer names. Supply
+`--master` together with `--output` to compare the neutral composite with
+your own reference using SSIM and mean absolute error. The default metadata
+can be reproduced from the 27 public layers alone.
+
+## Rig and drawing
+
+The [rig](src/rig.ts) uses face depth and a tapered jaw to move layers in
+parallax. A 24-step curve bends hanging hair under gravity. The bangs, chin
+and upper lids cast separate shadows. Eye highlights move independently of
+the iris. The [motion code](src/physics.ts) uses second-order springs.
+Blinking, breathing and anticipatory movements continue as the rig blends
+between [expression presets](src/presets.ts).
+
+PixiJS v8 supplies the WebGL renderer. TypeScript and Vite build the browser
+bundle. NumPy and Pillow handle signal and image processing. See the
+[notices](../NOTICE.md) for artwork and library terms.
+
 ## Verify the browser bundle
 
 With Node.js 22 and npm 10, run the following in this directory.

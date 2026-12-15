@@ -41,6 +41,14 @@ at commit `9af86c6` instead of being kept in the clone.
 - host storage identifiers, private project defaults, installed production
   units, operator credentials, and production-only controls.
 
+## Ray v2 tools
+
+The [avatar walkthrough](../avatar/README.md) builds a timeline from synthetic
+scores and tones. It covers part measurement, expression mapping, vowel
+alignment and local video encoding. The scripts reuse the published PNGs.
+The reference portrait, original session, viewer messages and voice model
+are excluded. The optional voice path takes an explicit local socket.
+
 ## Japanese news desk
 
 The [editorial walkthrough](../docs/japanese-news-editing.md) covers source

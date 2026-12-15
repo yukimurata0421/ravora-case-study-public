@@ -711,7 +711,9 @@ class LiveProgram:
             prompt = getattr(self, 'prompt_title', '')
             extra = {'prompt_title': prompt, 'language': self.initiative_language if prompt else
                      self.conversation_language or self.pipeline.s.language[:2]}
-            if self.desk_show:
+            desk_closing = (self.desk_show and self.desk_show.closing
+                            and (not self.token or self.desk_turn and self.desk_turn.closing))
+            if self.desk_show and not desk_closing:
                 card = self.desk_show.snapshot(self.desk_turn)
                 extra.update(language='ja', desk_card=card,
                              header_subtitle='勝手にTier表' if card.kind == 'tier' else 'AIジャッジ')
@@ -754,6 +756,13 @@ class LiveProgram:
             if extra.get('current_topic') or extra.get('resume_topic'):
                 language = extra.get('language', stage.language)
                 extra['header_subtitle'] = 'Rayのニュースと雑談' if language.startswith('ja') else 'News and chat with Ray'
+            bookend = 'closing' if desk_closing else getattr(opening, 'bookend', '')
+            if bookend:
+                closing = bookend == 'closing'
+                extra.update(current_topic=None, resume_topic=None, language='ja', bookend=bookend,
+                             header_subtitle='今夜の振り返り' if closing else '今夜のニュースと雑談',
+                             prompt_title='また次の配信で' if closing else 'こんばんは、Rayです',
+                             prompt_body='最後まで聞いてくれてありがとう。' if closing else '気になる話題があったら、チャットで教えてね。')
             scores = self.jev_scores if self.token else None
             mood = tuple(scores.get(k, .2) for k in ('joy', 'surprise', 'concern')) if scores else ()
             emotion = None
@@ -1048,14 +1057,18 @@ class LiveProgram:
     def encoded(self, stage):
         with self.lock:
             turn = getattr(self, 'desk_turn', None)
-            if (turn and turn.decision and not turn.announced and stage.speaker == 'Ray' and self.clip
+            if (turn and (turn.closing or turn.decision) and not turn.announced and stage.speaker == 'Ray' and self.clip
                     and getattr(self.clip, 'chunk_index', None) == turn.stamp_index
                     and self.bridge.fence.current(self.token)):
                 if self.frame_signal and self.clip.frame_start < len(self.clip.pcm):
                     turn.voiced = True
-                if (turn.voiced and self.clip.done and self.clip.position >= len(self.clip.pcm)
-                        and ''.join(self.clip.pages) == turn.cue.announcement(turn.decision.value)):
-                    self.desk_show.announce(turn, self.token['turn_id'])
+                if turn.voiced and self.clip.done and self.clip.position >= len(self.clip.pcm):
+                    text = ''.join(self.clip.pages)
+                    if turn.closing:
+                        # 長い挨拶は字幕の折り返しだけを除いて照合する。
+                        turn.announced = text.replace('\n', '') == turn.cue.lead
+                    elif text == turn.cue.announcement(turn.decision.value):
+                        self.desk_show.announce(turn, self.token['turn_id'])
             if stage.speaker == 'Host':
                 self.round_on_air = None
                 self.on_air_opening = None

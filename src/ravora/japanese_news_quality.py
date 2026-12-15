@@ -56,7 +56,7 @@ def numbers(text):
     text = unicodedata.normalize('NFKC', text)
     text = re.sub(r'(?<=\d),(?=\d{3}(?!\d))', '', text)
     # 比較だけに利用。十、百などを含む日本語の数は桁ごとに変換しない。
-    return re.sub(r'[〇零一二三四五六七八九十百千\d]+(?=点目|回|名|キロ|倍|勝|月|年前|円|億円|万円|万件|本塁打|得点|安打|ゴール)',
+    return re.sub(r'[〇零一二三四五六七八九十百千\d]+(?=割|%|パーセント|点目|回|名|キロ|倍|勝|月|年前|円|億円|万円|万件|本塁打|得点|安打|ゴール)',
                   _integer, text)
 
 
@@ -208,12 +208,19 @@ def redundant_view(line, text, seen):
 
 def finish_script(article, chapters):
     """保存済みの原稿も同じ処理を通す。元の審査済みキャッシュは変更しない。"""
-    from ravora.japanese_news_radio import persona_ok
+    from ravora.japanese_news_radio import persona_ok, restates, unsupported_blame
     sources = {url: body for _, body, url, _ in article.source_sections}
     used = Counter()
     opinions = set()
+    reports = []
     result = []
     for chapter in chapters:
+        # ラジオ用の校正済み原稿がない短報・特集でも、根拠のない責任追及は読まない。
+        if any(('/view/' in l.check or '/question/' in l.check)
+               and unsupported_blame(l.text, sources.get(l.source, '')) for l in chapter):
+            if any('/report/' in l.check for l in chapter):
+                raise EditionHeld(article)
+            continue
         if any('/view/' in l.check and not persona_ok(l.text) for l in chapter):
             if any('/question/' in l.check or '/report/' in l.check for l in chapter):
                 raise EditionHeld(article)
@@ -227,7 +234,11 @@ def finish_script(article, chapters):
                     and re.search(r'俺(?:は|が|なら|を|の|だ)', QUOTED.sub('', text))):
                 # 引用の一人称は残す。誰の言葉か曖昧な場合に「私」へ書き換えない。
                 raise EditionHeld(article)
-            if redundant_view(line, text, opinions):
+            if '/report/' in line.check:
+                reports.append(text)
+            if (redundant_view(line, text, opinions)
+                    or ('/view/' in line.check and not re.search('/(?:answer|choice|hook)-', line.check)
+                        and not any('/question/' in row.check for row in chapter) and restates(text, reports))):
                 following = chapter[index+1:index+2]
                 if not following or not re.match(r'だから|それ|そう|この|その|つまり|でも', following[0].text):
                     continue

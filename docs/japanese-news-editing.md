@@ -31,6 +31,17 @@ The editor preserves accepted paragraphs and question-answer pairs. A new safety
 hold can still stop the story. If a slot runs short, the duration check reports
 the gap. It cannot override an editorial rejection.
 
+### When a comparison adds information
+
+A comment that joins two percentages from earlier sentences can repeat the
+report even when it changes the wording. The [quality check](../src/ravora/japanese_news_quality.py)
+looks across sentences, including when the editor reads a saved draft.
+A comparison that explains a difference in the groups surveyed can still
+add information. The editor also screens for unsupported claims of fault.
+These wording checks can miss paraphrases or remove useful context.
+The [examples in the tests](../tests/test_japanese_news_radio.py) show both
+repetition and comparisons that survive review.
+
 ## Run an offline check
 
 After [installing the package](../README.md), run these tests from the repository

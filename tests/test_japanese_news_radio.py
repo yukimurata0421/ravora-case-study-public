@@ -12,7 +12,7 @@ from ravora.japanese_news_edit import varied_delivery
 from ravora.japanese_news_quality import numeric_text
 from ravora.japanese_news_radio import (AirTime, assemble, candidates, complete_feature, excerpts, followup, include_previous,
                                         listener_choice, persona_ok, prepare_radio, propose, reports,
-                                        restrained, review_story, save, saved, speakable)
+                                        restates, restrained, review_story, save, saved, speakable, unsupported_blame)
 from test_japanese_news_bank import article, deep_article, DRAFT, REVIEW, SLOT, REPORT, PICKUP
 
 
@@ -89,6 +89,59 @@ class RadioTests(TestCase):
         self.assertEqual([n['point'] for n in notes], [self.block['point']])
         self.assertEqual(chapters[1][0].text, self.block['speech'][0])
         self.assertNotIn(echo['speech'][0], [l.text for ch in chapters for l in ch])
+
+    def test_numeric_restatement_is_removed_without_losing_comparisons(self):
+        report = 'ただ、一度出している企業の中では8割以上が続けるみたいで、続ける派とやめる派にはっきり分かれているんだよね。'
+        echo = '面白いのは、出すと決めた企業の中では8割以上が続けることなんだよね。'
+        self.assertTrue(restates(echo, [report]))
+        self.assertFalse(restates(echo.replace('8割', '9割'), [report]))
+        self.assertFalse(restates('一方で、出している企業の中では8割以上が続ける理由を聞きたいな。', [report]))
+        self.assertFalse(restates('通常版のドレッシーな装いと、ちっこい版のメンバーカラーのニットは全然雰囲気が違うよね。',
+                                  ['通常版のドレッシーな装いと、ちっこい版のメンバーカラーのニットが発表されたよ。']))
+        facts = (replace(self.fact, text=report),)
+        block = dict(self.block, speech=[echo, '一度やめてから再開するきっかけが気になるな。'])
+        story = dict(self.story, blocks=[block])
+        self.assertEqual(candidates(self.a, facts, story)['blocks'][0]['speech'], block['speech'][1:])
+        chapters, notes = assemble(self.a, facts, story, self.decision, [])
+        self.assertEqual([l.text for ch in chapters for l in ch], [report])
+        self.assertFalse(notes)
+
+    def test_unverified_blame_cannot_reenter_via_saved_script_or_answer(self):
+        text = 'その場しのぎの補修だけで済ませたのかもしれないね。'
+        self.assertTrue(unsupported_blame('整備が不十分だったんじゃないかな。', self.fact.text))
+        self.assertFalse(unsupported_blame('点検不足が原因だったそうだよ。', '市は点検不足が原因だと発表した。'))
+        self.assertFalse(unsupported_blame('前回の後でどんな対策をしたのか気になるな。', self.fact.text))
+        story = dict(self.story, blocks=[dict(self.block, speech=[text])])
+        self.assertEqual(save(self.bank, self.a, self.facts, story, self.decision, []), 0)
+        chapters, notes = saved(self.bank, self.a, self.facts)
+        self.assertEqual([l.text for ch in chapters for l in ch], [self.fact.text])
+        self.assertFalse(notes)
+        chapters, notes = assemble(self.a, self.facts, dict(self.story, answer=text), self.decision, [])
+        self.assertNotIn('question', notes[0])
+        self.assertEqual(len(chapters), 2)
+
+    def test_multiple_previously_reported_percentages_are_not_a_new_observation(self):
+        reports = ['年賀状を出さない企業は67.3%に達したよ。', '一度出した企業では8割以上が続けるみたいだね。']
+        echo = '出さない企業が67.3%に達する一方で、出すと答えた中では8割以上が続けるっていうのが面白いよね。'
+        self.assertTrue(restates(echo, reports))
+        self.assertTrue(restates('八割が続けるのに、出さない企業は６７．３パーセントなんだね。', reports))
+        self.assertFalse(restates(echo, reports[:1]))
+        self.assertFalse(restates(echo.replace('8割', '9割'), reports))
+        self.assertFalse(restates('67.3%と8割は調査対象が違うから単純に比べられないね。', reports))
+        self.assertTrue(unsupported_blame('続ける側は固い意志で残そうとしているよ。', ''.join(reports)))
+        facts = tuple(replace(self.fact, text=text, check=f'ja-news/report/{i}') for i, text in enumerate(reports))
+        novel = '今回は見送った会社が、来年はどうするのかも気になるな。'
+        block = dict(self.block, speech=[echo, novel])
+        story = dict(self.story, blocks=[block])
+        self.assertEqual(candidates(self.a, facts, story)['blocks'][0]['speech'], [novel])
+        rejected = {}
+        chapters, notes = assemble(self.a, facts, story, self.decision, [], rejected=rejected)
+        self.assertEqual(rejected, {0: 'echo'})
+        self.assertFalse(notes)
+        self.assertEqual([l.text for ch in chapters for l in ch], reports)
+        chapters, notes = assemble(self.a, facts, dict(self.story, answer=echo), self.decision, [])
+        self.assertNotIn('question', notes[0])
+        self.assertEqual(len(chapters), 2)
 
     def test_no_viewing_memories_or_quiz_with_a_ready_answer(self):
         self.assertFalse(persona_ok('試合を見たときに、あの迫力に驚いたよ。'))

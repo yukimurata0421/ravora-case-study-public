@@ -35,6 +35,10 @@ appeal and draw the cards without a streaming account.
 
 ![A completed tier board of ten household chores](docs/media/ray-desk-v2/participation-tier.png)
 
+The first item includes a spoken invitation to participate. Near the end
+of the slot Ray can recap a result that actually reached the announcement
+and thank the audience. [Read the timing and interruption rules](docs/participation.md#what-viewers-hear).
+
 ### Screen gallery
 
 These 1280 × 720 design references use staged chat and example stories. Each image
@@ -64,6 +68,10 @@ ravora-ray-preview desk.png
 The command starts a temporary loopback server, renders one frame and exits.
 It needs no channel, credentials, speech engine or model calls.
 [Inspect the rig and rebuild the browser bundle](avatar/README.md).
+The [avatar tools](avatar/README.md#render-eight-expressions) measure the
+27 layers and turn three emotion scores and a vowel track into a short local
+movie. The example uses generated tones and all eight expressions.
+
 The [studio example](examples/studio-nvenc.toml) selects the packaged Ray v2
 renderer. Live news, speech services and publishing require separate setup.
 

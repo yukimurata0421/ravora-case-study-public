@@ -22,6 +22,10 @@ NEWS_MINUTES = 50
 JUDGE_MINUTES = 10
 ARTICLE_GRACE = 180
 NEWS_WAIT = 45
+SIGNOFF_SECONDS = 24
+LAST_ITEM_SECONDS = 22  # 終盤は短い常備判定だけを使う。
+TIER_GUIDE = '異議は「それは絶対S」みたいにチャットで教えてね。'
+JUDGE_GUIDE = 'AIジャッジは「相談」、コロン、相談内容の順で送ってね。'
 
 
 def program_mode(config, language='ja'):
@@ -112,6 +116,7 @@ class DeskShow:
         self.judge_seconds = deck.judge_seconds
         self.judge_started = None
         self.news_waiting = None
+        self.closing = False
         self.case_index = 0
         self.appeals = {}
         self.last_case = None
@@ -145,13 +150,16 @@ class DeskShow:
 
     @property
     def accepting_cases(self):
-        return self.mode != 'news_tier' or self.judge_seconds < JUDGE_MINUTES * 60
+        return self.mode != 'news_tier' or (self.judge_seconds < JUDGE_MINUTES * 60
+                                           and not self.closing and self.duration - self.now > SIGNOFF_SECONDS)
 
     def sync(self):
         """最後の発話と質問待ちが終わるまで、同じ表で異議・持ち込みを受ける。"""
         if self.now < max(self.next_auto, self.wait_until) or self.now >= self.duration:
             return
         if self.kind == 'tier' and not self.remaining:
+            if self.mode == 'news_tier' and self.duration - self.now < SIGNOFF_SECONDS + 2 * LAST_ITEM_SECONDS:
+                return
             self.board_index += 1
             self.last_board_seconds = self.now - self.began
             if self.mode == 'hybrid' and (self.board_index % 2 or self._short_tail()):
@@ -224,6 +232,10 @@ class DeskShow:
             first = not self.placed
             lead = (f'勝手にティア表、{self.theme}！まずは{item}。' if first and not owner
                     else f'持ち込みの{item}、いくよ！' if owner else f'次は、{item}！')
+            if (first and not owner and self.mode == 'news_tier' and self.offered != item
+                    and self.duration - self.now >= SIGNOFF_SECONDS + 2 * LAST_ITEM_SECONDS):
+                guide = TIER_GUIDE + (JUDGE_GUIDE if self.accepting_cases else '')
+                lead = f'勝手にティア表、{self.theme}！{guide}まずは{item}。'
             second = f'決め手は、{self.rule}ってところ。'
         if rank == before and item not in self.items:
             reason = '今の並びを動かすほどの決め手がまだ足りない'
@@ -251,8 +263,31 @@ class DeskShow:
                    before=self.appeals[owner][1] if appeal else '', comment=appeal, owner=owner, origin=origin,
                    question='' if appeal else QUESTIONS[self.case_index % len(QUESTIONS)])
 
+    def _signoff(self, left):
+        # 読み直すのは実際に発表した常備項目だけ。投稿や未確定の候補は使わない。
+        if left < 5:
+            return None
+        text = 'ありがとう、またね！'
+        if left >= 10:
+            text = '今夜はここまで。最後まで聞いてくれてありがとう。またね！'
+        if left >= 18:
+            placed = [item for item in self.items if item in self.placed]
+            if placed:
+                best = min(placed, key=lambda item: RANKS.index(self.placed[item]))
+                recap = f'「{self.theme}」では、{best}が{self.placed[best]}ランクだったね。'
+                text = recap + text
+        return DeskOpening('human_emotions', desk_turn=DeskTurn(Cue('closing', '', text, (), None), local=True))
+
     def offer(self):
         now = self.now
+        if self.mode == 'news_tier':
+            if self.closing:
+                return None
+            left = self.duration - now
+            if left <= SIGNOFF_SECONDS:
+                return self._signoff(left)
+            if left < SIGNOFF_SECONDS + LAST_ITEM_SECONDS:
+                return None
         if now < max(self.next_auto, self.wait_until) or now + 40 > self.duration:
             return None
         if self.kind == 'judge':
@@ -269,7 +304,7 @@ class DeskShow:
         return DeskOpening('human_emotions', desk_turn=turn)
 
     def viewer(self, row):
-        if row['source'] != 'twitch' or row.get('reply_kind') == 'group':
+        if self.closing or row['source'] != 'twitch' or row.get('reply_kind') == 'group':
             return None
         owner = row['viewer']
         if not owner:
@@ -324,6 +359,10 @@ class DeskShow:
         return DeskTurn(self._case(item, verdict, reason, tip, owner=owner))
 
     def begin(self, turn):
+        if turn and turn.closing:
+            self.closing = True
+            self.question = ''
+            return
         if self.mode == 'news_tier' and turn and turn.cue.judge:
             self.judge_started = self.now
         if turn is None and self.kind == 'tier':
@@ -384,6 +423,8 @@ class DeskShow:
                 self.records.record(self.current_stock)
 
     def finish(self, turn, played):
+        if turn and turn.closing:
+            return
         if turn and turn.cue.judge and self.judge_started is not None:
             elapsed = max(0., self.now - self.judge_started)
             self.judge_started = None

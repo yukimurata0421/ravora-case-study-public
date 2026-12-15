@@ -78,7 +78,7 @@ class Cue:
     item: str
     lead: str
     allowed: tuple[str, ...]
-    fallback: Decision
+    fallback: Decision | None
     theme: str = ''
     rule: str = ''
     board: tuple[tuple[str, str], ...] = ()
@@ -113,7 +113,6 @@ class Cue:
                         hint='、'.join(missing) + 'がまだ空。両端を意識して。' if missing else '同じ評価を続けず差をつけて。')
         if self.kind == 'tier':
             from ravora.desk_tier import request
-            data['remaining'] = list(self.remaining)
             return request(self, data)
         return PROMPT + (JUDGE if self.judge else TIER), data, schema
 
@@ -171,17 +170,29 @@ class DeskTurn:
         self.voiced = False
 
     @property
+    def closing(self):
+        return self.cue.kind == 'closing'
+
+    @property
     def stamp_index(self):
+        if self.closing:
+            return 0
         return 1 if self.cue.judge else 1 + (len(self.decision.lines) if self.decision else 2)
 
     @property
     def chunks(self):
+        if self.closing:
+            return 1
         if self.decision:
             return 2 + len(self.decision.lines) + len(self.decision.after) + bool(self.decision.question or self.cue.question)
         return 2 + len(self.cue.fields) + bool(self.cue.question)
 
     def outputs(self, ask, report, *, max_chunks=8):
         cue = self.cue
+        if self.closing:
+            report.update(kind='closing', source='stock')
+            yield PublicOutput(cue.lead, 'joy', 'nod')
+            return
         yield PublicOutput(cue.lead, 'thinking', 'look_away')
         decision = cue.fallback
         report.update(kind=cue.kind, source='stock')

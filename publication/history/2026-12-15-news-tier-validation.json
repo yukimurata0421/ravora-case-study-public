@@ -1,0 +1,58 @@
+{
+  "status": "PASS_JAPANESE_NEWS_TIER",
+  "validated_at_jst": "2026-12-15T07:35:39+09:00",
+  "scope": "Offline wheel with synthetic news, chat, voice and a local receiver. No external collection, public stream or live audience was tested.",
+  "checks": {
+    "python_version": "3.14.4",
+    "installed_with_media": {
+      "discovered": 1244,
+      "passed": 1242,
+      "skipped": 2,
+      "failures": 0,
+      "errors": 0
+    },
+    "installed_without_media": {
+      "discovered": 1104,
+      "passed": 958,
+      "skipped": 146,
+      "failures": 0,
+      "errors": 0
+    },
+    "external_socket_guard_rejections": 0,
+    "cli": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing",
+      "ravora-desk-preview"
+    ],
+    "browser_timing_tests": 14,
+    "interview_matches_example": true,
+    "participation": {
+      "board_themes": 105,
+      "items_per_board": 10,
+      "stock_cases": 516,
+      "demo_initial_verdicts": 1,
+      "demo_appeals": 1,
+      "demo_messages_routed_to_chat": 4,
+      "news_and_board_in_one_local_session": true,
+      "interrupted_and_silent_stamps_held": true,
+      "synthetic_404_and_429": true,
+      "airtime_recovery": true
+    },
+    "publication": {
+      "files": 524,
+      "hashes": 522,
+      "unexpected_files": 0,
+      "private_defaults": 0,
+      "broken_local_links": 0,
+      "secret_scan_findings": 0
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "started_broadcast": false,
+  "production_deployment": false,
+  "previous_validation": "publication/history/2026-12-14-japanese-news-validation.json"
+}
