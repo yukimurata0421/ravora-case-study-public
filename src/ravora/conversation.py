@@ -145,7 +145,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
     def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False,address_replies=None):
         if not count:return []
         owner=viewer.partition(':')[2]
-        where="t.viewer=? AND t.played=1 AND t.status='completed'"
+        where="t.viewer=? AND t.played=1 AND t.status='completed' AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0"
         args=[viewer]
         if owner.partition(':')[0] in DEVELOPER_PLATFORMS:
             where+=''' AND EXISTS(SELECT 1 FROM developer_memory_sources d JOIN source_events s ON s.id=d.event_id
@@ -210,6 +210,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 row = db.execute("""SELECT t.comment,t.reply FROM conversation_turns t
                     JOIN source_events s ON s.id=t.source_event_id
                     WHERE t.turn_id=? AND t.viewer=? AND t.played=1 AND t.status='completed'
+                    AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0
                     AND s.viewer_key=? AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?
                     AND ((? IS NULL AND s.platform!='ray-initiative') OR
                          (s.platform='ray-initiative' AND s.text=? AND t.comment=s.text))""",
@@ -280,11 +281,15 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 heard=db.execute("SELECT text FROM utterances WHERE turn_id=? AND playback_ack_at IS NOT NULL ORDER BY chunk_index",(turn_id,)).fetchall()
                 db.execute("UPDATE conversation_turns SET reply=?,metrics=json_set(metrics,'$.extension.skipped',json(?)) WHERE turn_id=?",
                            (' '.join(r[0] for r in heard),json.dumps(dict(skipped_chunks)),turn_id))
-            row=db.execute("UPDATE conversation_turns SET played=1,state='COMPLETED',closed_at=COALESCE(closed_at,?) WHERE id=? AND status='completed' AND played=0 RETURNING source_event_id,viewer,comment,reply",(now,turn_id)).fetchone()
+            row=db.execute("UPDATE conversation_turns SET played=1,state='COMPLETED',closed_at=COALESCE(closed_at,?) WHERE id=? AND status='completed' AND played=0 RETURNING source_event_id,viewer,comment,reply,json_extract(metrics,'$.cohost_bit')",(now,turn_id)).fetchone()
             if row:
                 if row[0] and asked_listener_in_japanese(row[3]) and db.execute('PRAGMA user_version').fetchone()[0]>=24:
                     db.execute("""UPDATE chat_candidates SET asked=1 WHERE receipt=?
                         AND reply_kind='individual' AND lane!='continuation'""",(row[0],))
+                if row[4]:
+                    # Preserve the playout transcript, never turn a comic premise into a fact or hook.
+                    memory_enabled = relationship_enabled = False
+                    unspoken_hooks = () if unspoken_hooks is not None else None
                 if row[1].partition(':')[2].startswith('audience:'):
                     memory_enabled = relationship_enabled = False
                     unspoken_hooks = None
@@ -569,6 +574,7 @@ class SpeechController:
             if transport.prepare_for_turn():
                 metrics['gemini_preconnect_ms'] = round((self.clock() - start) * 1000, 3)
         speech = self.speech
+        reversal_tail = None
         voices = self.language_voices if self.character and isinstance(self.text, GeminiText) and not initiative else None
         fallback = self.s.language[:2]
         threshold = self.s.tts_language_confidence
@@ -1518,13 +1524,35 @@ class SpeechController:
                     return sentence
 
                 def emit_speech(sentence):
-                    nonlocal characters
+                    nonlocal characters, reversal_tail
                     language = metrics.get('tts_route', {}).get('language', fallback)
                     if live_host and language == 'ja' and not take and not characters and not isinstance(speech, RecordedReply):
                         answer = host_greeting_reply(comment, sentence.speech)
                         if answer != sentence.speech:
                             metrics['host_greeting_echo_removed'] = True
                             sentence = replace(sentence, speech=answer)
+                    direction = getattr(self.text, 'cohost_direction', None) if live_host else None
+                    if direction:
+                        if metrics.get('cohost_guard'):
+                            return
+                        verdict = getattr(self.text, 'cohost_verdict', None)
+                        if not characters and verdict:
+                            direction = self.text.cohost_owner.resolve(direction, verdict)
+                            self.text.cohost_direction = direction
+                        if direction.reaction == 'stop' and direction.variant in 'DEF':
+                            if characters:
+                                return
+                            first = re.split(r'(?<=[。！？.!?])', sentence.speech.strip(), maxsplit=1)[0]
+                            sentence = PublicOutput(first)
+                        if direction.quarantine:
+                            metrics['cohost_bit'] = True
+                        if guard := direction.guard(sentence.speech, language):
+                            self.text.cohost_guarded = True
+                            metrics['cohost_bit'] = True
+                            metrics['cohost_guard'] = True
+                            if characters:
+                                return
+                            sentence = PublicOutput(guard)
                     safe = role_safe_text(sentence.speech, language)
                     if safe != sentence.speech:
                         sentence = PublicOutput(safe)
@@ -1535,7 +1563,9 @@ class SpeechController:
                     characters+=len(sentence.speech)
                     if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
                     pieces = [sentence.speech]
-                    if ((typed_host or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
+                    reversal = (live_host and not original_pieces and getattr(self.text, 'reversal_turn', None) == turn_id
+                                and getattr(speech, 'ray_v2', False) and sentence.expression != 'concerned')
+                    if ((typed_host or reversal or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
                             and not isinstance(speech, RecordedReply)
                             and metrics.get('tts_route', {}).get('language') == 'ja'):
                         # The producer has validated the full reply. The consumer numbers and
@@ -1545,7 +1575,11 @@ class SpeechController:
                             parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
                         short_answer = (getattr(self, 'series_interruption', False) and len(parts) == 2
                                         and re.search(r'[。！？][」』）]?$', parts[0]))
-                        if typed_host or short_answer or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts):
+                        if reversal:
+                            from ravora import studio_operator
+                            reversal_tail = studio_operator.reversal_tail(parts)
+                        if reversal_tail or typed_host or (not live_host and (
+                                short_answer or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts))):
                             pieces = parts
                     if initiative and self.program_pcm and decoder.structured:
                         # The complete structured response has passed validation. Each media
@@ -1984,7 +2018,9 @@ class SpeechController:
                             timing,wav = result
                             path.write_bytes(wav)
                         else:
-                            timing = speech.create(sentence, path, **options)
+                            # Preserve the approved caption and stored utterance. Only TTS drops the leading ellipsis.
+                            line = reversal_tail if index == 1 and reversal_tail else sentence
+                            timing = speech.create(line, path, **options)
                     except ProviderError as exc:
                         backup = getattr(speech, 'fallback_voice', None)
                         if (str(exc) not in ('LOCAL_TTS_HTTP_503', 'LOCAL_TTS_CONNECTION_FAILED')
@@ -2059,6 +2095,9 @@ class SpeechController:
                 caption = timing.get('trend_caption',sentence) if (getattr(series,'stance','') == 'signal' or
                     (recap_clip and public_ground.aired_revision.startswith('x-signal-'))) else sentence
                 audio_event = dict(**opening,index=index,text=caption,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
+                if (index == 1 and reversal_tail and not stop_after_notice and not metrics.get('reply_voice_recovery')
+                        and timing['source'] == 'local-aivis-cuda'):
+                    audio_event['reversal_pause'] = True
                 # Only a boolean travels with this approved audio. Never forward a stored note.
                 recall_result = metrics.get('twitch_recall', {})
                 if (recall_result.get('outcome') == 'selected' and metrics.get('memory_context_prepared')

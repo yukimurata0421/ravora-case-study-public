@@ -115,6 +115,7 @@ class LiveProgram:
         self.mic = LiveMicrophone(handsfree=self.handsfree, host_trim_db=host_trim_db,
                                   host_mic_cleanup=host_mic_cleanup)
         self.host_caption = ''
+        self.cohost = None
         self.host_turn = False
         self.host_caption_queue = deque()
         self.host_caption_until = 0
@@ -452,6 +453,7 @@ class LiveProgram:
         # Allocate only on promotion. A prefetched reply must not retire the current clip.
         self.playout_generation += 1
         self.host_turn = comment['source'] == 'live-host'
+        self.host_lead_end = None
         self.initiative_waiting = comment['source'] == 'ray-initiative'
         opening = self.pipeline.active_followup
         if self.desk_show:
@@ -582,6 +584,14 @@ class LiveProgram:
         self.history_until = self.frame + 6 * FPS if played else 0
         self.history_receipt = self.viewer_receipt if played else None
         self.viewer_receipt = None
+        if self.host_turn:
+            adapter = getattr(self.bridge.controller, 'text', None)
+            if hasattr(adapter, 'cohost_features'):
+                adapter.cohost_features = None
+            if hasattr(adapter, 'cohost_direction'):
+                adapter.cohost_direction = None
+                adapter.cohost_owner = adapter.cohost_verdict = None
+                adapter.cohost_guarded = False
         self.host_turn = False
         self.selected = None
         self.last_spoken = ''
@@ -858,6 +868,8 @@ class LiveProgram:
             self._fail_reading(self.last_error,'program_progress')
             return Stage(), SILENCE
         if self.clip and self.clip.done:
+            if self.host_turn and getattr(self.clip, 'chunk_index', None) == 0 and self.last_signal:
+                self.host_lead_end = self.frame * SAMPLES
             if self.emotion_turn:
                 self.emotion_turn.finish_clip()
             extension = getattr(self.bridge.controller, 'extension_turn', None)
@@ -910,6 +922,16 @@ class LiveProgram:
         if self.clip is None and self.audio:
             if self.handsfree.speaking():
                 return Stage(expression=self.reaction, motion='none'), SILENCE
+            # Wait on the program clock, not on the synthesizer. Recheck the fence, mic and
+            # queue every frame. Already elapsed waiting consumes the same 350 ms budget.
+            pad = 0
+            if (self.host_turn and self.audio[0].get('reversal_pause') and self.audio[0]['index'] == 1
+                    and self.host_lead_end is not None):
+                pad = max(0, self.host_lead_end + RATE * 350 // 1000 - self.frame * SAMPLES)
+                if pad >= SAMPLES:
+                    self.latency['reversal_wait_frames'] = self.latency.get('reversal_wait_frames', 0) + 1
+                    return Stage(expression=self.stage.expression, motion='none'), SILENCE
+                self.latency['reversal_pad_samples'] = pad
             event = self.audio.popleft()
             index, text = event['index'], event['text']
             extension = getattr(self.bridge.controller, 'extension_turn', None)
@@ -940,6 +962,14 @@ class LiveProgram:
                 self.audio.appendleft(event)
                 return Stage(), SILENCE
             if self.bridge.claim(self.token, index):
+                if pad:
+                    # 350 ms is 10.5 frames at 30 fps. Carry the fraction in the dry
+                    # PCM so playout, reverb, operator monitor and lip sync agree.
+                    offset = pad / RATE
+                    clip.pcm = bytes(2 * pad) + clip.pcm
+                    clip.starts = [t + offset for t in clip.starts]
+                    clip.plan = [dict(p, start=p['start'] + offset, end=p['end'] + offset) for p in clip.plan]
+                    clip.plan_times = [p['start'] for p in clip.plan]
                 clip.playout_generation = event['playout_generation']
                 clip.chunk_index = index
                 clip.viewer_recalled = event.get('viewer_recalled', False)
@@ -1006,7 +1036,12 @@ class LiveProgram:
                                 and citation.get('topic_key') in world.finished_briefs):
                             self.observations.brief_played(self.token['turn_id'])
                 thread = getattr(self, 'on_air_thread', None)
-                if thread and self.last_signal:
+                adapter = getattr(self.bridge.controller, 'text', None) if self.host_turn else None
+                direction = getattr(adapter, 'cohost_direction', None)
+                if direction and self.last_signal and self.cohost:
+                    self.cohost.played(direction, guarded=getattr(adapter, 'cohost_guarded', False),
+                                       spoken=self.last_spoken)
+                if thread and self.last_signal and not (direction and (direction.quarantine or adapter.cohost_guarded)):
                     if getattr(opening, 'article_url', '') and self.reading_chunks == len(opening.lines):
                         thread.article(opening, time.monotonic())
                     elif self.viewer_receipt or self.host_turn:

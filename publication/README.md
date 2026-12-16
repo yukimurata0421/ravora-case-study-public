@@ -8,6 +8,7 @@ extracted source files with hashes. Generated case-study files are also listed.
 
 - source-backed SQLite memory, session usage and chat admission across forty schema migrations;
 - three-tier retrieval, explicit summary sharing, and revocation;
+- [opt-in host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host), playback timing and fictional profile review;
 - deterministic viewer contact state, daily caps, and qualitative request background;
 - streaming orchestration, input ledgers, and session-bound playback fences;
 - provisional and final transcript reactions with a durable reservation for each stage;
@@ -37,7 +38,7 @@ at commit `9af86c6` instead of being kept in the clone.
 
 - dotenv secrets, existing databases, raw evidence, caches, and virtual environments;
 - other avatar projects, model weights, raw capture files and private recordings;
-- microphone recordings, personal transcripts and local evaluation directories;
+- microphone recordings, personal transcripts, profile databases, approved summaries and local evaluation directories;
 - host storage identifiers, private project defaults, installed production
   units, operator credentials, and production-only controls.
 
@@ -111,9 +112,13 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-12 | Japanese news desk, Ray v2, viewer handoff and offline preview | [Record](validation.json) |
+| 2026-12-16 | Host dialogue, timing, memory separation and profile review | [Record](validation.json) |
+| 2026-12-15 | Spoken signoff and reproducible avatar tools | [Record](history/2026-12-15-signoff-avatar-validation.json) |
+| 2026-12-15 | Japanese news, tier boards and viewer participation | [Record](history/2026-12-15-news-tier-validation.json) |
+| 2026-12-14 | Japanese news editing and review | [Record](history/2026-12-14-japanese-news-validation.json) |
+| 2026-12-12 | Japanese news desk, Ray v2, viewer handoff and offline preview | [Record](history/2026-12-12-ray-desk-validation.json) |
 | 2026-12-08 | English trend stories and measured playback | [Record](history/2026-12-08-english-trend-validation.json) |
-| 2026-12-07 | Interruptible article reading, parallel speech preparation and a playback-bound article card. [Studio guide](../docs/twitch-live.md#scheduled-article-readings) | [Current](validation.json) |
+| 2026-12-07 | Interruptible article reading, parallel speech preparation and a playback-bound article card. [Studio guide](../docs/twitch-live.md#scheduled-article-readings) | [Record](history/2026-12-07-article-playout-validation.json) |
 | 2026-12-02 | Studio recording takes, viewer memory and clarification, scheduled topic boards, chat review, playback recovery and optional invoice totals. | [Record](history/2026-12-02-studio-takes-validation.json) |
 | 2026-11-29 | Typed host comments and per-input program speech timing in the operator console. [Usage](../docs/studio-operations.md#read-live-telemetry) | [Record](history/2026-11-29-studio-telemetry-validation.json) |
 | 2026-11-29 | Playback-backed preferences and parallel preparation of the first spoken phrase. [Measurement](../docs/measurements.md#choice-and-reason-in-program-audio) | [Record](history/2026-11-29-spoken-preference-validation.json) |

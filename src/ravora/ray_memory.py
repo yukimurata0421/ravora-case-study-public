@@ -88,6 +88,7 @@ class CharacterMemory:
             row = db.execute("""SELECT s.id,s.viewer_key,s.text,t.reply,s.platform FROM conversation_turns t
                 JOIN source_events s ON s.id=t.source_event_id
                 WHERE t.turn_id=? AND t.played=1 AND t.status='completed' AND s.is_deleted=0
+                    AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0
                     AND s.raw_purged_at IS NULL AND s.expires_at>? AND t.viewer=?||':'||s.viewer_key""",
                              (turn_id, now, self.scope)).fetchone()
             if not row or row[4] == 'ray-initiative' or not character_source_allowed(row[2]): return 0
@@ -97,6 +98,7 @@ class CharacterMemory:
             owner = owner_hash(self.scope, viewer)
             previous = db.execute("""SELECT t.comment FROM conversation_turns t JOIN source_events s ON s.id=t.source_event_id
                 WHERE t.viewer=? AND t.played=1 AND t.status='completed' AND s.is_deleted=0
+                    AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0
                     AND s.raw_purged_at IS NULL AND s.expires_at>? ORDER BY t.created_at DESC LIMIT 24""",
                                   (self.scope + ':' + viewer, now)).fetchall()
             for topic in topics[:2]:

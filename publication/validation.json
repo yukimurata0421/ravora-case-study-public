@@ -1,20 +1,20 @@
 {
-  "status": "PASS_BOARD_SIGNOFF_AND_AVATAR_TOOLS",
-  "validated_at_jst": "2026-12-15T22:42:07+09:00",
-  "scope": "Installed offline package and repository tools. Movie rendered from synthetic tones and poses using software WebGL. Speech service responses were simulated.",
+  "status": "PASS_COHOST_DIALOGUE_AND_PROFILE_REVIEW",
+  "validated_at_jst": "2026-12-16T18:13:10+09:00",
+  "scope": "Offline installed package and checkout. Fictional participants, stubbed replies and synthetic audio. No microphone, speech engine, live broadcast or end-to-end latency measurement.",
   "checks": {
     "python_version": "3.14.4",
     "installed_with_media": {
-      "discovered": 1267,
-      "passed": 1265,
+      "discovered": 1297,
+      "passed": 1295,
       "skipped": 2,
       "failures": 0,
       "errors": 0
     },
     "installed_without_media": {
-      "discovered": 1122,
-      "passed": 972,
-      "skipped": 150,
+      "discovered": 1151,
+      "passed": 1000,
+      "skipped": 151,
       "failures": 0,
       "errors": 0
     },
@@ -28,30 +28,16 @@
       "media-timing",
       "ravora-desk-preview"
     ],
-    "desk": [
-      "spoken instructions",
-      "signoff completion, interruption and silence",
-      "preparation clock",
-      "repeated percentages and unsupported commentary"
+    "cohost": [
+      "host-only dialogue and explicit resumption",
+      "correction of unsupported recall",
+      "played jokes excluded from factual recall",
+      "350 ms program-clock pause on a matching reply",
+      "pending items, owner isolation, revocation and fictional rehearsal summaries"
     ],
-    "avatar": {
-      "layers": 27,
-      "contour_points_per_eye": 64,
-      "expression_presets": 8,
-      "rebuilt_bundle_matches": true,
-      "rendered_frames": 168,
-      "frame_rate": 30,
-      "dimensions": [
-        1080,
-        1080
-      ],
-      "video_seconds": 5.6,
-      "audio_seconds": 5.6,
-      "sample_rate": 44100
-    },
     "publication": {
-      "files": 530,
-      "hashes": 528,
+      "files": 540,
+      "hashes": 538,
       "unexpected_files": 0,
       "private_defaults": 0,
       "broken_local_links": 0,
@@ -62,5 +48,5 @@
   "new_inference_api_calls": 0,
   "started_broadcast": false,
   "production_deployment": false,
-  "previous_validation": "publication/history/2026-12-15-news-tier-validation.json"
+  "previous_validation": "publication/history/2026-12-15-signoff-avatar-validation.json"
 }

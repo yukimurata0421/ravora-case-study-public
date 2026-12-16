@@ -68,7 +68,9 @@ class MemoryRepository(Database):
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             for event in source_ids:
-                row=db.execute('SELECT viewer_key,is_deleted,raw_purged_at,expires_at FROM source_events WHERE id=?',(event,)).fetchone()
+                row=db.execute("""SELECT viewer_key,is_deleted,raw_purged_at,expires_at FROM source_events s
+                    WHERE id=? AND NOT EXISTS(SELECT 1 FROM conversation_turns t
+                        WHERE t.source_event_id=s.id AND json_extract(t.metrics,'$.cohost_bit')=1)""",(event,)).fetchone()
                 if not row or row[0]!=viewer_key or row[1] or row[2] is not None or row[3]<=now:raise ValueError('MEMORY_SOURCE_UNAVAILABLE')
             db.execute('''INSERT INTO memory_items
                 (memory_id,viewer_key,scope,summary,tags,confidence,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?)''',
@@ -85,6 +87,9 @@ class MemoryRepository(Database):
             safe_summary(row[0])
             if not db.execute('SELECT 1 FROM memory_sources WHERE memory_id=?',(key,)).fetchone():raise ValueError('MEMORY_HAS_NO_SOURCE')
             if db.execute('SELECT 1 FROM memory_sources m JOIN source_events s ON s.id=m.event_id WHERE m.memory_id=? AND (s.is_deleted=1 OR s.raw_purged_at IS NOT NULL OR s.expires_at<=?)',(key,time.time())).fetchone():raise ValueError('MEMORY_SOURCE_UNAVAILABLE')
+            if db.execute("""SELECT 1 FROM memory_sources m JOIN conversation_turns t ON t.source_event_id=m.event_id
+                    WHERE m.memory_id=? AND json_extract(t.metrics,'$.cohost_bit')=1""",(key,)).fetchone():
+                raise ValueError('MEMORY_SOURCE_UNAVAILABLE')
             db.execute("UPDATE memory_items SET review_state='approved',sensitivity='non_sensitive' WHERE memory_id=?",(key,))
 
     def delete_memory(self,key,*,reason='user_request'):
@@ -216,6 +221,7 @@ class MemoryRepository(Database):
             SELECT t.turn_id,s.id,s.viewer_key,?,?,?,?,?,?,?,?,? FROM conversation_turns t
               JOIN source_events s ON s.id=t.source_event_id
              WHERE t.turn_id=? AND t.played=1 AND t.status='completed' AND t.viewer=?||':'||s.viewer_key
+               AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0
                AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?''',
             (scope,policy,ttl_seconds,status,now,now if status=='skipped' else None,reason,model,min_confidence,turn_id,scope,now))
 

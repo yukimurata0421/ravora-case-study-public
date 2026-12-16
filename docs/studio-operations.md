@@ -113,6 +113,84 @@ Use **Start a new take** beside the typed-comment field in the authenticated hos
 
 Within a take, Ray can use earlier played host turns and eligible notes whose sources all belong to that take. A new take leaves the stream running and preserves previous turns in the local database. Viewer comments continue on their own conversation path. [HTTP, migration and recall tests](../tests/test_studio_takes.py)
 
+## Let Ray banter with the host
+
+If the host says, "I added five more buttons. Give me a hard time,"
+Ray can tease the design. When the host says, "Enough," the next question
+about button placement should get a practical answer. A viewer using the
+host's display name cannot lift the stop. The example describes the intended
+behavior. The exact wording varies.
+
+For a studio with live reply profiles, add this section to the local
+configuration passed to `--config`. Use your own on-air alias.
+
+```toml
+[developer_voice]
+operator_name = "Alex"
+cohost_variant = "D"
+reversal_pause = true
+```
+
+- The default is A. D enables host banter and the stop state. It requires a
+  configured name and a verified host turn. The studio accepts A and D.
+  Changing the alias in a viewer comment cannot create a host turn.
+- A clear stop persists across takes in the same program. Only an explicit
+  invitation from the host can lift it. The live reply has a private intent
+  and tone field. Those fields never become speech or captions.
+- When the host asks about a past event without any supporting history,
+  Ray asks for a hint. Unrelated past material can still lead to a mistaken
+  answer.
+- A played joke can be used briefly for a follow-up. The playback record
+  stays auditable. The `cohost_bit` flag keeps affected turns out of normal
+  history, factual recall and relationship updates. It also covers stops
+  and corrected answers, so it cannot count jokes.
+- The optional pause applies to a specific Japanese exchange in the Ray v2
+  local voice path. If the host asks to time Ray and she agrees, then turns
+  the timing challenge back on the host, the second clip waits for 350 ms
+  from the end of the first clip. Time spent waiting for synthesis counts
+  toward that interval. The setting does not force the line.
+
+Run the fictional checks from the repository root. The media test uses the
+`youtube-live` extra, a fixed model response and synthetic tones. It checks
+the timing and the playback acknowledgement, without measuring model
+quality or microphone latency.
+
+```bash
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_cohost*.py'
+PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_profile*.py'
+```
+
+### Review fictional material offline
+
+The [review tool](../scripts/profile_review.py) uses a separate, unencrypted
+SQLite file in a private directory on a POSIX system. It reads JSON from
+standard input. Use a new temporary directory for this example.
+
+```bash
+review_dir=$(mktemp -d)
+python3 scripts/profile_review.py --state "$review_dir" --owner demo add <<'JSON'
+[{"key":"08-01","section":"Projects","topic":"Sound","label":"FACT","text":"I made a shaker from a paper cup."}]
+JSON
+python3 scripts/profile_review.py --state "$review_dir" --owner demo candidates COHOST
+python3 scripts/profile_review.py --state "$review_dir" --owner demo scope 08-01 COHOST
+python3 scripts/profile_review.py --state "$review_dir" --owner demo candidates COHOST
+python3 scripts/profile_review.py --state "$review_dir" --owner demo scope 08-01 PENDING
+```
+
+The first candidate list is empty. The second contains the item ID and
+label only. The final command revokes that scope. The `section` command
+prints private text, so keep it off screen. Each owner's new items and
+revisions to Ray's separate impressions start pending.
+
+The studio never opens this review database. A dedicated rehearsal must
+explicitly bind a [summary selector](../src/ravora/profile_dialogue.py)
+to a recording take. For owner data it checks the owner, scope and
+confirmed fact status again, and requires a separate approval for sending
+the summary to a model. Only one matching summary of up to 100 characters
+can be attached. It has a three-minute reuse delay. No owner records or
+approved summaries ship here. See the [fictional rehearsal tests](../tests/test_profile_dialogue.py)
+for the explicit setup and revocation checks.
+
 ## Read live telemetry
 
 The card beside the preview follows the newest viewer or host input in the

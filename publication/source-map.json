@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Japanese participation cues, timed commentary, on-air signoff and a reproducible Ray v2 layer and motion workflow.",
+  "source_state": "Opt-in host dialogue, a timed Japanese comeback and private profile review with fictional examples.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -13,9 +13,10 @@
     "raw operational evidence",
     "private recordings and unselected artwork",
     "model weights",
-    "host-specific installed units and production service controls"
+    "host-specific installed units and production service controls",
+    "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-15T22:42:07+09:00",
+  "updated_at_jst": "2026-12-16T18:13:10+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -57,8 +58,8 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e5beb934df00cc6a8f2652030fb1e1de760cbf8ae686dc1c63c8fa7fdb60be2c",
-      "note": "Reproduce the public avatar tools and Japanese program without private inputs."
+      "sha256": "fe00e3a1a4497da92a741feca050603bca0e7518e6cf026c35f18ade27a95c14",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "avatar/README.md",
@@ -433,8 +434,8 @@
       "path": "docs/studio-operations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "d2279b6bc297cbc001d08a3c29a1eea331d1722ff291e028070e027c00ea3e36",
-      "note": "Portable user-service setup, audio controls, observability and measurements."
+      "sha256": "af220398992ec298012698752f65324e9076dd1ab34f96c7dc563be549b89221",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "docs/twitch-live-operations-20261124.md",
@@ -645,8 +646,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "cb93aa25fd5c1fb139745db6f88974e7fc8edf7603ea822225d648f5871a4055",
-      "note": "Reproduce the public avatar tools and Japanese program without private inputs."
+      "sha256": "b57c2fb90ecd93abf06e08bf579927b15c6041e6b4dbec88944e737e06e234d8",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -890,6 +891,13 @@
       "note": "Previous public validation record."
     },
     {
+      "path": "publication/history/2026-12-15-signoff-avatar-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "06d940ae9149849033e1c6fea65f9cc85520ee7534260f13bfff703c6306e3e0",
+      "note": "Previous public validation record."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -1016,6 +1024,14 @@
       "source_sha256": "489008e2018a6b81fb11b6c21ec633d11298bab7ae9ff5268ff0bd373e5d755e",
       "sha256": "13823abf954aa89c0467d61d9a9370ea05f4b3f5b5376a87e2aa2ef37c3b1870",
       "note": "Connect Japanese news and audience participation to the public studio without host controls."
+    },
+    {
+      "path": "scripts/profile_review.py",
+      "kind": "adapted",
+      "source": "scripts/profile_review.py",
+      "source_sha256": "1cea798f3bf3aa4a5668bc876f192e66bd5b576c4bb7e92057d736f9ac70ea75",
+      "sha256": "cd25f7409bf15f2d2d530ffe4c97dfa0a4b7209f5c3795b5de680527476fc74d",
+      "note": "Local profile review with an explicit owner and a state directory outside the checkout."
     },
     {
       "path": "scripts/ray-studio-console.sh",
@@ -1145,6 +1161,14 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
+      "path": "src/ravora/cohost.py",
+      "kind": "copied",
+      "source": "src/ravora/cohost.py",
+      "source_sha256": "2c366a678fe85163d0fd3d5ddacaf848f88cd170cac9ac4478b17ada872f4e99",
+      "sha256": "2c366a678fe85163d0fd3d5ddacaf848f88cd170cac9ac4478b17ada872f4e99",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+    },
+    {
       "path": "src/ravora/comments.py",
       "kind": "copied",
       "source": "src/ravora/comments.py",
@@ -1164,17 +1188,17 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "a005109f0cd9df370b6811f2827cdd97ac09703b6b4212da7ffbf77e1a986c58",
-      "sha256": "bc3b5df8d55f6fd9d28022221ba7de82d943cab806a80928f8692773eef937f6",
-      "note": "Connect Japanese news and audience participation to the public studio without host controls."
+      "source_sha256": "e209592953d12e698c5b98f34d4edd2462391e4fc14eecf9d3b3b1b2be31acb5",
+      "sha256": "00d984f98b4cf62db7e3a3c4cf454bcf6e2238934270bb76dfaf0a5090ced68d",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/conversation_context.py",
       "kind": "copied",
       "source": "src/ravora/conversation_context.py",
-      "source_sha256": "077410658d9e4be730e786facc235fd06ff8cc3040e299a4ae766b1ee6984d4d",
-      "sha256": "077410658d9e4be730e786facc235fd06ff8cc3040e299a4ae766b1ee6984d4d",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "aee2e908615ab059c5826415b4ca9fdf87b6341d5249eb096fb9183bf428b15b",
+      "sha256": "aee2e908615ab059c5826415b4ca9fdf87b6341d5249eb096fb9183bf428b15b",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/conversation_grounding.py",
@@ -1360,6 +1384,14 @@
       "source_sha256": "10dce37e4ba7b4ce092ad47bdf6d4542c563b26a09a130eb82ba9375965a31a1",
       "sha256": "0e42d235aa1ea8faace24ced512e6ad23759874fe1670aec95b841259345aa4d",
       "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+    },
+    {
+      "path": "src/ravora/host_acoustics.py",
+      "kind": "copied",
+      "source": "src/ravora/host_acoustics.py",
+      "source_sha256": "a680a265a41dd063cfc69987a6c585dadc1873e5622d3dbcb5c2120fa79f71b1",
+      "sha256": "a680a265a41dd063cfc69987a6c585dadc1873e5622d3dbcb5c2120fa79f71b1",
+      "note": "Optional acoustic helpers. Studio dialogue mode D does not start the analyzer."
     },
     {
       "path": "src/ravora/host_text.py",
@@ -1659,9 +1691,9 @@
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "4ec7f50bb39115b09ca1ff09f54aa183bc84ff8729244fc909d545a5eb8cf288",
-      "sha256": "42f75dfb10f97c9772613dc586a2eeaaad1b40486d023a9dc0e6dd5653ed57e7",
-      "note": "Japanese board invitations, reviewed speech, closing or news commentary adapted to the public player."
+      "source_sha256": "6a6bd5525fb34c1c0e1e1d9a4870311bbd2dcb3e3454188c483b328ae5a03abf",
+      "sha256": "6fb632e512a13415a949e044c4d08cdb90239cb4e7b4c75fd377d9e3937124e2",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -1722,9 +1754,9 @@
       "path": "src/ravora/memory.py",
       "kind": "copied",
       "source": "src/ravora/memory.py",
-      "source_sha256": "88de9b2b3a621e260cb4ff093980715d3bb4db279858fbb65df151f85efb75cf",
-      "sha256": "88de9b2b3a621e260cb4ff093980715d3bb4db279858fbb65df151f85efb75cf",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "5ba346ef646fb8d5edaeb1f8012804820335a35751886d027170784b04debcfc",
+      "sha256": "5ba346ef646fb8d5edaeb1f8012804820335a35751886d027170784b04debcfc",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/memory_extraction.py",
@@ -2121,9 +2153,9 @@
       "path": "src/ravora/persona.py",
       "kind": "copied",
       "source": "src/ravora/persona.py",
-      "source_sha256": "c10a0e1c676c6d58a1b76bba473165bc4aec6b72cceff366a8ef715423c82f43",
-      "sha256": "c10a0e1c676c6d58a1b76bba473165bc4aec6b72cceff366a8ef715423c82f43",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "b02934faba1ecf08621f9d6ad5f3a1de675c5f0e6e815edf1fd6f132d44dca73",
+      "sha256": "b02934faba1ecf08621f9d6ad5f3a1de675c5f0e6e815edf1fd6f132d44dca73",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/personas/calm.txt",
@@ -2174,12 +2206,28 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
+      "path": "src/ravora/profile_dialogue.py",
+      "kind": "copied",
+      "source": "src/ravora/profile_dialogue.py",
+      "source_sha256": "c80e9b91316edc2cddb3c4a7590247dd8c85edf013440beb26fa1fa4016a317f",
+      "sha256": "c80e9b91316edc2cddb3c4a7590247dd8c85edf013440beb26fa1fa4016a317f",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+    },
+    {
+      "path": "src/ravora/profile_review.py",
+      "kind": "copied",
+      "source": "src/ravora/profile_review.py",
+      "source_sha256": "6a33e688fc22249602e0afd6a7414970fe2cbb46d48ab82b1c7b9ce834719be9",
+      "sha256": "6a33e688fc22249602e0afd6a7414970fe2cbb46d48ab82b1c7b9ce834719be9",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+    },
+    {
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "a5f36eed40b3920c6942536a9e63e05d27167e9d161c57dbb18f8a962c8a5461",
-      "sha256": "e07d467284335ffafec0279512c3c5c22dc200fa6438288caec902eb4b074dbf",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "f38da4a2d43117908f1ecea7103dd5ee2def7a727cb68524fb27da26f17b582c",
+      "sha256": "58c0bdb98a9f35fc5afd2c9a7433df169cd6957ac5ef25496d031b645743173e",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -2199,11 +2247,11 @@
     },
     {
       "path": "src/ravora/ray_character.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "73b583fb6facf9bacf59d3de62ed14b8af4f69ec652f8114e337b4d843fa45a0",
-      "sha256": "73b583fb6facf9bacf59d3de62ed14b8af4f69ec652f8114e337b4d843fa45a0",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "941beea1e166329675361c788779929b5a8de80914981bab9aac98c78e089f93",
+      "sha256": "cc904d8ca91fa0eccae0027b2cf3238a4cf1778e4bf5e4809785afcdc7a973eb",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/ray_cloud_billing.py",
@@ -2233,9 +2281,9 @@
       "path": "src/ravora/ray_memory.py",
       "kind": "adapted",
       "source": "src/ravora/ray_memory.py",
-      "source_sha256": "d281b19b6c0815f32cb67b259401ae30e26d5d1359b542905b7415693c66705e",
-      "sha256": "b434cb5f42ecf6d4d2c416aa11ee04ea7bd1a39fd455f554a6bebaaa6809b5a5",
-      "note": "Retain playback-backed preferences and validate the first spoken phrase within the portable studio."
+      "source_sha256": "f7d188b8cd13e6552db1f2a46d3de6cc5a1ea472dd2e2b800d78db06785d468b",
+      "sha256": "cbe104232d18815aee73f00f7f277968a6fb0b49ee959a0847587eda611fdad2",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/ray_page.py",
@@ -2454,9 +2502,9 @@
       "path": "src/ravora/studio_operator.py",
       "kind": "adapted",
       "source": "src/ravora/studio_operator.py",
-      "source_sha256": "56f9f7e6b5f1e073ce05219a0b1c69c93f5a030067bf6702726183cb65f9b77d",
-      "sha256": "b23bffbea9b2fe9db4be9c53fe22f82bc91d00d07d53b38c74d7e5a2113e147b",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "6d78bee0e59f723845457ba3453ec90fb240673437d65a77c3cc271414b1067d",
+      "sha256": "af564c639f978d072ec26470add887c9718dd0e2c66f60eec4433f4733269464",
+      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
       "path": "src/ravora/studio_report.py",
@@ -3380,6 +3428,21 @@
       "kind": "copied"
     },
     {
+      "path": "tests/test_cohost.py",
+      "kind": "adapted",
+      "source": "tests/test_cohost.py",
+      "source_sha256": "8a4ad2f4aa5754b0cc9db23f28d1575e47530908adb8b00f24f00a13074f26c8",
+      "sha256": "15467c84ba6d88098265ec44fb1136c509e0bf2e9ad407e79b51340ed5ed3995",
+      "note": "Offline studio regression with fictional participants and synthetic inputs."
+    },
+    {
+      "path": "tests/test_cohost_playout.py",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "ddb13d3713e6a3c895897525364180d0a120697f39f6e49b94052b2d289764b0",
+      "note": "Offline studio regression with fictional participants and synthetic inputs."
+    },
+    {
       "path": "tests/test_comments.py",
       "kind": "adapted",
       "source": "tests/test_comments.py",
@@ -3726,6 +3789,22 @@
       "source": "case-study",
       "sha256": "884820c695abf502fc3452b45aae244e3a04cf155d53098d7cd5c375214b9009",
       "note": "Synthetic timing alignment and ambiguity rejection."
+    },
+    {
+      "path": "tests/test_profile_dialogue.py",
+      "kind": "copied",
+      "source": "tests/test_profile_dialogue.py",
+      "source_sha256": "bc45dfd5f0eb8746cb26c7b78919bc5ae2076892b92290bfa94601d056e382eb",
+      "sha256": "bc45dfd5f0eb8746cb26c7b78919bc5ae2076892b92290bfa94601d056e382eb",
+      "note": "Offline studio regression with fictional participants and synthetic inputs."
+    },
+    {
+      "path": "tests/test_profile_review.py",
+      "kind": "adapted",
+      "source": "tests/test_profile_review.py",
+      "source_sha256": "b8ed1b7289dbea0aa642e6f321896c6de6c1fab4d675b575619c4f5bc44006d9",
+      "sha256": "eba28a11d30f1046b6912533bb805772df9f767ba177cb1900cd07420308a3ab",
+      "note": "Offline studio regression with fictional participants and synthetic inputs."
     },
     {
       "path": "tests/test_ray_avatar_v2.py",

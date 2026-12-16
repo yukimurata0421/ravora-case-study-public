@@ -116,7 +116,7 @@ class ConversationContext:
                     (turn_id,scope+':'+viewer,time.time())).fetchone()
             for tier in (1,2,3):
                 if tier==1 and not private:continue
-                where='v.scope=? AND v.tier=?';params=[scope,tier]
+                where="v.scope=? AND v.tier=? AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0";params=[scope,tier]
                 if turn_id and not private and viewer.partition(':')[0] in VIEWER_PLATFORMS:
                     where += """ AND EXISTS(SELECT 1 FROM source_events prior JOIN conversation_turns active ON active.turn_id=?
                         JOIN source_events current ON current.id=active.source_event_id WHERE prior.id=v.source_event_id

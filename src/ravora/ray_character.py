@@ -157,13 +157,27 @@ def studio_wire_schema(choices=(), *, subject_routing=False):
     return schema
 
 
-def studio_public_wire(raw, choices=(), *, subject_route=None, viewer_pace=False):
+def studio_public_wire(raw, choices=(), *, subject_route=None, viewer_pace=False, cohost_verdict=None, voice_direction=False):
     """Expand the provider's short keys; the ordinary public decoder still validates every field."""
     try:
         value=json.loads(raw,object_pairs_hook=_pairs,
                          parse_constant=lambda _: (_ for _ in ()).throw(CharacterError('PUBLIC_OUTPUT_NONFINITE')))
     except (json.JSONDecodeError,RecursionError):
         raise CharacterError('PUBLIC_OUTPUT_FORMAT_ERROR') from None
+    if cohost_verdict is not None:
+        from ravora.cohost import PRIVATE_FIELDS
+        if not isinstance(value, dict) or any(value.get(k) not in allowed for k, allowed in PRIVATE_FIELDS.items()):
+            raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
+        private = {k: value.pop(k) for k in PRIVATE_FIELDS}
+        if voice_direction:
+            if 'e' in value or 'm' in value:
+                raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
+            if private['intent'] in ('stop', 'care'):
+                value.update(e='concerned', m='nod')
+            else:
+                tone = private['tone']
+                value.update(e={'wow':'surprise', 'happy':'joy', 'amused':'joy'}.get(tone, 'neutral'),
+                             m='nod' if tone == 'warm' else 'none')
     pace = None
     if viewer_pace and isinstance(value, dict) and 'pace' in value:
         pace = value.pop('pace')
@@ -195,6 +209,8 @@ def studio_public_wire(raw, choices=(), *, subject_route=None, viewer_pace=False
         normal['pace'] = pace
     if 'u' in value:
         normal['unsupported_language_requested']=value['u']
+    if cohost_verdict is not None:
+        cohost_verdict.update(private)
     return json.dumps(normal,ensure_ascii=False)
 
 

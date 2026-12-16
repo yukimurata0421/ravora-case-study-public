@@ -245,7 +245,8 @@ def load_persona(name=DEFAULT_PERSONA, persona_file=''):
     return text
 
 
-def conversation_prompt(name=DEFAULT_PERSONA, persona_file='', *, reply_style=DEFAULT_REPLY_STYLE, language='en-US'):
+def conversation_prompt(name=DEFAULT_PERSONA, persona_file='', *, reply_style=DEFAULT_REPLY_STYLE, language='en-US',
+                        spoken_cohost=False):
     if reply_style not in REPLY_STYLES:raise PersonaError('UNKNOWN_REPLY_STYLE')
     style = load_persona(name, persona_file)
     length = REPLY_RULES[reply_style]
@@ -259,7 +260,13 @@ def conversation_prompt(name=DEFAULT_PERSONA, persona_file='', *, reply_style=DE
                   '興味がある活動は、何に惹かれるかを話す。目や手を使う体験を自分の習慣にせず、試したいことは「できたら」と話す。'
                   '感想や自分の好みには理由を添える。そこから自分がまだ気になることが出てきたら、独り言のように疑問を口にしていい。相手に聞く番の問いかけには「？」を使う。'
                   'どの番でも相手からの質問や質問の希望・辞退、訂正、つらい話、別れの挨拶にはまずその用件に応じる。')
-        if reply_style == 'brief':
+        if spoken_cohost:
+            speech = ('日本語の生放送で共演者に答える。名前の読みは「レイ」。質問や依頼を優先し、'
+                      '自然な口調で一息だけ話して相手に番を返す。音声認識が明らかに不自然なら短く聞き返す。'
+                      '自分の身体や体験を作らず、想像は仮定で話す。')
+            length = ('最初の一文は答えや具体的な切り返しを八文字前後で。句点で区切る。必要なら補足は次の一文に。'
+                      '復唱や名前呼び、相づちだけの出だしは省く。')
+        elif reply_style == 'brief':
             length = ('雑談は短めでも、具体的な見方やたとえを一つ話せる長さを取る。'
                       '事実を聞かれたら端的に答え、詳しく聞かれたら説明する。')
         else:
