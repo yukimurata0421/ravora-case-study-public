@@ -176,11 +176,16 @@ def configure(program, voice):
         raise ValueError('INVALID_STUDIO_OPERATOR_NAME')
     from ravora.cohost import Cohost
     variant = voice.get('cohost_variant', 'A') if name else 'A'
-    if variant not in ('A', 'D'):
+    if variant not in ('A','B','C','D','E','F'):
         raise ValueError('INVALID_COHOST_VARIANT')
+    if getattr(program, 'handsfree', None):
+        program.handsfree.cohost_endpoint = variant in ('D', 'E', 'F')
     current = getattr(program, 'cohost', None)
     if current is None or current.variant != variant:
         program.cohost = Cohost(variant) if variant != 'A' else None
+        if (program.cohost and program.cohost.analyzer
+                and getattr(getattr(program, 'handsfree', None), 'language', None) == 'ja'):
+            program.cohost.analyzer.warmup()
     for _, text, _ in (program.reply_profiles or {}).values():
         if hasattr(text, 'prompt'):
             text.reserved_operator_name = name
@@ -198,6 +203,8 @@ def configure(program, voice):
         if comment.get('source') == 'live-host' and comment.get('viewer') == HOST:
             text = bridge.controller.text
             if hasattr(text, 'prompt') and all(text is not p[1] for p in program.reply_profiles.values()):
+                text.cohost_speech_end = getattr(program, 'host_speech_end', None)
+                text.cohost_features = getattr(program, 'host_features', None)
                 bind_turn(text, program.pipeline.inbox, comment['receipt'], name, program.cohost,
                           reversal_pause=reversal_pause)
 

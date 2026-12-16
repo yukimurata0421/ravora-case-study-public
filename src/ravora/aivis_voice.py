@@ -63,6 +63,9 @@ class KanonSpeech:
     pace_factor = 1.0
     sample_rate = 24000
     ray_v2 = False
+    acting = 'normal'
+    close_up = False
+    pause_deadline = None
 
     def enable_ray_v2(self):
         from ravora.ray_v2_voice import RATE
@@ -98,6 +101,27 @@ class KanonSpeech:
             raise ProviderError('LOCAL_TTS_CONNECTION_FAILED') from exc
         finally:
             conn.close()
+
+    def _aside_style(self):
+        """Choose only this speaker's native style. Discovery failure leaves normal synthesis available."""
+        conn = UnixConnection(self.socket_path, min(.2, self.timeout))
+        conn.gpu_required = getattr(self, 'gpu_required', None)
+        try:
+            conn.request('GET', '/speakers')
+            response = conn.getresponse()
+            if response.status == 200:
+                speakers = json.loads(response.read(256 * 1024))
+                for speaker in speakers:
+                    if speaker['speaker_uuid'] == KANON_SPEAKER:
+                        for item in speaker['styles']:
+                            if (item['name'] in ('囁き', 'ささやき', 'ウィスパー', 'Whisper') and item['type'] == 'talk'
+                                    and type(item['id']) is int and item['id'] >= 0):
+                                return item['id']
+        except (OSError, http.client.HTTPException, TypeError, ValueError, KeyError, RecursionError):
+            pass
+        finally:
+            conn.close()
+        return KANON_STYLE
 
     def _timed_post(self, endpoint, params, body, limit, timing):
         stage = endpoint[1:]
@@ -172,8 +196,13 @@ class KanonSpeech:
             TIMING_LOG.info('KANON_TTS_TIMING %s', json.dumps(timing, separators=(',', ':')))
 
     def _render(self, text, output, on_pcm, timing):
-        params = {'speaker': KANON_STYLE}
+        aside = self.ray_v2 and self.acting == 'aside'
+        params = {'speaker': self._aside_style() if aside else KANON_STYLE}
         try:
+            if self.ray_v2:
+                # 花音の「タスギ」「テゲンッテ」を回避。字幕・対話履歴は元の表記を維持する。
+                text = text.replace('多すぎ', '多過ぎ')
+                text = re.sub(r'って([、,]?)言って', r'って\1いって', text)
             raw_query = self._timed_post('/audio_query', dict(params, text=text), b'', 512 * 1024, timing)
             timing['stage'] = 'query_decode'
             query = json.loads(raw_query)
@@ -186,6 +215,11 @@ class KanonSpeech:
             if self.ray_v2:
                 from ravora.ray_v2_voice import configure, pitch_down, mouth_plan
                 configure(query,self.pace_factor)
+                if self.acting != 'normal':
+                    from ravora import ray_acting
+                    ray_acting.configure(query, self.acting, self.pace_factor)
+                if self.pause_deadline and getattr(self, 'quick_onset', False):
+                    query['prePhonemeLength'] = min(.012, query['prePhonemeLength'])
             elif self.viewer_reply and (on_pcm is not None or timing.get('part') == 'lead'):
                 padding = query.get('prePhonemeLength')
                 if isinstance(padding, (int, float)) and padding > .01:
@@ -193,6 +227,7 @@ class KanonSpeech:
             limit = 60*self.sample_rate*2 + 4096
             wav = self._timed_post('/synthesis', params, json.dumps(query).encode(), limit, timing)
             plan = []
+            pause = 0
             timing['stage'] = 'wav_decode'
             with wave.open(io.BytesIO(wav)) as f:
                 frames = f.getnframes()
@@ -206,11 +241,22 @@ class KanonSpeech:
                 import numpy as np
                 timing['stage'] = 'pitch'
                 started = time.perf_counter_ns()
-                samples = pitch_down(np.frombuffer(pcm,dtype='<i2'), gpu=getattr(self, 'gpu_required', None) == 'ja')
+                options = {'ratio': ray_acting.STYLES[self.acting].ratio} if self.acting != 'normal' else {}
+                samples = pitch_down(np.frombuffer(pcm,dtype='<i2'), gpu=getattr(self, 'gpu_required', None) == 'ja', **options)
                 frames = len(samples)
                 if frames > 60*self.sample_rate:
                     raise ProviderError('PROGRAM_AUDIO_TOO_LONG')
                 plan = mouth_plan(query,samples)
+                if self.acting != 'normal':
+                    if self.pause_deadline and (beat := ray_acting.BEATS.get(self.acting)):
+                        # Skip the dramatic beat when generation already consumed the latency budget.
+                        pause = round(self.sample_rate * beat) if time.monotonic() + beat <= self.pause_deadline else 0
+                    try:
+                        samples, plan = ray_acting.finish(samples, plan, self.acting, pause, self.close_up)
+                        frames = len(samples)
+                    except Exception:
+                        pause = 0
+                        TIMING_LOG.warning('RAY_ACTING_DSP_UNAVAILABLE')
                 pcm = samples.tobytes()
                 output_wav = io.BytesIO()
                 with wave.open(output_wav,'wb') as f:
@@ -225,5 +271,10 @@ class KanonSpeech:
         if on_pcm:
             timing['stage'] = 'pcm_callback'
             on_pcm(pcm)
-        return {'source': 'local-aivis-cuda', 'voice': self.voice, 'duration': frames / self.sample_rate,
-                'mouth_plan':plan}
+        result = {'source': 'local-aivis-cuda', 'voice': self.voice, 'duration': frames / self.sample_rate,
+                  'mouth_plan':plan}
+        if self.ray_v2 and self.acting != 'normal':
+            result.update(acting=self.acting, close_up=self.close_up, pause_ms=round(1000 * pause / self.sample_rate))
+            if aside:
+                result['native_whisper'] = params['speaker'] != KANON_STYLE
+        return result

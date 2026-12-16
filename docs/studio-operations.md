@@ -132,11 +132,12 @@ reversal_pause = true
 ```
 
 - The default is A. D enables host banter and the stop state. It requires a
-  configured name and a verified host turn. The studio accepts A and D.
+  configured name and a verified host turn. Use F to include the microphone and avatar controls below.
   Changing the alias in a viewer comment cannot create a host turn.
 - A clear stop persists across takes in the same program. Only an explicit
-  invitation from the host can lift it. The live reply has a private intent
-  and tone field. Those fields never become speech or captions.
+  invitation from the host can lift it. The dialogue modes use private fields for intent,
+  the speaker's apparent attitude, Ray's feeling, her goal and her delivery.
+  These fields are removed before speech and captioning.
 - When the host asks about a past event without any supporting history,
   Ray asks for a hint. Unrelated past material can still lead to a mistaken
   answer.
@@ -159,6 +160,102 @@ quality or microphone latency.
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_cohost*.py'
 PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_profile*.py'
 ```
+
+### Voice and acting
+
+Use the same local configuration and change `cohost_variant` to compare
+conditions. The public studio starts in A. An operator name is required to
+enable another condition. Run comparisons with the same input and voice.
+
+| Mode | Host input and response |
+| --- | --- |
+| A | Standard conversation |
+| B | Add acoustic observations to the host message |
+| C | Enable local delivery controls without the banter prompt |
+| D | Host dialogue, including stops and resumption |
+| E | Combine B and D with local delivery controls |
+| F | Add acting poses, selected close-ups and a small stereo offset to E |
+
+For Japanese host speech, the local recognizer can start decoding during
+a pause. Continued speech discards the tentative result. Longer explanations
+get more time to continue after a question. For a Japanese GPU studio using
+the local microphone, set `dell_stt_prefer_small = true` in `[developer_voice]`
+to prefer a locally installed `assets/stt/small` at startup. The default
+model path must still be selected. Check the expected files and hashes in
+[the small model manifest](../src/ravora/stt-small.json). No model is
+downloaded. A failed integrity check stops loading that model.
+
+A listening gesture can start during speech. The dialogue uses words and
+context together with observations available at recognition time. Pitch,
+energy and their changes can still be measured without the optional
+classifier. Ambiguous readings can remain unclassified. A voice cue cannot
+grant consent. Ray's feeling can affect her eyes and brows while the chosen
+delivery controls the local Japanese voice and its pauses. A close-up uses
+a matching whisper style only if the same voice offers one. The first phrase
+may be synthesized locally while the rest is generated. Playback requires
+the validated phrase, delivery and close-up settings to agree. Only played
+turns can contribute new conversational callbacks.
+
+The optional [expression classifier](../src/ravora/host_ser.py) looks under
+`assets/ser` in the working directory for `ja-v2.npz` and `tiny/`. Without
+the v2 head it can check the older `ja-v1.npz` and `yamnet.onnx` pair.
+Files are checked against pinned hashes. See [the local training script](../scripts/train_cohost_ser.py)
+for the expected inputs and separate held-out speakers. The training inputs
+are JVNV v1 (Detai Xin and collaborators, CC BY-SA 4.0) and the Japanese
+FLEURS split (Google, CC BY 4.0). Source archives and weights are excluded.
+
+### Private voice rehearsal
+
+Install the media extra from the checkout. These local commands do not
+start a broadcast. Only the recording modes open a microphone.
+
+```bash
+python3 -m pip install '.[youtube-live]'
+python3 scripts/record_cohost.py --list
+python3 scripts/record_cohost.py --directory "$HOME/ray-takes" --status
+python3 scripts/record_cohost.py --directory "$HOME/ray-takes" --analyze
+```
+
+Follow the [Japanese reading script](../examples/cohost-recording.txt). To record on
+Linux, supply the ALSA capture card ID and device number with `--device`
+instead of `--status`. Add `--web` for a loopback page with preview and a
+separate save action. Keep the printed link private. Use a private directory
+outside the repository. Clips are mono 48 kHz signed 16-bit WAV files with
+a JSON sidecar. Recording and local comparison never send the audio to a
+provider. The comparison uses a different sentence by the same reader,
+excludes the target sentence in every style, and abstains when the closest
+readings are ambiguous. The reading instructions describe performances.
+They do not establish how someone actually feels.
+
+**Optional connected replay.** [The dialogue check](../scripts/check_cohost_dialogue.py)
+requires the configured Japanese GPU voice, local STT and its warm-up
+fixture, the local STT extra, and authorized accounts for dialogue and
+expression analysis. It sends recognized words and selected cues to the
+configured services. Use only approved material. The input WAV stays local.
+Use `--recorded` and pass a private JSON object via `--cases`. Each key is a
+take number without leading zeros. Each value has `name` (the exact saved
+WAV basename) and `hash` (SHA-256 of its bytes). Unlisted recordings are
+ignored. `--only` restricts turns while retaining listed reference readings
+for local comparison. The example selects one turn and requires a previously
+prepared manifest, a private environment file, and an explicit budget.
+
+```bash
+python3 scripts/check_cohost_dialogue.py --recorded --only 7 --variant F \
+  --config examples/studio-nvenc.toml --inputs "$HOME/ray-takes" \
+  --cases "$HOME/ray-review/approved.json" --ledger "$HOME/ray-review/usage.sqlite3" \
+  --output "$HOME/ray-review/run-01" --budget "$REPLY_BUDGET_USD"
+```
+
+Set `RAVORA_ENV_FILE` before running the example. Keep the same rehearsal
+ledger and choose a fresh output directory. Keep the results private,
+including the mix, transcript, replies and pose traces. Use
+[the renderer](../scripts/render_cohost_review.py) to replay the traces
+with the local avatar. A timing success requires one completed reply,
+acknowledgements for all its clips and audible output within two seconds of
+the estimated speech end. It does not measure viewer playback or grade the
+content. Run the offline tests with synthetic inputs using
+`python3 -m unittest discover -s tests -p 'test_host_ser.py'` and the host
+tests above.
 
 ### Review fictional material offline
 

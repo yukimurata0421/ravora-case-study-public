@@ -27,6 +27,7 @@ from ravora.database import Connection as closing_connection
 from ravora.developer_identity import DEVELOPER_PLATFORMS, viewer_key
 from ravora.memory import MemoryRepository
 from ravora.memory_worker import MemoryWorker
+from ravora.public_privacy import contact_details
 from ravora.conversation_context import ConversationContext, sensitive
 from ravora.memory_extraction import acknowledgment, banter_preference
 from ravora.relationships import viewer_details_supplied
@@ -540,6 +541,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
 class SpeechController:
     checks_spoken_language = True
     pins_reply_language = True
+    allow_speculative_lead = True
 
     def __init__(self,settings,store,output,*,providers=None,clock=time.monotonic,memory_extractor=None):
         self.s=settings;self.store=store;self.output=Path(output);self.clock=clock
@@ -570,7 +572,8 @@ class SpeechController:
         metrics={'clock_started_at':wall_start,'mode':self.s.mode,'first_text_ms':None,'first_sentence_ms':None,'first_audio_ready_ms':None,'reaction_ms':None,'chunks':0,'characters':0,'provider_requests':0}
         transport = getattr(self.text, 'http', None)
         series = followup if brief and getattr(followup, 'preparation', '') else None
-        if brief and not series and not cancel.is_set() and isinstance(transport, GeminiStreamConnection):
+        voice_turn = live_host and getattr(self.text, 'cohost_speech_end', None) is not None
+        if (brief or voice_turn) and not series and not cancel.is_set() and isinstance(transport, GeminiStreamConnection):
             if transport.prepare_for_turn():
                 metrics['gemini_preconnect_ms'] = round((self.clock() - start) * 1000, 3)
         speech = self.speech
@@ -765,6 +768,7 @@ class SpeechController:
         topic_evidence = None
         taste = ()
         lead_render = None
+        spec_render = None
         generation_history=history
         def prepare_context(key, *, repair=False):
             nonlocal generation_history, ram_rows, topic_evidence, taste, ground
@@ -1167,7 +1171,7 @@ class SpeechController:
                 report.update(outcome='error',code=code)
 
         def generate():
-            nonlocal speech, lead_render
+            nonlocal speech, lead_render, spec_render
             if live_host:
                 metrics['host_timing']['generate_enter'] = time.time()
             buffer=SentenceBuffer(self.s.sentence_chars);characters=0;key=None;got_response=False
@@ -1533,13 +1537,17 @@ class SpeechController:
                             sentence = replace(sentence, speech=answer)
                     direction = getattr(self.text, 'cohost_direction', None) if live_host else None
                     if direction:
+                        if direction.affect and 'host_acoustics_quality' not in metrics:
+                            # Persist only lightweight acoustic status/quality in normal turn metrics;
+                            # temporary features/estimates stay within the turn.
+                            metrics['host_acoustics_quality'] = direction.affect.get('quality', 'ready')
                         if metrics.get('cohost_guard'):
                             return
                         verdict = getattr(self.text, 'cohost_verdict', None)
                         if not characters and verdict:
                             direction = self.text.cohost_owner.resolve(direction, verdict)
                             self.text.cohost_direction = direction
-                        if direction.reaction == 'stop' and direction.variant in 'DEF':
+                        if direction.reaction in ('stop','resume') and direction.variant in 'DEF':
                             if characters:
                                 return
                             first = re.split(r'(?<=[。！？.!?])', sentence.speech.strip(), maxsplit=1)[0]
@@ -1560,17 +1568,23 @@ class SpeechController:
                         sentence = replace(sentence, speech=studio_take.without_address(sentence.speech, operator_name))
                     if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
                         metrics['subject_clarification'] = True
+                    if contact_details(sentence.speech):
+                        raise ProviderError('PUBLIC_SPEECH_REJECTED')
                     characters+=len(sentence.speech)
                     if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
                     pieces = [sentence.speech]
                     reversal = (live_host and not original_pieces and getattr(self.text, 'reversal_turn', None) == turn_id
                                 and getattr(speech, 'ray_v2', False) and sentence.expression != 'concerned')
-                    if ((typed_host or reversal or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
+                    cohost_lead = direction and direction.variant in 'DEF'
+                    if ((typed_host or cohost_lead or reversal or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
                             and not isinstance(speech, RecordedReply)
                             and metrics.get('tts_route', {}).get('language') == 'ja'):
                         # The producer has validated the full reply. The consumer numbers and
                         # publishes each sentence while the previous one plays.
-                        parts = japanese_reply_parts(sentence.speech)
+                        if cohost_lead and voice_turn:
+                            parts = japanese_reply_parts(sentence.speech, spoken_host=True)
+                        else:
+                            parts = japanese_reply_parts(sentence.speech)
                         if generation_decision.get('choice_lead'):
                             parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
                         short_answer = (getattr(self, 'series_interruption', False) and len(parts) == 2
@@ -1578,7 +1592,7 @@ class SpeechController:
                         if reversal:
                             from ravora import studio_operator
                             reversal_tail = studio_operator.reversal_tail(parts)
-                        if reversal_tail or typed_host or (not live_host and (
+                        if reversal_tail or typed_host or cohost_lead or (not live_host and (
                                 short_answer or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts))):
                             pieces = parts
                     if initiative and self.program_pcm and decoder.structured:
@@ -1667,7 +1681,7 @@ class SpeechController:
                         emit_speech(checked)
                     return
                 lead = generation_decision.get('known_lead')
-                if lead and twitch_viewer and twitch_viewer_role.unsafe_speech(lead, claimed=claimed_role, operator_name=reserved_name):
+                if lead and (contact_details(lead) or twitch_viewer and twitch_viewer_role.unsafe_speech(lead, claimed=claimed_role)):
                     lead = None
                 if lead and current():
                     from concurrent.futures import Future
@@ -1715,11 +1729,89 @@ class SpeechController:
                         extra['on_timing'] = mark
                     return self.text.stream(comment, generation_history, **speaker, **extra)
 
+                raw_stream = []
+                spec_started = False
+                spec_re_meta = re.compile(r'"intent"\s*:\s*"([a-z_]+)".*?"tone"\s*:\s*"([a-z_]+)".*?"s"\s*:\s*"((?:[^"\\]|\\.)*)', re.S)
+
+                def maybe_speculate_lead():
+                    nonlocal spec_started, spec_render
+                    if spec_started or not self.allow_speculative_lead or not (live_host and voice_turn and voices and 'ja' in voices):
+                        return
+                    ja_voice = voices['ja']
+                    direction = getattr(self.text, 'cohost_direction', None)
+                    if not (direction and direction.variant in 'DEF' and getattr(ja_voice, 'ray_v2', False)):
+                        return
+                    joined = ''.join(raw_stream)
+                    m = spec_re_meta.search(joined)
+                    if not m:
+                        return
+                    s_intent, s_tone, s_raw = m.group(1), m.group(2), m.group(3)
+                    # Unescape partial JSON string up to the latest safe character.
+                    try:
+                        s_text = json.loads('"' + s_raw.rstrip('\\') + '"')
+                    except ValueError:
+                        return
+                    # Look for a complete first sentence (or clean spoken_host clause).
+                    first_part = None
+                    sent_m = re.search(r'[。！？]+[」』”]*', s_text)
+                    if sent_m and 3 <= sent_m.end() <= 28:
+                        first_part = s_text[:sent_m.end()].strip()
+                    elif len(s_text) >= 16:
+                        parts = japanese_reply_parts(s_text, spoken_host=True)
+                        if len(parts) >= 2 and 4 <= len(parts[0]) <= 24:
+                            first_part = parts[0].strip()
+                    if not first_part:
+                        return
+                    spec_started = True
+                    from ravora.cohost import ABUSE, ACKNOWLEDGE, PERSONAL, PRIVATE_FIELDS
+                    if (s_intent not in PRIVATE_FIELDS['intent'] or s_tone not in PRIVATE_FIELDS['tone'] or contact_details(first_part)
+                            or ABUSE.search(first_part) or PERSONAL.search(first_part)):
+                        return
+                    from ravora.ray_acting import choose as choose_acting
+                    pred_dir = replace(direction, tone=s_tone)
+                    if s_intent == 'stop' or direction.reaction == 'stop':
+                        if not ACKNOWLEDGE.fullmatch(first_part):
+                            return
+                        pred_dir = replace(pred_dir, move='straight', reaction='stop', blocked=True)
+                    elif s_intent == 'care':
+                        pred_dir = replace(pred_dir, move='straight', reaction='serious')
+                    pred_acting = choose_acting(pred_dir)
+                    pred_close = (direction.variant == 'F' and (
+                        pred_acting == 'aside' or (pred_dir.bit and pred_acting == 'proud')))
+                    spec_voice = copy(ja_voice)
+                    spec_voice.acting = pred_acting
+                    spec_voice.close_up = pred_close
+                    spec_voice.quick_onset = True
+                    spec_voice.pause_deadline = time.monotonic() + 1.8 - (self.clock() - start)
+                    if host_end := getattr(self.text, 'cohost_speech_end', None):
+                        spec_voice.pause_deadline = min(spec_voice.pause_deadline, host_end + 1.55)
+                    from concurrent.futures import Future
+                    from tempfile import TemporaryDirectory
+                    fut = Future()
+                    spec_render = (first_part, pred_acting, pred_close, fut)
+
+                    def synth_spec():
+                        try:
+                            with TemporaryDirectory(dir=self.output) as directory:
+                                target_p = Path(directory) / 'spec.wav'
+                                stamp = spec_voice.create(first_part, target_p)
+                                wav_bytes = target_p.read_bytes()
+                            fut.set_result((stamp, wav_bytes))
+                        except Exception as exc:
+                            fut.set_exception(exc)
+
+                    t = threading.Thread(target=synth_spec, daemon=True)
+                    aux.append(t)
+                    t.start()
+
                 for delta in stream_reply('primary'):
                     if not got_response:received(key,'gemini');got_response=True
                     if not current():break
                     if not isinstance(delta,str):raise ProviderError('INVALID_GENERATED_TEXT')
                     if metrics['first_text_ms'] is None:metrics['first_text_ms']=round((self.clock()-start)*1000,2)
+                    if not spec_started and live_host and voice_turn:
+                        raw_stream.append(delta)
+                        maybe_speculate_lead()
                     if not decoder:
                         characters+=len(delta)
                         if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
@@ -1917,9 +2009,12 @@ class SpeechController:
                     if producer_error:raise ProviderError(producer_error[0])
                     break
                 if metrics['chunks']>=self.s.max_chunks:raise ProviderError('SPEECH_CHUNK_LIMIT')
+                face = getattr(sentence, 'expression', 'neutral')
                 if self.character:
                     if not isinstance(sentence,PublicOutput):raise ProviderError('PUBLIC_OUTPUT_TYPE_REQUIRED')
                     sentence=sentence.speech
+                if contact_details(sentence):
+                    raise ProviderError('PUBLIC_SPEECH_REJECTED')
                 index=metrics['chunks'];name=f'{turn_id}-{index}.wav';path=self.output/name
                 stop_after_notice = False
                 if not twitch_viewer:
@@ -2018,9 +2113,35 @@ class SpeechController:
                             timing,wav = result
                             path.write_bytes(wav)
                         else:
-                            # Preserve the approved caption and stored utterance. Only TTS drops the leading ellipsis.
-                            line = reversal_tail if index == 1 and reversal_tail else sentence
-                            timing = speech.create(line, path, **options)
+                            direction = getattr(self.text, 'cohost_direction', None) if live_host else None
+                            if (direction and direction.acting and getattr(speech, 'ray_v2', False)
+                                    and (direction.blocked or not metrics.get('cohost_guard'))):
+                                from ravora.ray_acting import choose
+                                used_voice = copy(speech)
+                                used_voice.acting = choose(direction)
+                                used_voice.close_up = direction.variant == 'F' and used_voice.acting == 'aside'
+                                if not index:
+                                    used_voice.pause_deadline = time.monotonic() + 1.8 - (self.clock() - start)
+                                    if host_end := getattr(self.text, 'cohost_speech_end', None):
+                                        used_voice.quick_onset = True
+                                        used_voice.pause_deadline = min(used_voice.pause_deadline, host_end + 1.55)
+                                    if direction.variant == 'F' and direction.bit and used_voice.acting == 'proud':
+                                        used_voice.close_up = True
+                            spec_hit = (not index and spec_render is not None
+                                        and sentence == spec_render[0]
+                                        and getattr(used_voice, 'acting', 'normal') == spec_render[1]
+                                        and getattr(used_voice, 'close_up', False) == spec_render[2])
+                            timing = None
+                            if spec_hit:
+                                try:
+                                    timing, spec_wav = spec_render[3].result(timeout=max(.001, deadline - self.clock()))
+                                    path.write_bytes(spec_wav)
+                                    metrics['speculative_lead_used'] = True
+                                except Exception:
+                                    timing = None
+                            if timing is None:
+                                line = reversal_tail if index == 1 and reversal_tail else sentence
+                                timing = used_voice.create(line, path, **options)
                     except ProviderError as exc:
                         backup = getattr(speech, 'fallback_voice', None)
                         if (str(exc) not in ('LOCAL_TTS_HTTP_503', 'LOCAL_TTS_CONNECTION_FAILED')
@@ -2098,6 +2219,20 @@ class SpeechController:
                 if (index == 1 and reversal_tail and not stop_after_notice and not metrics.get('reply_voice_recovery')
                         and timing['source'] == 'local-aivis-cuda'):
                     audio_event['reversal_pause'] = True
+                if live_host and not stop_after_notice and timing.get('acting', 'normal') != 'normal':
+                    style = timing['acting']
+                    acting = metrics.setdefault('acting', [])
+                    if (index == 1 and acting and acting[0]['style'] == style
+                            and not acting[0]['pause_ms'] and not timing.get('pause_ms')):
+                        # 第一声の期限で省いた間のみ。送出側が既存の無音を差し引く。
+                        from ravora.ray_acting import BEATS
+                        if style in BEATS:
+                            audio_event['beat_ms'] = min(380, round(1000 * BEATS[style]))
+                    acting.append(dict(chunk=index, style=style, pause_ms=timing.get('pause_ms', 0)))
+                    if 'native_whisper' in timing:
+                        acting[-1]['native_whisper'] = timing['native_whisper']
+                    if getattr(getattr(self.text, 'cohost_direction', None), 'variant', None) == 'F':
+                        audio_event.update(acting=style, close_up=timing.get('close_up', False))
                 # Only a boolean travels with this approved audio. Never forward a stored note.
                 recall_result = metrics.get('twitch_recall', {})
                 if (recall_result.get('outcome') == 'selected' and metrics.get('memory_context_prepared')

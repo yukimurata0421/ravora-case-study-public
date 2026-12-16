@@ -168,7 +168,7 @@ def can_stream_reply_parts(parts, render_ratio):
     return True
 
 
-def japanese_reply_parts(text):
+def japanese_reply_parts(text, *, spoken_host=False):
     """Keep quotations intact and join an introductory filler to its answer."""
     closing = {'「':'」', '『':'』', '（':'）', '(':')', '“':'”'}
     stack = []
@@ -186,6 +186,13 @@ def japanese_reply_parts(text):
             # introductory conditions, quotations and simple noun lists intact.
             lead = text[:boundary.end()]
             tail = text[boundary.end():].lstrip()
+            # Keep the entire reply for validation. Only divide a complete, meaningful
+            # clause once the host can hear it while the following clip is synthesized.
+            if (spoken_host and len(text) >= 16 and 5 <= len(lead) <= 24 and len(tail) >= 5
+                    and not re.search(r'[。！？「」『』（）]', lead)
+                    and re.search(r'(?:じゃん|だね|だよ|だな|でしょ|だろう|だよね|かな|です|ます|だってば)、$', lead)
+                    and not re.match(r'(?:って|と(?:い|言|思)|なんて|という)', tail)):
+                return [lead, tail]
             if (re.fullmatch(r'[^、。！？「」『』（）]{1,10}[はが][^、。！？「」『』（）]{1,12}(?:で|だし|ですし)、', lead)
                     and re.match(r'[^、。！？「」『』（）]{1,10}[はが]', tail)):
                 return [lead, tail]

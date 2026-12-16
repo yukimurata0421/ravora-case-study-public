@@ -1,4 +1,5 @@
 """Dell hands-free calibration on the untrimmed 16 kHz recognizer input."""
+from dataclasses import replace
 from functools import wraps
 from importlib import reload
 import io
@@ -60,12 +61,19 @@ def configure(program, voice):
     if type(beam) is not int or not 1 <= beam <= 5:
         raise ValueError('INVALID_LOCAL_STT_BEAM_SIZE')
     current = program.stt
+    handsfree = program.handsfree
+    # Decide once at cold start. Never switch a warmed worker during a show.
+    small = 'assets/stt/small'
+    use_small = (voice.get('dell_stt_prefer_small') is True and getattr(current, 'gpu', False)
+                 and not current.process and handsfree.language == 'ja' and handsfree.cohost_endpoint
+                 and current.s.stt_model_path == 'assets/stt/local-model'
+                 and (local_stt.ROOT / small / 'model.bin').is_file())
     replacement = None
-    if getattr(current, 'japanese_beam_size', 1) != beam:
+    if use_small or getattr(current, 'japanese_beam_size', 1) != beam:
         if not hasattr(local_stt.LocalSTT, 'japanese_beam_size'):
             reload(local_stt)  # The previous slot release already imported the old worker.
-        replacement = local_stt.LocalSTT(current.s, japanese_beam_size=beam, gpu=getattr(current, 'gpu', False))
-    handsfree = program.handsfree
+        settings = replace(current.s, stt_model_path=small) if use_small else current.s
+        replacement = local_stt.LocalSTT(settings, japanese_beam_size=beam, gpu=getattr(current, 'gpu', False))
     submit = getattr(handsfree.submit, 'studio_original_submit', handsfree.submit)
     handsfree.submit = metered_submit(submit, threshold) if threshold is not None else submit
     if replacement:
@@ -80,7 +88,8 @@ def at_idle(program, voice):
     try:
         handsfree = program.handsfree
         with handsfree.condition:
-            if handsfree.processing or handsfree.pending is not None or handsfree.utterance is not None:
+            if (handsfree.processing or handsfree.pending is not None or handsfree.utterance is not None
+                    or getattr(handsfree, 'preview_busy', False)):
                 return False
             configure(program, voice)
     finally:

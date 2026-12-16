@@ -7,7 +7,9 @@ import type { EmotionPresetName } from './types';
 
 type Pose = {
   preset: EmotionPresetName, intensity: number, yaw: number, pitch: number,
-  roll: number, look_x: number, look_y: number, phrase: number
+  roll: number, look_x: number, look_y: number, phrase: number,
+  eye_open?: number, eye_smile?: number, brow_y?: number, brow_angle?: number,
+  mouth_form?: number, blush?: number, transition_ms?: number
 };
 
 async function programAvatar() {
@@ -69,17 +71,37 @@ async function programAvatar() {
       if (gl.isContextLost()) throw new Error('RAY_WEBGL_CONTEXT_LOST');
       const key = JSON.stringify(pose);
       if (key !== previous) {
-        rig.setEmotion(pose.preset, pose.intensity, 420);
+        const ms = typeof pose.transition_ms === 'number' ? Math.max(120, Math.min(1200, pose.transition_ms)) : 420;
+        rig.setEmotion(pose.preset, pose.intensity, ms);
         smileUntil = pose.preset === 'smile' ? frame + Math.round(1.6 * fps) : -1;
-        rig.setParams({head_yaw: pose.yaw, head_pitch: pose.pitch, head_roll: pose.roll,
-          eye_look_x: pose.look_x, eye_look_y: pose.look_y}, 420);
+        const extra: Record<string, number> = {
+          head_yaw: pose.yaw, head_pitch: pose.pitch, head_roll: pose.roll,
+          eye_look_x: pose.look_x, eye_look_y: pose.look_y
+        };
+        if (typeof pose.eye_open === 'number') {
+          extra.eye_open_l = pose.eye_open;
+          extra.eye_open_r = pose.eye_open;
+        }
+        if (typeof pose.eye_smile === 'number') extra.eye_smile = pose.eye_smile;
+        if (typeof pose.brow_y === 'number') {
+          extra.brow_l_y = pose.brow_y;
+          extra.brow_r_y = pose.brow_y;
+        }
+        if (typeof pose.brow_angle === 'number') {
+          extra.brow_l_angle = pose.brow_angle;
+          extra.brow_r_angle = pose.brow_angle;
+        }
+        if (typeof pose.mouth_form === 'number') extra.mouth_form = pose.mouth_form;
+        if (typeof pose.blush === 'number') extra.cheek_blush = pose.blush;
+        rig.setParams(extra, ms);
         previous = key;
       } else if (smileUntil >= 0 && frame >= smileUntil) {
         // Keep eye contact during a long reply after the initial closed-eye smile.
         rig.setEmotion('soft_smile', pose.intensity, 500);
         smileUntil = -1;
       }
-      rig.setParams({mouth_open: open, mouth_form: form, mouth_o: round}, 32);
+      const mouthForm = open < 0.04 && typeof pose.mouth_form === 'number' ? pose.mouth_form : form;
+      rig.setParams({mouth_open: open, mouth_form: mouthForm, mouth_o: round}, 32);
       rig.update(Math.min(0.1, Math.max(1, frame - last) / fps));
       last = frame;
       app.render();

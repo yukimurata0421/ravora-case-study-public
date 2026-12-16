@@ -13,7 +13,7 @@ from ravora.live_http import LiveHandler
 from ravora.live_media import Scene, Stage
 from ravora.live_overlay import ChatLine
 
-BUNDLE_SHA256 = '2f2693ae81fb0957a78aaef8ddbacacf3540f06b55586a69c97a415fa4487620'
+BUNDLE_SHA256 = '09c7d9309fd759eab75d4867d1a285132d4632ed1f787bdadf9f7dfab51c5d9f'
 
 
 class PreviewHandler(LiveHandler):

@@ -624,10 +624,10 @@ class GeminiText:
             self.studio_choices = choices if studio_wire else None
         if live_host and not world_offer and getattr(self, 'cohost_instruction', ''):
             if studio_wire and self.cohost_direction.variant in 'DEF':
-                from ravora.cohost import PRIVATE_FIELDS, CLASSIFY
+                from ravora.cohost import PRIVATE_FIELDS, CLASSIFY, READINGS
                 schema = payload['generationConfig']['responseJsonSchema']
                 if self.voice_direction:
-                    # The local actor supplies both visible cues from the validated tone.
+                    # 表情の土台は本音、動作は応答の目的、演技はtoneで別に指定する。
                     for cue in ('e', 'm'):
                         schema['properties'].pop(cue)
                         schema['required'].remove(cue)
@@ -635,6 +635,20 @@ class GeminiText:
                 # An ongoing veto is state, not the speaker's new request.
                 if self.cohost_direction.blocked and self.cohost_direction.reaction != 'stop':
                     fields['intent']['enum'].remove('stop')
+                if self.voice_direction:
+                    # 先読み合成に必要な短いヘッダを先頭に置く。送出には全文の検証が必要。
+                    order = ('intent', 'tone', 'feeling')
+                    candidate = getattr(self.cohost_direction, 'delivery_candidate', '')
+                    if candidate in READINGS.values():
+                        # 声と字面の解釈を、返答を作った後の追認にしない。
+                        order = ('intent', 'attitude', 'tone', 'feeling')
+                        fields['attitude']['description'] = (
+                            '相手の今回の語調。音声からの第一候補は' + candidate +
+                            '。文脈に反する場合は他の解釈も可。レイ自身の気持ちとは独立。')
+                    head = {k: fields.pop(k) for k in order}
+                    head['s'] = schema['properties'].pop('s')
+                    schema['required'].remove('s')
+                    fields = {**head, **fields}
                 schema['properties'] = {**fields, **schema['properties']}
                 schema['required'] = [*fields, *schema['required']]
                 self.cohost_verdict = {}
@@ -643,7 +657,8 @@ class GeminiText:
                     payload['systemInstruction']['parts'].append({'text':
                         '許可は推測しない。sは日本語なら答えやオチを先に。第一文には読点を使わず短く言い切る。'})
                 payload['contents'][-1]['parts'].insert(-1, {'text':'\n今回の共演者の発言（判定と返事の対象）\n'})
-            if self.cohost_direction.bit or self.cohost_direction.reaction == 'stop':
+            if (self.cohost_direction.bit or self.cohost_direction.move == 'perform'
+                    or self.cohost_direction.reaction == 'stop' or self.cohost_direction.affect):
                 payload['systemInstruction']['parts'].append({'text': self.cohost_instruction})
             else:
                 payload['contents'][-1]['parts'].insert(-1, {'text': self.cohost_instruction})

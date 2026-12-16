@@ -23,6 +23,17 @@ DEFAULT_INGEST = 'rtmps://a.rtmps.youtube.com:443/live2'
 TWITCH_INGEST = 'rtmps://ingest.global-contribute.live-video.net/app'
 
 
+def program_audio(pcm, bgm):
+    voice = np.frombuffer(pcm, dtype='<i2')
+    if len(voice) == SAMPLES*2:
+        voice = voice.reshape(-1, 2)
+    elif len(voice) != SAMPLES:
+        raise ValueError('INVALID_PROGRAM_FRAME')
+    if bgm is not None:
+        return bgm.mix(voice)
+    return (voice if voice.ndim == 2 else np.repeat(voice, 2)).reshape(1, -1)
+
+
 def validate_video_encoder(name, *, twitch=False):
     encoders = ('libx264', 'h264_nvenc') if twitch else ('libx265', 'hevc_nvenc')
     if name not in encoders:
@@ -105,6 +116,8 @@ class Stage:
     chat_glance: bool = False
     desk_card: object = None
     bookend: str = ""
+    acting: str = 'normal'
+    pan: float = 0.
 
     @property
     def display_topic(self):
@@ -345,8 +358,7 @@ class ProgramWriter:
                                else av.video.frame.PictureType.NONE)
         frame.pts = self.frames
         frame.time_base = Fraction(1, FPS)
-        voice = np.frombuffer(pcm, dtype='<i2')
-        stereo = self.bgm.mix(voice) if self.bgm is not None else np.repeat(voice, 2).reshape(1, -1)
+        stereo = program_audio(pcm, self.bgm)
         sound = av.AudioFrame.from_ndarray(stereo, format='s16', layout='stereo')
         sound.sample_rate = RATE
         sound.pts = self.frames * SAMPLES

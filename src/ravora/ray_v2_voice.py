@@ -42,13 +42,13 @@ def _smooth(n):
         n += 1
 
 
-def pitch_down(pcm, *, gpu=False):
+def pitch_down(pcm, *, gpu=False, ratio=PITCH_RATIO):
     # 12 log2(275/288) = -0.79965 st. Rounding *both* transform sizes
     # independently changes pitch from one sentence to the next.
     if not len(pcm):
         return pcm
     import numpy as np
-    low, high = PITCH_RATIO
+    low, high = ratio
     multiple = _smooth((len(pcm) + low - 1) // low)
     n, m = low*multiple, high*multiple
     if gpu:

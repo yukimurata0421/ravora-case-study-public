@@ -12,7 +12,18 @@ import wave
 from ravora.providers import ProviderError
 
 ROOT=Path.cwd()
-MANIFEST = Path(__file__).with_name("stt-model.json")
+MANIFEST = Path(__file__).with_name('stt-model.json')
+SMALL_MANIFEST = Path(__file__).with_name('stt-small.json')
+
+# 公開の固有名と用語だけを手がかりにする。拒否・許可の文や以前の発言は渡さない。
+COHOST_VOCABULARY = 'レイ、配信、GPU、応答速度、何秒、採点、冗談、ツッコミ、ツッコむ、小声。'
+SMALL_REVISION = '536b0662742c02347bc0e980a01041f333bce120'
+SMALL_VOCABULARY = (
+    'レイ、配信、GPU、グラボ、VRAM、応答速度、待ち時間、音楽、テスト、ベンチマーク、'
+    '採点、冗談、ツッコミ、ツッコむ、いじる、からかう、小声、合図、相談、真剣。'
+)
+SMALL_HOTWORDS = 'レイ 冗談 ツッコミ いじる からかう GPU テスト 合図 小声 応答速度 相談'
+REDECODE_LOGPROB_THRESHOLD = -0.50
 
 
 def verify_model(directory):
@@ -24,7 +35,7 @@ def verify_model(directory):
     stt_root = (ROOT/'assets').resolve()/'stt'
     if not path.is_relative_to(stt_root) or not path.is_dir():raise ProviderError('LOCAL_STT_MODEL_MISSING')
     try:
-        manifest=json.loads(MANIFEST.read_text())
+        manifest=json.loads((SMALL_MANIFEST if path == stt_root/'small' else MANIFEST).read_text())
         for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
             item=manifest['files'][name];file=path/name
             if file.is_symlink() or not file.is_file() or file.stat().st_size!=item['bytes']:raise ValueError()
@@ -35,6 +46,7 @@ def verify_model(directory):
             if digest.hexdigest()!=item['sha256']:raise ValueError()
         revision=manifest['revision']
         if not isinstance(revision,str) or len(revision)!=40:raise ValueError()
+        if path == stt_root/'small' and revision != SMALL_REVISION:raise ValueError()
     except (OSError,ValueError,KeyError,TypeError):raise ProviderError('LOCAL_STT_MODEL_INTEGRITY_FAILED') from None
     return path,revision
 
@@ -56,6 +68,8 @@ def _worker(pipe,options):
         from faster_whisper import WhisperModel
         import numpy as np
         started=time.monotonic();path,revision=verify_model(options['model_path'])
+        vocabulary = SMALL_VOCABULARY if revision == SMALL_REVISION else COHOST_VOCABULARY
+        hotwords = SMALL_HOTWORDS if revision == SMALL_REVISION else None
         device, compute = ('cuda', 'int8_float32') if gpu else ('cpu', 'int8')
         model=WhisperModel(str(path),device=device,compute_type=compute,cpu_threads=1,num_workers=1,local_files_only=True)
         if gpu and (model.model.device != device or model.model.compute_type != compute):
@@ -66,28 +80,56 @@ def _worker(pipe,options):
         while True:
             request=pipe.recv()
             if request is None:break
-            language,pcm=request
+            language,pcm,cohost=request
             audio=np.frombuffer(pcm,dtype=np.float32).copy();started=time.monotonic()
-            generator,info=model.transcribe(audio,language=None if language=='auto' else language,
-                beam_size=options.get('japanese_beam_size',1) if language=='ja' else 1,
-                best_of=1,temperature=0.,condition_on_previous_text=False,word_timestamps=True,
-                # Both paths already have the microphone and RMS gates. Silero here runs on CPU.
-                vad_filter=not gpu,vad_parameters={'threshold':options['vad_probability'],'neg_threshold':options['vad_probability']-.15,
-                    'min_speech_duration_ms':options['min_speech_ms'],'min_silence_duration_ms':options['silence_ms'],
-                    'speech_pad_ms':options['pad_ms'],'max_speech_duration_s':30},
-                no_speech_threshold=options['no_speech'],log_prob_threshold=options['log_probability'],
-                compression_ratio_threshold=options['compression'],max_new_tokens=256)
-            segments=[];rejected=0
-            for segment in generator:
-                if len(segments)>=128:raise ValueError('segment limit')
-                if segment.no_speech_prob>options['no_speech'] or segment.avg_logprob<options['log_probability'] or segment.compression_ratio>options['compression']:
-                    rejected+=1;continue
-                segments.append({'text':segment.text,'start':segment.start,'end':segment.end,
-                    'avg_logprob':segment.avg_logprob,'no_speech_prob':segment.no_speech_prob,'compression_ratio':segment.compression_ratio,
-                    'words':[{'word':w.word,'start':w.start,'end':w.end,'probability':w.probability} for w in (segment.words or [])][:256]})
+            studio = language == 'ja' and cohost
+            beam = options.get('japanese_beam_size',1) if language=='ja' else 1
+
+            def run_decode(use_beam):
+                kw = dict(
+                    language=None if language=='auto' else language,
+                    beam_size=use_beam,
+                    # GPU共演では字幕は発話単位。不要な単語アラインメントを行わない。
+                    initial_prompt=vocabulary if studio else None,
+                    without_timestamps=studio,
+                    best_of=1, temperature=0., condition_on_previous_text=False,
+                    word_timestamps=not (studio and gpu),
+                    # Both paths already have the microphone and RMS gates. Silero here runs on CPU.
+                    vad_filter=not gpu,
+                    vad_parameters={'threshold':options['vad_probability'],'neg_threshold':options['vad_probability']-.15,
+                        'min_speech_duration_ms':options['min_speech_ms'],'min_silence_duration_ms':options['silence_ms'],
+                        'speech_pad_ms':options['pad_ms'],'max_speech_duration_s':30},
+                    no_speech_threshold=options['no_speech'], log_prob_threshold=options['log_probability'],
+                    compression_ratio_threshold=options['compression'], max_new_tokens=256,
+                )
+                if studio and hotwords:
+                    kw['hotwords'] = hotwords
+                generator, dec_info = model.transcribe(audio, **kw)
+                out_segs = []
+                rej = 0
+                for segment in generator:
+                    if len(out_segs)>=128:raise ValueError('segment limit')
+                    if segment.no_speech_prob>options['no_speech'] or segment.avg_logprob<options['log_probability'] or segment.compression_ratio>options['compression']:
+                        rej+=1;continue
+                    out_segs.append({'text':segment.text,'start':segment.start,'end':segment.end,
+                        'avg_logprob':segment.avg_logprob,'no_speech_prob':segment.no_speech_prob,'compression_ratio':segment.compression_ratio,
+                        'words':[{'word':w.word,'start':w.start,'end':w.end,'probability':w.probability} for w in (segment.words or [])][:256]})
+                return out_segs, dec_info, rej
+
+            segments, info, rejected = run_decode(beam)
+            mean_lp = sum(s['avg_logprob'] for s in segments) / len(segments) if segments else -2.0
+            redecoded = False
+            # 低信頼度時のみビーム幅を広げて再評価する（高信頼度時は追加遅延0）。
+            if studio and gpu and beam < 5 and (not segments or mean_lp < REDECODE_LOGPROB_THRESHOLD):
+                segs2, info2, rej2 = run_decode(5)
+                redecoded = True
+                mean_lp2 = sum(s['avg_logprob'] for s in segs2) / len(segs2) if segs2 else -2.0
+                if segs2 and (not segments or mean_lp2 > mean_lp + 0.03):
+                    segments, info, rejected, mean_lp = segs2, info2, rej2, mean_lp2
             if info.language_probability<options['language_probability']:segments=[]
             pipe.send({'segments':segments,'language':info.language,'language_probability':info.language_probability,
                 'duration_after_vad':info.duration_after_vad,'rejected_segments':rejected,
+                'redecoded':redecoded,'mean_logprob':round(mean_lp, 4),
                 'decode_seconds':round(time.monotonic()-started,4),'identity':identity})
     except (EOFError,BrokenPipeError):pass
     except ProviderError as exc:
@@ -135,7 +177,7 @@ class LocalSTT:
         if self.pipe:self.pipe.close()
         self.pipe=None;self.process=None;self.identity={}
 
-    def transcribe(self,packet,*,cancel=None,language=None):
+    def transcribe(self,packet,*,cancel=None,language=None,cohost=False):
         from ravora.airband_vad import analyze
         import numpy as np
         language = self.s.stt_language if language is None else language
@@ -161,9 +203,12 @@ class LocalSTT:
                     self._stop();context=mp.get_context('spawn');parent,child=context.Pipe()
                     self.pipe=parent;self.process=context.Process(target=_worker,args=(child,options),name='ravora-local-stt',daemon=True)
                     self.process.start();child.close();ready=self._receive(deadline,cancel);self.identity=ready['identity']
+                    if self.identity.get('model_revision') == SMALL_REVISION:
+                        self.model_id = 'faster-whisper-small-int8'
+                        self.usage['response_model'] = self.model_id
                 if self.gpu and self.identity.get('device') != 'cuda':
                     raise ProviderError('LOCAL_STT_CUDA_REQUIRED')
-                self.pipe.send((language,vad.audio.tobytes()));value=self._receive(deadline,cancel)
+                self.pipe.send((language,vad.audio.tobytes(),cohost));value=self._receive(deadline,cancel)
             except (OSError,EOFError):
                 self._stop();raise ProviderError('LOCAL_STT_WORKER_EXITED') from None
             except ProviderError:
@@ -180,7 +225,9 @@ class LocalSTT:
             if len(text)>1000:raise ProviderError('LOCAL_TRANSCRIPT_TOO_LONG')
             diagnostics.update({**value['identity'],'engine_invoked':True,'decode_seconds':value['decode_seconds'],'elapsed_seconds':round(time.monotonic()-started,4),
                 'language':value['language'],'language_probability':value['language_probability'],'duration_after_vad':value['duration_after_vad'],
-                'rejected_segments':value['rejected_segments'],'vad_probability':self.s.stt_vad_probability,'no_speech_threshold':self.s.stt_no_speech,
+                'rejected_segments':value['rejected_segments'],'redecoded':bool(value.get('redecoded',False)),
+                'mean_logprob':value.get('mean_logprob'),
+                'vad_probability':self.s.stt_vad_probability,'no_speech_threshold':self.s.stt_no_speech,
                 'log_probability_threshold':self.s.stt_log_probability,'compression_ratio_threshold':self.s.stt_compression,
                 # Keep timing/confidence evidence without duplicating words after source expiry.
                 'segments':[{k:([{x:y for x,y in w.items() if x!='word'} for w in v] if k=='words' else v) for k,v in s.items() if k!='text'} for s in segments]})

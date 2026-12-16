@@ -81,18 +81,82 @@ def pose(expression, motion, scores=None, viewer=False, phrase=0, *, emotion=Non
         lx,ly = .38,.22
     if motion == 'nod':
         pitch -= .15
-    return dict(preset=preset,intensity=round(intensity,3),yaw=yaw,pitch=pitch,roll=roll,
+    face = dict(preset=preset,intensity=round(intensity,3),yaw=yaw,pitch=pitch,roll=roll,
                 look_x=lx,look_y=ly,phrase=phrase)
+    # Apply nuanced rig parameters for extended feelings and provisional listening cues.
+    if expression == 'angry':
+        face.update(yaw=-.05, pitch=-.08, roll=-.04, look_x=0., look_y=.04,
+                    eye_open=.72, eye_smile=0., brow_y=-.45, brow_angle=.85, mouth_form=-.62, blush=.16, transition_ms=340)
+    elif expression == 'irritated':
+        face.update(yaw=.20, pitch=-.06, roll=.10, look_x=.34, look_y=.04,
+                    eye_open=.82, eye_smile=0., brow_y=-.26, brow_angle=.52, mouth_form=-.36, blush=.08, transition_ms=380)
+    elif expression == 'quiet_anger':
+        face.update(yaw=0., pitch=-.06, roll=0., look_x=0., look_y=0.,
+                    eye_open=.78, eye_smile=0., brow_y=-.34, brow_angle=.38, mouth_form=-.42, blush=0., transition_ms=600)
+    elif expression == 'disappointed':
+        face.update(yaw=.12, pitch=-.32, roll=.14, look_x=.06, look_y=-.40,
+                    eye_open=.74, eye_smile=0., brow_y=-.26, brow_angle=-.46, mouth_form=-.50, blush=.04, transition_ms=560)
+    elif expression == 'disbelief':
+        face.update(yaw=.26, pitch=-.16, roll=.22, look_x=.42, look_y=.10,
+                    eye_open=.64, eye_smile=0., brow_y=-.16, brow_angle=-.12, mouth_form=-.24, blush=0., transition_ms=440)
+    elif expression == 'listening_attentive':
+        face.update(preset='neutral', intensity=.65, yaw=0., pitch=-.05, roll=.02,
+                    look_x=0., look_y=0., brow_y=.09, transition_ms=200)
+    elif expression == 'listening_surprise':
+        face.update(preset='surprise', intensity=.62, yaw=-.06, pitch=.18, roll=-.08,
+                    look_x=0., look_y=.06, eye_open=1.10, brow_y=.62, transition_ms=220)
+    elif expression == 'listening_tilt':
+        face.update(preset='neutral', intensity=.75, yaw=.10, pitch=-.04, roll=.24,
+                    look_x=.06, look_y=.04, brow_y=.14, transition_ms=520)
+    elif expression == 'listening_warm':
+        face.update(preset='soft_smile', intensity=.52, yaw=.08, pitch=.04, roll=-.12,
+                    look_x=0., look_y=.02, eye_smile=.34, mouth_form=.48, transition_ms=640)
+    elif expression == 'listening_serious':
+        face.update(preset='neutral', intensity=.85, yaw=0., pitch=-.06, roll=0.,
+                    look_x=0., look_y=0., eye_smile=0., brow_y=-.16, brow_angle=-.24, mouth_form=-.12, transition_ms=620)
+    elif expression == 'listening_confused':
+        face.update(preset='troubled', intensity=.46, yaw=.14, pitch=-.08, roll=.20,
+                    look_x=.12, look_y=.02, eye_open=.90, eye_smile=0., brow_y=-.12, brow_angle=-.42, mouth_form=-.18, transition_ms=480)
+    return face
 
 
 VOWELS = {'A':(.24,0.,1.04), 'E':(.4,0.,.88), 'I':(.54,0.,.62),
           'O':(-.56,.85,.92), 'U':(-.4,.62,.62), 'closed':(.10,0.,.18)}
 
 
+def _inner_cues(face, emotion):
+    """共演の本音を演技姿勢に小さく重ねる。口形、演技の種類、姿勢には触れない。"""
+    strength = min(1., max(0., emotion.intensity))
+    gaze, brow, blush = {
+        'smile': (.055, .05, .13), 'tease': (.09, .07, .10), 'proud': (.07, .08, .08),
+        'shy': (-.19, -.09, .32), 'curious': (.12, .09, 0.), 'surprise': (0., .14, 0.),
+        'empathy': (0., -.15, 0.), 'disappointed': (-.06, -.12, 0.),
+        'angry': (0., .16, .09), 'irritated': (.12, .10, .05),
+    }.get(emotion.feeling, (0., 0., 0.))
+    for key, delta in (('look_x', gaze), ('brow_angle', brow), ('blush', blush)):
+        if delta:
+            face[key] = max(-1., min(1., face.get(key, 0.) + strength*delta))
+
+
 def controls(stage, clip, *, lead_frames=0):
     """Snapshot dry audio on the program clock before the browser worker can fall behind."""
-    face = pose(stage.expression,stage.motion,getattr(clip,'jev_scores',None),
-                getattr(clip,'viewer',False),getattr(clip,'phrase',0),emotion=getattr(stage,'emotion',None))
+    emotion = getattr(stage,'emotion',None)
+    performing = stage.speaker == 'Ray' and getattr(stage, 'acting', 'normal') != 'normal'
+    layered = performing and getattr(emotion, 'integrated', False)
+    if layered:
+        # 先に演技の基準姿勢を決め、本音の強い表情パラメータを持ち込まない。
+        face = pose('neutral', stage.motion, phrase=getattr(clip,'phrase',0))
+    else:
+        face = pose(stage.expression,stage.motion,getattr(clip,'jev_scores',None),
+                    getattr(clip,'viewer',False),getattr(clip,'phrase',0),emotion=emotion)
+    if performing:
+        from ravora.ray_acting import pose as act
+        act(face, stage.acting, bool(stage.pan))
+        if layered:
+            _inner_cues(face, emotion)
+    topic = getattr(stage, 'display_topic', None)
+    if getattr(stage, 'bookend', '') or getattr(topic, 'section', '') == 'question':
+        face.update(look_x=0., look_y=0., yaw=face['yaw']*.5)
     if getattr(stage, 'chat_glance', False):
         face.update(look_x=.72, look_y=.12)
     if clip is None or stage.speaker != 'Ray':

@@ -41,4 +41,4 @@ tags = ["Ray", "VTuber"]
 
 [program_avatar]
 renderer = "ray-v2"
-bundle_sha256 = "2f2693ae81fb0957a78aaef8ddbacacf3540f06b55586a69c97a415fa4487620"
+bundle_sha256 = "09c7d9309fd759eab75d4867d1a285132d4632ed1f787bdadf9f7dfab51c5d9f"

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Opt-in host dialogue, a timed Japanese comeback and private profile review with fictional examples.",
+  "source_state": "Japanese host speech boundaries, optional delivery cues, performance controls and private rehearsal tools.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-16T18:13:10+09:00",
+  "updated_at_jst": "2026-12-17T08:44:26+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -58,8 +58,8 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "fe00e3a1a4497da92a741feca050603bca0e7518e6cf026c35f18ade27a95c14",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "sha256": "acecf8c4f2d269a933aef75eb3e38bf1f6dc68ab36254e87640709f9283a1727",
+      "note": "Portable studio documentation and fictional reading prompts."
     },
     {
       "path": "avatar/README.md",
@@ -136,9 +136,9 @@
       "path": "avatar/src/program.ts",
       "kind": "copied",
       "source": "renderer/live/ray-v2.ts",
-      "source_sha256": "d9036b31ecd763ff37812c95f54d3f764508e39f5ad74bc59216ddf30eb04296",
-      "sha256": "d9036b31ecd763ff37812c95f54d3f764508e39f5ad74bc59216ddf30eb04296",
-      "note": "Ray v2 rig, browser build or verified layer assets."
+      "source_sha256": "b74c3be9a1eacc50fe77474f6d1167edb4f2fb4dd3c3cab57434da14ef0f4c14",
+      "sha256": "b74c3be9a1eacc50fe77474f6d1167edb4f2fb4dd3c3cab57434da14ef0f4c14",
+      "note": "Ray v2 expression controls and reproducible browser bundle using the existing public layers."
     },
     {
       "path": "avatar/src/rig.ts",
@@ -434,8 +434,8 @@
       "path": "docs/studio-operations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "af220398992ec298012698752f65324e9076dd1ab34f96c7dc563be549b89221",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "sha256": "b5d501498c3fd3ac52bc3918bd702ed2852ced8beda9a8632facca65d9116c7e",
+      "note": "Portable studio documentation and fictional reading prompts."
     },
     {
       "path": "docs/twitch-live-operations-20261124.md",
@@ -494,6 +494,14 @@
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
+      "path": "examples/cohost-recording.txt",
+      "kind": "adapted",
+      "source": "scripts/record_cohost.py",
+      "source_sha256": "595be1e36ae32b25a58ea35b4cf47db5884716e51d02657708e0204b644dfb5c",
+      "sha256": "bfa3b3cf5c2b7efc0b6204fb9b21792ea6cc866632ed91243eddd6206af3b8ff",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+    },
+    {
       "path": "examples/early-reaction-report.json",
       "sha256": "0bee1ddd2bfe5f4fa613d973a21b3c3cab7e258365c4daa1fab8964b216e444a",
       "kind": "generated",
@@ -539,8 +547,8 @@
       "path": "examples/studio-nvenc.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "6308244e10c2d8fec53901838bf715210e7665b7f4c59a8eacfdb45965d92d93",
-      "note": "Verify the regenerated Ray v2 metadata and bundle digest."
+      "sha256": "5297efbb17ea398b678a9ad7c6e124ec4332ccd4bbc91c48b60ed767dfaaa697",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "examples/systemd/ray-kanon-tts.service",
@@ -646,8 +654,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b57c2fb90ecd93abf06e08bf579927b15c6041e6b4dbec88944e737e06e234d8",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "sha256": "49daedfa7994905403c2274e8cac4cc5733a02765072ecece66343683af989c0",
+      "note": "Portable studio documentation and fictional reading prompts."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -898,6 +906,13 @@
       "note": "Previous public validation record."
     },
     {
+      "path": "publication/history/2026-12-16-cohost-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "3013258a392459ef1267ee8d8cb0c2345e57b7ce3174f2d52ca4d9af7c98ea1d",
+      "note": "Previous public validation record."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -916,8 +931,8 @@
       "path": "pyproject.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "1602ad69fe050edaeee5f963caa17b2fff1aed9fd1eecca3a68c416f5aa4a70b",
-      "note": "Reproduce the public avatar tools and Japanese program without private inputs."
+      "sha256": "b416ff40e29698747f32d02a4ea3154af83470a3f8120bdda14dd4d8a446e098",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "scripts/Start-RayLive.ps1",
@@ -935,12 +950,36 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
+      "path": "scripts/check_cohost_dialogue.py",
+      "kind": "adapted",
+      "source": "scripts/check_cohost_dialogue.py",
+      "source_sha256": "535e556b518d0b11df37b4f197333b57618d840e963cb8d0ef91e46c6ee71645",
+      "sha256": "07bb1206340c474ff7a7be01945bf004e0a2a72df5973ccbff76e82f8d1653a3",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
       "path": "scripts/check_ja_slot_ready.py",
       "kind": "adapted",
       "source": "scripts/check_ja_slot_ready.py",
       "source_sha256": "a2e92513ed97757c88d2c4e8b56777d887faeb24525b1ceb8960c15c17bc7aa4",
       "sha256": "08df22592ceadc279729add0fc6d0734bfa7208ec9b129001082c0ffd6565d76",
       "note": "Connect Japanese news and audience participation to the public studio without host controls."
+    },
+    {
+      "path": "scripts/cohost_recorder_web.py",
+      "kind": "adapted",
+      "source": "scripts/cohost_recorder_web.py",
+      "source_sha256": "90334d98c7e2ce8a96ce3f27788814e91a9669a3e96e1307fbb246e5332ab921",
+      "sha256": "5e243872f6f1278fa73019d276255b95fda97fa1d09861c19e0b3a2b74e65010",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
+      "path": "scripts/cohost_review.py",
+      "kind": "copied",
+      "source": "scripts/cohost_review.py",
+      "source_sha256": "715873ece3ab78e0e674fc711da6a28ed4f4eb1cc4226d4b166478ccdb037257",
+      "sha256": "715873ece3ab78e0e674fc711da6a28ed4f4eb1cc4226d4b166478ccdb037257",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
     },
     {
       "path": "scripts/collect_ray_public.py",
@@ -1055,6 +1094,46 @@
       "note": "Source checkout entrypoint for the installed command."
     },
     {
+      "path": "scripts/record_cohost.py",
+      "kind": "adapted",
+      "source": "scripts/record_cohost.py",
+      "source_sha256": "595be1e36ae32b25a58ea35b4cf47db5884716e51d02657708e0204b644dfb5c",
+      "sha256": "887d95f72456533c72fdb88fae53bd92cb0ce5eaf7978fd858a2bf29584637cf",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
+      "path": "scripts/recorder/record.css",
+      "kind": "copied",
+      "source": "renderer/developer/record.css",
+      "source_sha256": "77cc5ba3cf2e59766d8b60ab852c265b72ac6572c2e628be73e97e8060ba380b",
+      "sha256": "77cc5ba3cf2e59766d8b60ab852c265b72ac6572c2e628be73e97e8060ba380b",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
+      "path": "scripts/recorder/record.html",
+      "kind": "adapted",
+      "source": "renderer/developer/record.html",
+      "source_sha256": "bdaedef8055f7a444fbd479e9c1f77d628dd2fddfa7f99c49c4dd1b77331f006",
+      "sha256": "f34dbc5ca58f860b5b6db19de9a105a14fe9185fe86b6de109d80ca6c9a706c1",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
+      "path": "scripts/recorder/record.js",
+      "kind": "copied",
+      "source": "renderer/developer/record.js",
+      "source_sha256": "26a03393c1f5d07ba2e24a9f775d025cffc1e70b5a0ed9f08f294da7565c6778",
+      "sha256": "26a03393c1f5d07ba2e24a9f775d025cffc1e70b5a0ed9f08f294da7565c6778",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
+      "path": "scripts/render_cohost_review.py",
+      "kind": "adapted",
+      "source": "scripts/render_cohost_review.py",
+      "source_sha256": "589b5be0836e32ebe3e2821106b951a80244465756e9732763cbd85c713ab93a",
+      "sha256": "b58d92b0cf17947e2e1a770ebd88bf80039230328447caaeea4f5af003a1c24a",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
+    },
+    {
       "path": "scripts/report_voice_latency.py",
       "kind": "adapted",
       "source": "scripts/report_voice_latency.py",
@@ -1075,6 +1154,14 @@
       "source": "case-study",
       "sha256": "216b15af70a9d6689fe1d48780697b374d48191779d9a5349ac1626fb7d75123",
       "note": "Source checkout entrypoint for the installed command."
+    },
+    {
+      "path": "scripts/train_cohost_ser.py",
+      "kind": "adapted",
+      "source": "scripts/train_cohost_ser.py",
+      "source_sha256": "3763ad6ed24d3481f9fb815eb54819f39368ec35d9de2116387eec37959def08",
+      "sha256": "1b5790aa951793d49123532f82f2c3f21eefd9ab8a2c44d0b25167600c4b983d",
+      "note": "Operator-run rehearsal and evaluation tools. No recordings or model weights included."
     },
     {
       "path": "scripts/twitch_schedule.py",
@@ -1117,9 +1204,9 @@
       "path": "src/ravora/aivis_voice.py",
       "kind": "copied",
       "source": "src/ravora/aivis_voice.py",
-      "source_sha256": "b015512114d4a017b85fdd94edda96dac6ec966e9ae030e42c17b2f95926ad30",
-      "sha256": "b015512114d4a017b85fdd94edda96dac6ec966e9ae030e42c17b2f95926ad30",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "81de836c321d018fb009e59e696c58a30326f9ab4550a35acddab5eadf7b99bd",
+      "sha256": "81de836c321d018fb009e59e696c58a30326f9ab4550a35acddab5eadf7b99bd",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/article_reading.py",
@@ -1162,11 +1249,11 @@
     },
     {
       "path": "src/ravora/cohost.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/cohost.py",
-      "source_sha256": "2c366a678fe85163d0fd3d5ddacaf848f88cd170cac9ac4478b17ada872f4e99",
-      "sha256": "2c366a678fe85163d0fd3d5ddacaf848f88cd170cac9ac4478b17ada872f4e99",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "7f2dda3321f28680e7af07842398384fae34f5699d047387fca451ce1a8ed0d8",
+      "sha256": "265f50349b712489d04c225ec6511b373f144b028f44b018e0167b35862de41e",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/comments.py",
@@ -1188,9 +1275,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "e209592953d12e698c5b98f34d4edd2462391e4fc14eecf9d3b3b1b2be31acb5",
-      "sha256": "00d984f98b4cf62db7e3a3c4cf454bcf6e2238934270bb76dfaf0a5090ced68d",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "fb7c476d970d190b59a5871754ecde3b88c79eac2e1765f55b946522622ecde1",
+      "sha256": "63576af9230b6189e22ead708c7c096ba82177b78c264907963589cdc9d90e66",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -1389,9 +1476,17 @@
       "path": "src/ravora/host_acoustics.py",
       "kind": "copied",
       "source": "src/ravora/host_acoustics.py",
-      "source_sha256": "a680a265a41dd063cfc69987a6c585dadc1873e5622d3dbcb5c2120fa79f71b1",
-      "sha256": "a680a265a41dd063cfc69987a6c585dadc1873e5622d3dbcb5c2120fa79f71b1",
-      "note": "Optional acoustic helpers. Studio dialogue mode D does not start the analyzer."
+      "source_sha256": "f8148041d123a1a874f3121ad8215b3a871250d32b921bbe0a51bc5db2f53604",
+      "sha256": "f8148041d123a1a874f3121ad8215b3a871250d32b921bbe0a51bc5db2f53604",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+    },
+    {
+      "path": "src/ravora/host_ser.py",
+      "kind": "adapted",
+      "source": "src/ravora/host_ser.py",
+      "source_sha256": "a452cff6b255ad75f6f81c8fb96a90ac43890e92d03ee52135ef849b189a3737",
+      "sha256": "c112196282184b80aef8b6f7193a87068e27d3d5952940236e35badb35d53f99",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/host_text.py",
@@ -1627,9 +1722,9 @@
       "path": "src/ravora/live_bgm.py",
       "kind": "adapted",
       "source": "src/ravora/live_bgm.py",
-      "source_sha256": "4a2516552dc2a0ff07cac3b3dd31d6880abcc8b4926375caf2df04c4fa9c7b78",
-      "sha256": "b0385a2e46a7490e62ecb59378b9cc46dfde94394228ee4a1da79065db22cda6",
-      "note": "Connect Japanese news and audience participation to the public studio without host controls."
+      "source_sha256": "a5d849b2c024f94ea7ace02a13dd90dc7a8a6bae2fea35ccc6e2f472152356b2",
+      "sha256": "f7e6dd7218fcc65663ddf9724cd8ce34ab0b25df7e19794ed69e8356c79e2ab3",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/live_dell_mic.py",
@@ -1643,9 +1738,9 @@
       "path": "src/ravora/live_handsfree.py",
       "kind": "copied",
       "source": "src/ravora/live_handsfree.py",
-      "source_sha256": "8eb8a171340f6ea40608d357f89e4e4f7b20ed7dbbd58a48d57245edec2be0be",
-      "sha256": "8eb8a171340f6ea40608d357f89e4e4f7b20ed7dbbd58a48d57245edec2be0be",
-      "note": "Exact source snapshot."
+      "source_sha256": "e38054d49155d0f2d598106b95c33edd15ddf723a9adc6b96f52544349379f94",
+      "sha256": "e38054d49155d0f2d598106b95c33edd15ddf723a9adc6b96f52544349379f94",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/live_http.py",
@@ -1659,9 +1754,9 @@
       "path": "src/ravora/live_media.py",
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
-      "source_sha256": "deac61ff3ebaa5c27c2e2c920823ffead269d34f9b2770c5a297e2921f705ccf",
-      "sha256": "c237cedc2bf55b5365ce41d340c07d24fd88e402e72f676302d9067772dc2a54",
-      "note": "Japanese board invitations, reviewed speech, closing or news commentary adapted to the public player."
+      "source_sha256": "cb7150dd54cafa92f76db88b3da781ac6771fb664acacd94c7e926c0589f42c0",
+      "sha256": "4141ffac6a1fb77ebdc06b4371f8ef0968c787898209f7e7b85d80d9d3c2e460",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1691,9 +1786,9 @@
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "6a6bd5525fb34c1c0e1e1d9a4870311bbd2dcb3e3454188c483b328ae5a03abf",
-      "sha256": "6fb632e512a13415a949e044c4d08cdb90239cb4e7b4c75fd377d9e3937124e2",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "b01e3dcd2932fe389c2ec68761344dcdae3853d0b33450919e17c906daab9e75",
+      "sha256": "6beabe23bbc3da6db5f4767bd384147d8c87b0e4d005d87ae419e53904666188",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -1731,9 +1826,9 @@
       "path": "src/ravora/local_stt.py",
       "kind": "adapted",
       "source": "src/ravora/local_stt.py",
-      "source_sha256": "8020cee9065eedc524b0724d7a7ee156e219115bfc21d00ac92ec4dd4ed15125",
-      "sha256": "6fe40ec892af94d73d3642183c36fded99c1dcf1e339a7a26ebfdaa7abf8167a",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "b44d2e1c176fa93043769207a3f34d0170a8c2fa01864f98d0555ce8a73b6c8b",
+      "sha256": "5c5162741d9936f24ffe0781863bedf3f59dd898dd9417e00a7cec39a248a2f9",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/marked_speech.py",
@@ -2225,9 +2320,9 @@
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "f38da4a2d43117908f1ecea7103dd5ee2def7a727cb68524fb27da26f17b582c",
-      "sha256": "58c0bdb98a9f35fc5afd2c9a7433df169cd6957ac5ef25496d031b645743173e",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "5da65942a5e940498252969aa273d6bfc1c2a7559a00231eb338e97ecffb40d1",
+      "sha256": "9f687f27fb091659a31bb55b447056d84e0f68626a34021e5345b6298f19af1f",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -2241,17 +2336,25 @@
       "path": "src/ravora/public_privacy.py",
       "kind": "copied",
       "source": "src/ravora/public_privacy.py",
-      "source_sha256": "bcd03e15c7e2d75fad4ce753c386f054eba2c04a2f13bf3cb1c6df3a9f4a1fc6",
-      "sha256": "bcd03e15c7e2d75fad4ce753c386f054eba2c04a2f13bf3cb1c6df3a9f4a1fc6",
-      "note": "Screen text before it can supply a public character preference."
+      "source_sha256": "2e9a9661a771c18a9dc400b1561ea436d4564e2c0c2cfca2c4095bf318f00d77",
+      "sha256": "2e9a9661a771c18a9dc400b1561ea436d4564e2c0c2cfca2c4095bf318f00d77",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+    },
+    {
+      "path": "src/ravora/ray_acting.py",
+      "kind": "copied",
+      "source": "src/ravora/ray_acting.py",
+      "source_sha256": "8de4194d6bdfac86b03fe723aa7ec0494397988bb1f3159bdf3ac15dd1db7071",
+      "sha256": "8de4194d6bdfac86b03fe723aa7ec0494397988bb1f3159bdf3ac15dd1db7071",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/ray_character.py",
-      "kind": "adapted",
+      "kind": "copied",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "941beea1e166329675361c788779929b5a8de80914981bab9aac98c78e089f93",
-      "sha256": "cc904d8ca91fa0eccae0027b2cf3238a4cf1778e4bf5e4809785afcdc7a973eb",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "acf6a55abb7f639921e4df5f81dbdd6f681a83252cac4c214d205092cc75a9a6",
+      "sha256": "acf6a55abb7f639921e4df5f81dbdd6f681a83252cac4c214d205092cc75a9a6",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/ray_cloud_billing.py",
@@ -2273,9 +2376,9 @@
       "path": "src/ravora/ray_emotion.py",
       "kind": "adapted",
       "source": "src/ravora/ray_emotion.py",
-      "source_sha256": "82c91d257136d37e3736540a50a5aeec0bae1ce6fa21d516610b23b9077235b9",
-      "sha256": "cbfaee469ea0762272e6d1cfc97494d645eaa5503c5bac6cf2233377ce007da0",
-      "note": "Integrate prepared stories, airtime and playback with the public studio."
+      "source_sha256": "b7d096a2652ad21d0356c05d3fb240e7d7a6a0a1c9ac5bef8a68593e7c524368",
+      "sha256": "5cf40e2150784635e380c18876fc20caea884443b53c5219984246c50001e481",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/ray_memory.py",
@@ -2305,8 +2408,8 @@
       "path": "src/ravora/ray_preview.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "1b56620950d7447eba003b12431e34b645a4930d728e35e209847d68f88b401c",
-      "note": "Verify the regenerated Ray v2 metadata and bundle digest."
+      "sha256": "9ddb0978ceead3c885703fbdd012c7b06346c05dd48fc9b612c4d3ccfc7b2684",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/ray_public.py",
@@ -2344,17 +2447,17 @@
       "path": "src/ravora/ray_v2.py",
       "kind": "adapted",
       "source": "src/ravora/ray_v2.py",
-      "source_sha256": "efe446dcb1761157ef385c9a7589255166926ed99a12a1f7c70ba20f471cbf1e",
-      "sha256": "d819ed009c2dc198d04d4f966dd47f37e87cd1896973a5d531ada727f49c2403",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "e325e9fa43bcc555f1f30f374fb2a06587fdc7032db55bddfed1fccd78c34cef",
+      "sha256": "bc4cea404651672332cc59f7f42109edd50c5d2198514949ea79ee8a4e23e0c6",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/ray_v2_voice.py",
       "kind": "adapted",
       "source": "src/ravora/ray_v2_voice.py",
-      "source_sha256": "bb712b9310b9e440094a1ac3dde98953c2ec796dc0e305e4edd953478a5d05a5",
-      "sha256": "f7948dc446777af173569456a00ee441167c60747a23d443e310352a0b717b0b",
-      "note": "Load the media dependency only when processing audio so timing lookup also works without media extras."
+      "source_sha256": "a7083bfd64f99690c0e6cdc404717278fe2d441424313029691a4295d1af5eb6",
+      "sha256": "6c04006c5ab335eefefe682846322818391a672aab83eab72dc2c832f747cf7f",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/relationship_demo.py",
@@ -2446,9 +2549,9 @@
       "path": "src/ravora/spoken_language.py",
       "kind": "adapted",
       "source": "src/ravora/spoken_language.py",
-      "source_sha256": "352058802509d3ea9e65f70b560db084e882f4c83b03f3e2810f9e3dffa59519",
-      "sha256": "f337c5c13f350b385a93e01b70cbe64a19f95ff3d21be86230f1e1578e599c8c",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "5d36ecbef56e73830fe9125e6679e4c75a9a302b1b6ec50fecab915d37585e9c",
+      "sha256": "3e8ca4a148c668314cad9cbe832a3d30f3a56591fb9130f931704067a0871d6b",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/spoken_taste.py",
@@ -2475,6 +2578,13 @@
       "note": "Exact source snapshot."
     },
     {
+      "path": "src/ravora/stt-small.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "c4646aee2aa64da554632ce8884447aa109fe6b2da52aa68bc3e4193ec1f387d",
+      "note": "Expected sizes and hashes for the optional local recognizer."
+    },
+    {
       "path": "src/ravora/stt.py",
       "kind": "adapted",
       "source": "src/ravora/stt.py",
@@ -2484,11 +2594,11 @@
     },
     {
       "path": "src/ravora/studio_dell_stt.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/studio_dell_stt.py",
-      "source_sha256": "4f88cb7917b377459485861bc361b7e76e9ba741089858eaa0850de92685a118",
-      "sha256": "4f88cb7917b377459485861bc361b7e76e9ba741089858eaa0850de92685a118",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "be655bf167fa84f8aac2046c7cced92206ec6e22c220e8c481f351bb934d092b",
+      "sha256": "4c37d66882b666383fe2858577e30276cab8db1e4287772f04fc2e30abaa76c7",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/studio_observations.py",
@@ -2502,9 +2612,9 @@
       "path": "src/ravora/studio_operator.py",
       "kind": "adapted",
       "source": "src/ravora/studio_operator.py",
-      "source_sha256": "6d78bee0e59f723845457ba3453ec90fb240673437d65a77c3cc271414b1067d",
-      "sha256": "af564c639f978d072ec26470add887c9718dd0e2c66f60eec4433f4733269464",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "ef1ce4d51a708c7ccfa5c06c424f9a21db02e723025a367b4e123f9a66abae1d",
+      "sha256": "ed9e99a63bb5c787c3a7e77868bfb1b236dda96f538608c21bb40c43132dafe4",
+      "note": "Japanese co-host dialogue, local speech processing and performance controls."
     },
     {
       "path": "src/ravora/studio_report.py",
@@ -3171,16 +3281,15 @@
       "path": "src/ravora/web/live/ray-v2/manifest.json",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "2f2693ae81fb0957a78aaef8ddbacacf3540f06b55586a69c97a415fa4487620",
-      "note": "Verify the regenerated Ray v2 metadata and bundle digest."
+      "sha256": "09c7d9309fd759eab75d4867d1a285132d4632ed1f787bdadf9f7dfab51c5d9f",
+      "note": "Ray v2 expression controls and reproducible browser bundle using the existing public layers."
     },
     {
       "path": "src/ravora/web/live/ray-v2/ray-v2.js",
-      "kind": "copied",
-      "source": "renderer/live/ray-v2/ray-v2.js",
-      "source_sha256": "d236802969716695486941453e14e9243f2c3845c98d6e449bd3d58ad9442ca2",
-      "sha256": "d236802969716695486941453e14e9243f2c3845c98d6e449bd3d58ad9442ca2",
-      "note": "Ray v2 rig, browser build or verified layer assets."
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "3d80ff29467512932de5ac0e588cfeb522182cb5702d41da9f6b65215fce7e60",
+      "note": "Ray v2 expression controls and reproducible browser bundle using the existing public layers."
     },
     {
       "path": "src/ravora/web/mouth-plan.mjs",
@@ -3431,16 +3540,40 @@
       "path": "tests/test_cohost.py",
       "kind": "adapted",
       "source": "tests/test_cohost.py",
-      "source_sha256": "8a4ad2f4aa5754b0cc9db23f28d1575e47530908adb8b00f24f00a13074f26c8",
-      "sha256": "15467c84ba6d88098265ec44fb1136c509e0bf2e9ad407e79b51340ed5ed3995",
-      "note": "Offline studio regression with fictional participants and synthetic inputs."
+      "source_sha256": "203fd7dfc38508502f226265edd3a3bf21f06cfa874d466d76bdae420e52b342",
+      "sha256": "4c2dbc448c65b0a5cf13e5d41d5f6cbf4f5d89fed7f8fdf407f0bb7978d4f0f2",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
+    },
+    {
+      "path": "tests/test_cohost_emotion_acting.py",
+      "kind": "adapted",
+      "source": "tests/test_cohost_emotion_acting.py",
+      "source_sha256": "72880db7c7a868f85a92f8b9290564e4a92a9fa3ba4bcc476d83dae553163e6c",
+      "sha256": "b2bb206226d90476c94a4e18a6d881604aa46fc5c39090527229fc98732d447a",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
     },
     {
       "path": "tests/test_cohost_playout.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "ddb13d3713e6a3c895897525364180d0a120697f39f6e49b94052b2d289764b0",
-      "note": "Offline studio regression with fictional participants and synthetic inputs."
+      "sha256": "3f2315d63a695da59772466f7ce8d072cca3ba5420f9809367d48cd8c74724fb",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
+    },
+    {
+      "path": "tests/test_cohost_recorder.py",
+      "kind": "adapted",
+      "source": "tests/test_cohost_recorder.py",
+      "source_sha256": "166239ce59a8153804c2d476baf7e9cbba2dd5102291383b5d4f6c1653668c80",
+      "sha256": "d251f7860a2476af664a511edd01633858bdc9dcce4973bb4fb32cbe24512383",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
+    },
+    {
+      "path": "tests/test_cohost_review.py",
+      "kind": "adapted",
+      "source": "tests/test_cohost_review.py",
+      "source_sha256": "b95c54d4b3770a5ab922c144c573793d1110c5d8d6aa998837f24373fb35ae31",
+      "sha256": "a31b98828471af5ffc65a5edb8a59471bc165294f70e36509172c004304e0aa5",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
     },
     {
       "path": "tests/test_comments.py",
@@ -3576,6 +3709,14 @@
       "source_sha256": "358acd3a6fce7308a69a51663267dfc21070f8ee729ba393eef1445aaf9b509a",
       "sha256": "3319c9323fb64c651bc9e8a431833de25445348575c4149ac2f0795ffd83f354",
       "note": "Synthetic regression checks for the portable studio."
+    },
+    {
+      "path": "tests/test_host_ser.py",
+      "kind": "copied",
+      "source": "tests/test_host_ser.py",
+      "source_sha256": "837f1c2676d015160415c7ef119f0462e704bef11fd071e2b120e4ea10772e27",
+      "sha256": "837f1c2676d015160415c7ef119f0462e704bef11fd071e2b120e4ea10772e27",
+      "note": "Offline regression using fictional dialogue and synthetic microphone input."
     },
     {
       "path": "tests/test_japanese_announcements.py",

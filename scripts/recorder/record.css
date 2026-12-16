@@ -1,0 +1,19 @@
+:root{color-scheme:dark;font:16px system-ui,sans-serif;color:#eef2fd;background:#10131b;--mint:#8aead4;--dim:#adb8d0;--border:#323849}
+*{box-sizing:border-box}body{max-width:1060px;margin:auto;padding:clamp(14px,3vw,36px)}
+header,.top,h2,.actions{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{margin-bottom:30px;font-size:20px;letter-spacing:.05em}header span,footer,.hint,#peak{color:var(--dim);font-size:14px}
+i,#style,#state,#count{color:var(--mint)}i{padding:0 10px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:22px}section,aside{border:1px solid var(--border);background:#1a1f2d;border-radius:18px;padding:clamp(18px,3.3vw,36px)}
+.cue{margin:44px 0 30px;min-height:210px}h1{font-size:clamp(22px,3vw,32px);letter-spacing:.025em;line-height:1.65;text-wrap:pretty}#style{font-weight:600}
+h1.long{font-size:clamp(18px,2vw,24px);line-height:1.7}
+#state{font-weight:bold}#state.live,#msg{color:#ffbda4}#step,#clock,nav{font-variant-numeric:tabular-nums}
+meter,progress,audio{width:100%;accent-color:var(--mint)}progress{height:6px;margin:8px 0 16px}meter{height:22px;margin-top:6px}
+#msg{min-height:22px;margin:4px 0 12px;font-size:14px}
+button{border:1px solid var(--border);border-radius:12px;background:transparent;font:inherit;color:inherit;cursor:pointer}
+button:disabled{opacity:.48;cursor:default}button:enabled:hover{border-color:var(--mint)}.actions{margin-top:20px}.actions button{padding:15px 12px;flex:1;font-weight:700}
+#start,#save{background:var(--mint);color:#0d2420}#stop{background:#ff9679;color:#301711}
+.hint,footer{line-height:1.8}footer{margin-top:24px}h2{margin:0;font-size:16px}
+aside{padding:22px}nav{display:grid;gap:5px;max-height:490px;overflow:auto}
+nav button{text-align:left;font-size:14px;padding:10px;border-color:transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav button[aria-current=true]{background:#263c44;color:var(--mint)}nav button.done{color:#9bd8c9}
+@media(max-width:760px){main{grid-template-columns:1fr}.cue{min-height:160px;margin:28px 0}header{font-size:16px;margin-bottom:18px}header span{font-size:12px}nav{max-height:240px}}

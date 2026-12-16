@@ -115,6 +115,7 @@ Japanese voice first reached program audio and checked the entire reply waveform
 | Claim | Evidence | Check it yourself |
 | --- | --- | --- |
 | Cancelling a turn invalidates its generation. Late audio is rejected and the turn stays unplayed. | The [replay result](examples/replay-report.json) records the cancellation check. | `python3 scripts/demo.py replay` |
+| Ray can look interested while delivering a dry reply. Compare a Japanese host line in several readings, including uncertain results. | [Voice and acting](docs/studio-operations.md#voice-and-acting) · [Recording script](examples/cohost-recording.txt) | `python3 scripts/record_cohost.py --list` with the media extra |
 | The host can stop a running joke. Chat cannot restart it, and the premise stays out of factual memory. | [Host dialogue and rehearsal](docs/studio-operations.md#let-ray-banter-with-the-host) | `PYTHONPATH=src python3 -m unittest discover -s tests -p 'test_cohost*.py'` |
 | A new recording take starts a fresh co-host conversation in the same live session. | [Recording takes](docs/studio-operations.md#start-a-recording-take) | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_studio_takes.py` |
 | Ambiguous references prompt a clarification before Ray saves a viewer fact. | [Speaker and memory checks](tests/test_viewer_subject.py) | `PYTHONPATH=src python3 -m unittest discover -s tests -p test_viewer_subject.py` |

@@ -19,6 +19,7 @@ from ravora.live_handsfree import LiveHandsfree
 from ravora.live_overlay import ChatLine, caption_layout
 from ravora.local_stt import LocalSTT
 from ravora.providers import ProviderError
+from ravora.public_privacy import contact_details
 from ravora.ray_character import CharacterOpening, EXPRESSIONS, MOTIONS
 from ravora.stt import AudioPacket
 from ravora.twitch_voice import profile_live_turn, refresh_english_voice
@@ -112,10 +113,11 @@ class LiveProgram:
         self.handsfree = LiveHandsfree(self.submit_audio, pipeline.s.stt_max_seconds,
                                        pipeline.s.handsfree_onset_dbfs if onset_dbfs is None else onset_dbfs,
                                        silence_ms, language=language)
+        if gpu_audio:
+            self.handsfree.preview = self._preview_host
         self.mic = LiveMicrophone(handsfree=self.handsfree, host_trim_db=host_trim_db,
                                   host_mic_cleanup=host_mic_cleanup)
         self.host_caption = ''
-        self.cohost = None
         self.host_turn = False
         self.host_caption_queue = deque()
         self.host_caption_until = 0
@@ -126,8 +128,9 @@ class LiveProgram:
             self.bridge.controller.extension_revision = lambda: self.pipeline.inbox.display_revision
         self.prefix = None
         self.monitor_origin = 0
+        self.cohost = self.host_analysis = self.host_features = None
         self.host_recognition = None
-        self.stt_final = None
+        self.stt_final = self.host_speech_end = None
         self.latency = {}
         self.last_latency = None
         self.observations = None
@@ -157,7 +160,7 @@ class LiveProgram:
         self.chat = ()
         self.chat_ids = ()
         self.selected = self.history_receipt = None
-        self.previous = self.last_spoken = ''
+        self.previous = self.last_spoken = self.first_spoken = ''
         self.previous_font = self.last_spoken_font = Stage().caption_font
         self.history_until = 0
         self.monitor = None
@@ -185,6 +188,8 @@ class LiveProgram:
         self.jev_scores = None
         self.emotion_turn = None
         self.action = ('neutral', 'none')
+        self.provisional_listening = None
+        self.last_host_acting = 'normal'
 
     def observe(self, platform, stream_id=None, binding_source=None):
         from ravora.studio_observations import StudioObservations
@@ -248,7 +253,24 @@ class LiveProgram:
             self.handsfree.language = language
             return {'conversation_language': language, 'host_language': language}
 
-    def submit_audio(self, identifier, data, *, already_aired=False, cancel=None, language=None):
+    def _preview_host(self, preview, data, cancel):
+        """No cloud, inbox, permission change or persistent context before end-of-speech."""
+        decoder, cohost = self.stt, self.cohost
+        if (not cohost or cohost.variant not in 'DEF' or self.cloud_stt or not decoder.gpu
+                or not decoder.identity or self.ingress.locked() or self.stopped.is_set()):
+            return
+        packet = AudioPacket.parse(data, maximum_seconds=self.pipeline.s.stt_max_seconds,
+                                   minimum_rms=self.pipeline.s.stt_min_rms)
+        if cohost.analyzer:
+            preview.job = cohost.analyzer.start(packet.data)
+        start = time.monotonic()
+        result = decoder.transcribe(packet, language='ja', cohost=True, cancel=cancel)
+        preview.elapsed_ms = round((time.monotonic()-start)*1000, 2)
+        if result['speech'] and not cancel.is_set():
+            preview.decoder = decoder
+            preview.result = result
+
+    def submit_audio(self, identifier, data, *, already_aired=False, cancel=None, language=None, speech_end=None, preview=None):
         if not re.fullmatch(r'[a-f0-9]{32}', identifier or ''):
             raise RequestError('INVALID_INPUT_ID')
         if not self.ingress.acquire(blocking=False):
@@ -270,10 +292,19 @@ class LiveProgram:
                                            minimum_rms=self.pipeline.s.stt_min_rms)
                 cancel = cancel or self.stopped
                 started = time.monotonic()
+                analyzer = self.cohost.analyzer if self.cohost else None
+                studio = language == 'ja' and self.cohost and self.cohost.variant in 'DEF'
+                if not (studio and already_aired and speech_end and preview and preview.decoder is self.stt
+                        and not self.cloud_stt):
+                    preview = None
+                job = preview.job if preview else None
+                if analyzer and not preview:
+                    job = analyzer.start(packet.data) if language == 'ja' else analyzer.start(packet.data, japanese=False)
                 if self.cloud_stt and language != 'auto':
                     with self.cloud_stt.recognize(identifier, packet, language, cancel, comment.receipt) as text:
-                        return self._queue_host(identifier, text, data, already_aired, cancel, language, started)
-                result = self.stt.transcribe(packet, cancel=cancel, language=language)
+                        return self._queue_host(identifier, text, data, already_aired, cancel, language, started, analyzer, job, speech_end)
+                options = {'cohost': True} if studio else {}
+                result = preview.result if preview else self.stt.transcribe(packet, cancel=cancel, language=language, **options)
             except ProviderError as exc:
                 with self.lock:
                     self.host_stt_counts[str(exc)] += 1
@@ -289,12 +320,14 @@ class LiveProgram:
                 with self.lock:
                     self.host_stt_counts[reason] += 1
                 raise RequestError(reason, 422)
-            return self._queue_host(identifier, result['text'], data, already_aired, cancel, language, started)
+            return self._queue_host(identifier, result['text'], data, already_aired, cancel, language, started, analyzer, job, speech_end,
+                                    preview.elapsed_ms if preview else None)
         finally:
             self.ingress.release()
 
-    def _queue_host(self, identifier, text, data, already_aired, cancel, language, started):
+    def _queue_host(self, identifier, text, data, already_aired, cancel, language, started, analyzer, job, speech_end, preview_ms=None):
         stt_final = time.monotonic()
+        analysis = analyzer.collect(job) if analyzer else None
         inbox = self.pipeline.inbox
         comment = Comment('live-host', inbox.session, identifier, 'host', 'Host',
                           clean(text, 1000), time.time())
@@ -309,9 +342,10 @@ class LiveProgram:
             if status != 'queued':
                 raise RequestError('HOST_INPUT_' + status.upper(), 409)
             self.host_stt_counts['accepted'] += 1
+            self.host_analysis = (comment.receipt, *analysis) if analysis else None
             # The inbox admits only one queued turn per host.
             reply_language = self.pipeline.s.language[:2] if language == 'auto' else language
-            self.host_recognition = (comment.receipt, reply_language, stt_final, round(1000*(stt_final-started), 2))
+            self.host_recognition = (comment.receipt, reply_language, stt_final, round(1000*(stt_final-started), 2), speech_end, preview_ms)
             self.next_check = 0
             if already_aired:
                 self.host_caption = host_pages[0]
@@ -382,7 +416,7 @@ class LiveProgram:
         self.initiative_revision = (self.pipeline.inbox.display_revision,self.host_recognition)
         if self.speech_policy:
             if self.host_recognition and time.monotonic() - self.host_recognition[2] >= self.pipeline.s.comment_ttl:
-                self.host_recognition = None
+                self.host_recognition = self.host_analysis = None
             if not self.host_recognition and self.speech_policy.host_speaking(self):
                 if self.bridge.controller.character:
                     self.bridge.controller.character.note_mic_activity(speaking=True)
@@ -421,9 +455,17 @@ class LiveProgram:
         viewer_comment = comment['source'] in VIEWER_CHAT_SOURCES
         language = self.conversation_language
         self.latency = {'turn_to_program_signal_ms': None, 'prefix_frames': 0, 'prefix_wait_frames': 0}
-        self.stt_final = None
+        self.stt_final = self.host_speech_end = None
+        self.host_features = None
         if self.host_recognition and self.host_recognition[0] == receipt:
-            _, language, self.stt_final, self.latency['stt_ms'] = self.host_recognition
+            if self.host_analysis and self.host_analysis[0] == receipt:
+                _, self.host_features, self.latency['acoustics'] = self.host_analysis
+            self.host_analysis = None
+            _, language, self.stt_final, self.latency['stt_ms'], self.host_speech_end, preview_ms = self.host_recognition
+            if preview_ms is not None:
+                self.latency['host_preview_stt_ms'] = preview_ms
+            if self.host_speech_end is not None:
+                self.latency['host_endpoint_ms'] = round(1000*(self.stt_final-self.host_speech_end) - self.latency['stt_ms'], 2)
             self.latency['stt_final_to_program_signal_ms'] = None
             self.host_recognition = None
             self.drain_host = False
@@ -470,7 +512,7 @@ class LiveProgram:
             self.observations.open_program_unit(self.program_unit, self.pipeline.active_followup, time.time())
         self.last_error = None
         self.selected = receipt if viewer_comment and comment.get('reply_kind')!='group' else None
-        self.last_spoken = ''
+        self.last_spoken = self.first_spoken = ''
         if self.pending_host and self.pending_host[0] == receipt:
             self.clip = self.pending_host[1]
             self.clip.playout_generation = self.playout_generation
@@ -483,6 +525,10 @@ class LiveProgram:
         self.reaction = 'neutral'
         self.jev_scores = None
         self.action = ('neutral', 'none')
+        if self.host_turn and self.host_features and self.host_features.pause_ms >= 350:
+            self.reaction = 'thinking'  # provisional only, superseded by the real JEV event
+        self.last_host_acting = 'normal'
+        self.host_features = None
         self.emotion_turn = None
         if getattr(self.bridge.controller, 'ray_emotions', None):
             from ravora.ray_emotion import TurnExpression
@@ -516,6 +562,8 @@ class LiveProgram:
         return self.interrupt_initiatives and self.pipeline.active_followup is not None
 
     def _receive_pcm(self, turn_id, text, packet):
+        if contact_details(text):
+            raise ProviderError('PUBLIC_SPEECH_REJECTED')
         with self.lock:
             if self.stopped.is_set():
                 return
@@ -671,6 +719,11 @@ class LiveProgram:
             if self.prefetch and not self._interruptible_initiative():
                 self._prefetch_viewer()
             stage, pcm = self._turn_frame()
+            if stage.speaker == 'Ray' and contact_details(stage.caption):
+                if self.token:
+                    self.pipeline.cancel('private_speech')
+                    self._end()
+                stage, pcm = Stage(), SILENCE
             # Measure Ray before mixing the host. Count the frame only after writer.write succeeds.
             self.frame_signal = None
             voice = 0.
@@ -698,6 +751,8 @@ class LiveProgram:
                     self.previous = ''
             selected = self.chat_ids.index(self.selected) if self.selected in self.chat_ids else -1
             if stage.speaker == 'Ray' and stage.caption != self.last_spoken:
+                if not self.first_spoken:
+                    self.first_spoken = stage.caption
                 if self.last_spoken:
                     self.previous = self.last_spoken
                     self.previous_font = self.last_spoken_font
@@ -776,19 +831,66 @@ class LiveProgram:
             scores = self.jev_scores if self.token else None
             mood = tuple(scores.get(k, .2) for k in ('joy', 'surprise', 'concern')) if scores else ()
             emotion = None
+            host_speaking_now = self.handsfree.speaking()
+            if host_speaking_now:
+                # VADの開始だけで視線を合わせる。直前の聞き顔を次の発話に使い回さない。
+                cue = self.handsfree.listening_cue() or 'listening_attentive'
+                from ravora.ray_emotion import Expression
+                self.provisional_listening = Expression(
+                    'surprise' if cue == 'listening_surprise' else
+                    'soft_smile' if cue == 'listening_warm' else
+                    'troubled' if cue == 'listening_confused' else 'neutral',
+                    0.60, cue, (),
+                )
+            elif (not self.token and not self.host_recognition
+                    and not self.handsfree.processing and not self.handsfree.pending):
+                self.provisional_listening = None
             if self.token and self.emotion_turn and stage.speaker != 'Host':
                 from ravora.ray_emotion import expression
                 if stage.speaker == 'Ray' and self.emotion_turn.trace:
                     # The spoken decision takes precedence over the listening label.
+                    # Carry provisional listening smoothly during initial attack if still pending.
                     emotion = self.emotion_turn.advance(self.frame, FPS, scores, self.action[0])
+                    if (self.provisional_listening and self.emotion_turn.trace[-1]['result'] == 'pending'
+                            and emotion.feeling in ('neutral', 'attentive')):
+                        emotion = self.provisional_listening
+                    elif self.emotion_turn.trace[-1]['result'] != 'pending':
+                        self.provisional_listening = None
                 else:
-                    emotion = self.emotion_turn.value or expression(scores, stage.expression)
+                    emotion = self.emotion_turn.value or (
+                        self.provisional_listening if self.host_turn and not scores and self.provisional_listening
+                        else expression(scores, stage.expression)
+                    )
                 mood = emotion.values
+            elif host_speaking_now and self.provisional_listening:
+                emotion = self.provisional_listening
+            elif not self.token and self.cohost and self.cohost.mood:
+                # Smoothly hold lingering cross-turn mood inertia instead of snapping deadpan neutral.
+                emotion = self.cohost.mood.idle_expression()
+            if stage.speaker == 'Ray' and self.host_turn and self.clip:
+                adapter = self.bridge.controller.text
+                direction = getattr(adapter, 'cohost_direction', None)
+                integrated = (getattr(direction, 'feeling', '') and
+                              (direction.blocked or not getattr(adapter, 'cohost_guarded', False)))
+                if integrated:
+                    from ravora.ray_emotion import integrated_expression
+                    self.provisional_listening = None
+                    emotion = integrated_expression(direction, emotion)
+                    mood = emotion.values
+                style = getattr(self.clip, 'acting', 'normal')
+                self.last_host_acting = style
+                if style in ('proud', 'aside') and getattr(self.clip, 'close_up', False):
+                    from ravora.ray_acting import stereo
+                    pan = -.14 if style == 'proud' else .12
+                    mixed = stereo(mixed, pcm, pan)
+                    stage = replace(stage, acting=style, pan=pan)
+                elif style != 'normal':
+                    stage = replace(stage, acting=style)
             recalled = (selected >= 0 and stage.speaker == 'Ray' and bool(self.frame_signal or self.last_signal)
                         and getattr(self.clip, 'viewer_recalled', False))
             return replace(stage, chat=self.chat, selected=selected, previous=previous, caption_font=caption_font,
                            chat_glance=bool(self.chat and self.frame < self.chat_glance_until and not self.host_turn),
-                           host_turn=self.host_turn, host_speaking=self.handsfree.speaking(),
+                           host_turn=self.host_turn, host_speaking=host_speaking_now,
                            recalled=recalled, mood=mood, emotion=emotion, voice=voice,
                            host_caption=self.host_caption, replying=bool(self.last_spoken),
                            thinking=stage.thinking or bool(self.token and not stage.speaker and not self.last_spoken),
@@ -796,7 +898,11 @@ class LiveProgram:
 
     def _prepare_ray_audio(self, name, *, final):
         start = self.clip.position
-        pcm = self.reverb.render(self.clip.pcm[start:], final=final)
+        if getattr(self.clip, 'close_up', False):
+            self.reverb.reset()
+            pcm = self.clip.pcm[start:]
+        else:
+            pcm = self.reverb.render(self.clip.pcm[start:], final=final)
         self.clip.playout_pcm = self.clip.pcm[:start] + pcm
         if not pcm:
             self.monitor = None
@@ -922,6 +1028,12 @@ class LiveProgram:
         if self.clip is None and self.audio:
             if self.handsfree.speaking():
                 return Stage(expression=self.reaction, motion='none'), SILENCE
+            if self.host_turn and self.last_signal and self.audio[0].get('beat_ms'):
+                # Count time already spent in the reverb tail and waiting for the second clip.
+                pause = self.frame*SAMPLES - self.last_signal[0]
+                if pause < self.audio[0]['beat_ms'] * RATE / 1000:
+                    self.latency['beat_frames'] = self.latency.get('beat_frames', 0) + 1
+                    return Stage(expression=self.reaction, motion='none'), SILENCE
             # Wait on the program clock, not on the synthesizer. Recheck the fence, mic and
             # queue every frame. Already elapsed waiting consumes the same 350 ms budget.
             pad = 0
@@ -973,6 +1085,8 @@ class LiveProgram:
                 clip.playout_generation = event['playout_generation']
                 clip.chunk_index = index
                 clip.viewer_recalled = event.get('viewer_recalled', False)
+                clip.acting = event.get('acting', 'normal') if self.host_turn else 'normal'
+                clip.close_up = clip.acting in ('proud', 'aside') and event.get('close_up', False)
                 if self.emotion_turn:
                     topic = getattr(self.pipeline.active_followup, 'current_topic', None)
                     section = (topic.section or topic.phase) if topic else ''
@@ -1040,7 +1154,8 @@ class LiveProgram:
                 direction = getattr(adapter, 'cohost_direction', None)
                 if direction and self.last_signal and self.cohost:
                     self.cohost.played(direction, guarded=getattr(adapter, 'cohost_guarded', False),
-                                       spoken=self.last_spoken)
+                                       spoken=self.last_spoken, first_line=self.first_spoken, acting=self.last_host_acting,
+                                       jev_scores=self.jev_scores)
                 if thread and self.last_signal and not (direction and (direction.quarantine or adapter.cohost_guarded)):
                     if getattr(opening, 'article_url', '') and self.reading_chunks == len(opening.lines):
                         thread.article(opening, time.monotonic())
@@ -1217,6 +1332,8 @@ class LiveProgram:
                     self.latency['turn_to_program_signal_ms'] = round(1000*(now-self.turn_started), 2)
                     if self.stt_final is not None:
                         self.latency['stt_final_to_program_signal_ms'] = round(1000*(now-self.stt_final), 2)
+                        if self.host_speech_end is not None:
+                            self.latency['host_end_to_program_signal_ms'] = round(1000*(now-self.host_speech_end), 2)
                     if self.observations:
                         self.observations.first_signal(self.token['turn_id'], self.last_audible_turn, first, stamp)
                     self.last_audible_turn = self.token['turn_id']
@@ -1235,6 +1352,7 @@ class LiveProgram:
         self.handsfree.close()
         with self.lock:
             self._flush_signal()
+            self.cohost = self.host_analysis = self.host_features = None
         self.pipeline.close()
         worker = self.bridge.worker
         if worker:

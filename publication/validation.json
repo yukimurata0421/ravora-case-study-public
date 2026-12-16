@@ -1,22 +1,29 @@
 {
-  "status": "PASS_COHOST_DIALOGUE_AND_PROFILE_REVIEW",
-  "validated_at_jst": "2026-12-16T18:13:10+09:00",
-  "scope": "Offline installed package and checkout. Fictional participants, stubbed replies and synthetic audio. No microphone, speech engine, live broadcast or end-to-end latency measurement.",
+  "status": "PASS_HOST_VOICE_AND_PERFORMANCE",
+  "validated_at_jst": "2026-12-17T08:44:26+09:00",
+  "scope": "Local installed package and public source tools. Synthetic audio, scripted replies and silence. No inference requests or live microphone. These checks do not establish speech accuracy, delivery quality or a response-time guarantee.",
   "checks": {
     "python_version": "3.14.4",
     "installed_with_media": {
-      "discovered": 1297,
-      "passed": 1295,
+      "discovered": 1366,
+      "passed": 1364,
       "skipped": 2,
-      "failures": 0,
-      "errors": 0
+      "errors": 0,
+      "failures": 0
     },
     "installed_without_media": {
-      "discovered": 1151,
-      "passed": 1000,
-      "skipped": 151,
-      "failures": 0,
-      "errors": 0
+      "discovered": 1188,
+      "passed": 1001,
+      "skipped": 187,
+      "errors": 0,
+      "failures": 0
+    },
+    "host_and_profile_subset": {
+      "discovered": 99,
+      "passed": 99,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
     },
     "external_socket_guard_rejections": 0,
     "browser_timing_tests": 14,
@@ -26,18 +33,20 @@
       "relationships",
       "character-interview",
       "media-timing",
-      "ravora-desk-preview"
+      "ravora-desk-preview",
+      "record_cohost --list"
     ],
-    "cohost": [
-      "host-only dialogue and explicit resumption",
-      "correction of unsupported recall",
-      "played jokes excluded from factual recall",
-      "350 ms program-clock pause on a matching reply",
-      "pending items, owner isolation, revocation and fictional rehearsal summaries"
+    "rehearsal": [
+      "explicit file selection and SHA-256 verification",
+      "target phrase excluded from voice examples",
+      "silence in A and F with stubbed warm-up",
+      "whole-reply validation and playout acknowledgement",
+      "vetoes override acting cues"
     ],
+    "avatar_bundle_rebuilt_and_compared": true,
     "publication": {
-      "files": 540,
-      "hashes": 538,
+      "files": 558,
+      "hashes": 556,
       "unexpected_files": 0,
       "private_defaults": 0,
       "broken_local_links": 0,
@@ -48,5 +57,5 @@
   "new_inference_api_calls": 0,
   "started_broadcast": false,
   "production_deployment": false,
-  "previous_validation": "publication/history/2026-12-15-signoff-avatar-validation.json"
+  "previous_validation": "publication/history/2026-12-16-cohost-validation.json"
 }

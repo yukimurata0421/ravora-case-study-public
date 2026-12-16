@@ -8,6 +8,7 @@ extracted source files with hashes. Generated case-study files are also listed.
 
 - source-backed SQLite memory, session usage and chat admission across forty schema migrations;
 - three-tier retrieval, explicit summary sharing, and revocation;
+- [Microphone rehearsal](../docs/studio-operations.md#private-voice-rehearsal), Japanese speech boundaries, optional voice cues and independent performance controls. The scripts use operator-supplied material. No recordings or speech model weights are included.
 - [opt-in host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host), playback timing and fictional profile review;
 - deterministic viewer contact state, daily caps, and qualitative request background;
 - streaming orchestration, input ledgers, and session-bound playback fences;
@@ -112,7 +113,8 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-16 | Host dialogue, timing, memory separation and profile review | [Record](validation.json) |
+| 2026-12-17 | Japanese voice cues, delivery, avatar controls and recorded rehearsal | [Record](validation.json) |
+| 2026-12-16 | Host dialogue, timing, memory separation and profile review | [Record](history/2026-12-16-cohost-validation.json) |
 | 2026-12-15 | Spoken signoff and reproducible avatar tools | [Record](history/2026-12-15-signoff-avatar-validation.json) |
 | 2026-12-15 | Japanese news, tier boards and viewer participation | [Record](history/2026-12-15-news-tier-validation.json) |
 | 2026-12-14 | Japanese news editing and review | [Record](history/2026-12-14-japanese-news-validation.json) |

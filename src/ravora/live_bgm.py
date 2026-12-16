@@ -111,7 +111,10 @@ class LoopingMusic:
                 ramp = np.linspace(self.previous_gain, gain, len(voice), dtype=np.float32)
                 music *= ramp[:, None]
                 self.previous_gain = gain
-        music += voice[:, None]
+        music += voice[:, None] if voice.ndim == 1 else voice
+        if voice.ndim == 2:
+            # Shared gain preserves the centre image if a music peak overlaps a close-up.
+            music *= min(1., 32700 / max(1., float(np.max(np.abs(music)))))
         return np.clip(np.rint(music), -32768, 32767).astype('<i2').reshape(1, -1)
 
     def close(self):

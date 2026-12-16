@@ -55,7 +55,8 @@ class CohostPlayout(unittest.TestCase):
         fields = payload['generationConfig']['responseJsonSchema']['required']
         self.requests.append(fields)
         if 'intent' in fields:
-            data = dict(s=self.answer, l='ja', c=.99, e='neutral', m='none', intent=self.intent, tone=self.style)
+            data = dict(s=self.answer, l='ja', c=.99, e='neutral', m='none', intent=self.intent, tone=self.style,
+                        attitude='neutral', feeling='neutral', goal='answer')
         else:
             data = dict(pace='none', input_language='ja', language_confidence=.99,
                         public_output=dict(speech=self.answer, expression='neutral', motion='none'))

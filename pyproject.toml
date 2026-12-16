@@ -34,4 +34,4 @@ ravora-voice-evaluation = "ravora.voice_evaluation:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-ravora = ["stt-model.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/fonts/*", "web/live/ray-v2/*.js", "web/live/ray-v2/*.txt", "web/live/ray-v2/*.json", "web/live/ray-v2/assets/*.json", "web/live/ray-v2/assets/parts/*.png", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "migrations/world_topics/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]
+ravora = ["stt-model.json", "stt-small.json", "youtube_proto/*.proto", "web/observation/*.html", "web/observation/*.js", "web/observation/*.css", "web/live/fonts/*", "web/live/ray-v2/*.js", "web/live/ray-v2/*.txt", "web/live/ray-v2/*.json", "web/live/ray-v2/assets/*.json", "web/live/ray-v2/assets/parts/*.png", "web/live/*.html", "web/live/*.js", "web/live/*.css", "migrations/*.sql", "migrations/world_topics/*.sql", "personas/*.txt", "web/*.js", "web/*.mjs", "web/developer/*.js", "web/developer/*.html", "web/developer/*.css"]

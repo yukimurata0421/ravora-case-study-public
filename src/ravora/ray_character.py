@@ -10,6 +10,7 @@ import time
 import unicodedata
 
 from ravora.dialogue_router import ABOUT_SHOW, DIRECTIONS, END_OF_TOPIC, HOOKS, KEEP_TOPIC, DialogueRoute, is_backchannel, route_turn
+from ravora.public_privacy import contact_details
 from ravora.ray_personality import RAY_PERSONALITY
 from ravora.persona import asked_listener_in_japanese
 
@@ -175,9 +176,9 @@ def studio_public_wire(raw, choices=(), *, subject_route=None, viewer_pace=False
             if private['intent'] in ('stop', 'care'):
                 value.update(e='concerned', m='nod')
             else:
-                tone = private['tone']
-                value.update(e={'wow':'surprise', 'happy':'joy', 'amused':'joy'}.get(tone, 'neutral'),
-                             m='nod' if tone == 'warm' else 'none')
+                value.update(e={'surprise':'surprise', 'joy':'joy', 'playful':'joy', 'pride':'joy',
+                                'concern':'concerned', 'disappointment':'concerned'}.get(private['feeling'], 'neutral'),
+                             m='nod' if private['goal'] in ('acknowledge', 'support') else 'none')
     pace = None
     if viewer_pace and isinstance(value, dict) and 'pace' in value:
         pace = value.pop('pace')
@@ -390,7 +391,7 @@ class PublicOutput:
         if not isinstance(value, dict) or set(value) != {'speech', 'expression', 'motion'}:
             raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
         speech = value['speech']
-        if (not isinstance(speech, str) or not speech.strip() or len(speech) > limit
+        if (not isinstance(speech, str) or not speech.strip() or len(speech) > limit or contact_details(speech)
                 or any(ord(c) < 32 for c in speech) or any(c in speech for c in '{}[]`')
                 or re.search(r'(?i)(inner[_ -]?state|private[_ -]?thought|system[_ -]?prompt|public_output|'
                              r'topic_saturation|need_knowledge_rag|dialogue_policy|unspoken_hooks?|'
