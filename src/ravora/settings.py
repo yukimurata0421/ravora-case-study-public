@@ -72,6 +72,7 @@ class ProviderSettings:
     voice_tts_region: str = 'asia-northeast1'
     voice_tts_voice: str = DEFAULT_STREAMING_VOICE
     voice_input_chunk_ms: int = 100
+    voice_speculative: bool = False
     voice_jitter_buffer_ms: int = 60
     early_reaction_enabled: bool = True
     early_reaction_stability: float = .8
@@ -169,6 +170,8 @@ class ProviderSettings:
     tts_language_confidence: float = 0.80
 
     def validate(self):
+        if type(self.voice_speculative) is not bool:
+            raise SettingsError('INVALID_VOICE_SPECULATIVE')
         if (type(self.character_enabled) is not bool or type(self.character_initiative_enabled) is not bool
                 or type(self.character_idle_seconds) is not int or not 30<=self.character_idle_seconds<=1800
                 or type(self.character_max_initiatives) is not int or not -1<=self.character_max_initiatives<=4):
@@ -273,7 +276,7 @@ class ProviderSettings:
             'character_enabled','character_initiative_enabled','character_idle_seconds','character_max_initiatives',
             'early_reaction_debounce_ms','early_reaction_cooldown_ms','early_reaction_max_requests',
             'twitch_recall_mode','monthly_reply_llm_usd','context_enabled','context_max_items','context_max_chars','relationship_enabled','voice_profile','voice_stt_region','voice_stt_model','voice_input_language',
-            'voice_tts_region','voice_tts_voice','voice_input_chunk_ms','voice_jitter_buffer_ms','stt_provider','stt_model_path','stt_noise_percentile',
+            'voice_tts_region','voice_tts_voice','voice_input_chunk_ms','voice_jitter_buffer_ms','voice_speculative','stt_provider','stt_model_path','stt_noise_percentile',
             'stt_margin_db','stt_floor_db','stt_min_speech_ms','stt_silence_ms','stt_pad_ms','stt_min_output_ms',
             'stt_vad_probability','stt_no_speech','stt_log_probability','stt_compression','stt_language_probability')}
 
@@ -302,6 +305,7 @@ def load_settings(path: Path, *, mode=None, environ=None, live_studio=False):
         'twitch_ja_tts':('RAVORA_TWITCH_JA_TTS',str),'twitch_en_tts':('RAVORA_TWITCH_EN_TTS',str),'tts_language_confidence':('RAVORA_TTS_LANGUAGE_CONFIDENCE',float),
         'voice_tts_region':('RAVORA_VOICE_TTS_REGION',str),'voice_tts_voice':('RAVORA_VOICE_TTS_VOICE',str),
         'voice_input_chunk_ms':('RAVORA_VOICE_INPUT_CHUNK_MS',int),'voice_jitter_buffer_ms':('RAVORA_VOICE_JITTER_BUFFER_MS',int),
+        'voice_speculative':('RAVORA_VOICE_SPECULATIVE',boolean),
         'cloud_project':('GOOGLE_CLOUD_PROJECT',str)})
     spec.update({'character_enabled':('RAVORA_CHARACTER_ENABLED',boolean),
                  'character_initiative_enabled':('RAVORA_CHARACTER_INITIATIVE_ENABLED',boolean),

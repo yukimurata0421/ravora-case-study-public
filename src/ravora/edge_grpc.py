@@ -7,6 +7,7 @@ import re
 import time
 import wave
 from ravora.context_prompt import CONTEXT_RULES,context_text
+from ravora.host_pipeline import StreamingTranscript
 from ravora.relationships import RELATIONSHIP_RULES,relationship_text
 from ravora.persona import conversation_prompt, name_question_instruction, reply_style_context
 from ravora.ray_character import PUBLIC_OUTPUT_SCHEMA, PUBLIC_PROTOCOL
@@ -82,7 +83,7 @@ class EdgeClients:
         return await self.transcribe_frames(frames(),emit,model=model,timeout=20)
 
     async def transcribe_frames(self,frames,emit,*,model='chirp_2',timeout=45,language=None,billing_usage=None):
-        s=self.speech_types;begin=time.monotonic();final=[];events=[];sent=0
+        s=self.speech_types;begin=time.monotonic();transcript=StreamingTranscript();events=[];sent=0
         language=language or self.language
         if language not in ('en-US','ja-JP'):raise EdgeError('INVALID_INPUT_LANGUAGE')
         config=s.StreamingRecognitionConfig(config=s.RecognitionConfig(
@@ -109,29 +110,15 @@ class EdgeClients:
                 events.append(event)
                 if event['type'] in ('SPEECH_ACTIVITY_BEGIN','SPEECH_ACTIVITY_END'):
                     await emit({'kind':'stt_activity',**event})
-            partial=[];stabilities=[];segment_final=False
-            for result in response.results:
-                if not result.alternatives:continue
-                value=result.alternatives[0].transcript.strip()
-                if not value:continue
-                if result.is_final:final.append(value);segment_final=True
-                else:
-                    partial.append(value)
-                    # 0.0 is the API's sentinel for an unspecified stability.
-                    stability=float(getattr(result,'stability',0))
-                    stabilities.append(stability if stability>0 else None)
-            snapshot=' '.join([*final,*partial]).strip()
-            if len(snapshot)>1000:
+            snapshot=transcript.update(response.results)
+            if snapshot and len(snapshot['text'])>1000:
                 stream.cancel()
                 raise EdgeError('STT_TRANSCRIPT_TOO_LONG')
-            if snapshot and (partial or segment_final):
-                await emit({'kind':'stt_partial','text':snapshot,
-                    'stability':min(stabilities) if stabilities and all(x is not None for x in stabilities) else None,
-                    'segment_final':segment_final and not partial})
-        text=' '.join(final).strip()
+            if snapshot:await emit(snapshot)
+        text=transcript.final
         if not text:raise EdgeError('STT_NO_FINAL_TRANSCRIPT')
-        return text,{'events':events,'final_segments':len(final),'model':model,'endpoint':self.endpoints['stt']}
-    async def generate(self,text,*,model='gemini-3.5-flash-lite',prompt=None,history=(),memories=(),context=(),relationship=None,timings=None,before_send=None,developer_speaker=False,language=None,usage=None):
+        return text,{'events':events,'final_segments':len(transcript.segments),'model':model,'endpoint':self.endpoints['stt']}
+    async def generate(self,text,*,model='gemini-3.5-flash-lite',prompt=None,history=(),memories=(),context=(),relationship=None,timings=None,before_send=None,developer_speaker=False,language=None,usage=None,grounding=None,host_reply=False,focus_host_tail=False):
         if usage is None:usage={}
         self.llm_usage=usage
         build_start=time.monotonic()
@@ -142,21 +129,35 @@ class EdgeClients:
         if relationship:prompt+=RELATIONSHIP_RULES
         contents=[g.Content(role=role,parts=[g.Part(text=value)]) for role,value in history]
         parts=[]
+        if grounding:
+            instruction, evidence = grounding.prompt_parts(text)
+            prompt += '\n' + instruction
+            parts.append(g.Part(text=evidence))
         if reports:parts.append(g.Part(text='Retrieved viewer reports (JSON):\n'+json.dumps(reports[:10],ensure_ascii=False)))
         if context:parts.append(g.Part(text=context_text(context)))
         if relationship:parts.append(g.Part(text=relationship_text(relationship)))
+        focus_text = text if host_reply and focus_host_tail else ''
+        if focus_text:
+            from ravora.host_reply import speaker_turn
+            text = speaker_turn(text)
         parts.append(g.Part(text=text));contents.append(g.Content(role='user',parts=parts))
         config={'max_output_tokens':400,'temperature':.7}
         structured=PUBLIC_PROTOCOL in prompt
+        output_schema=PUBLIC_OUTPUT_SCHEMA
+        if host_reply:
+            if not structured or not developer_speaker or language!='ja-JP':
+                raise EdgeError('INVALID_HOST_REPLY_ROUTE')
+            from ravora.host_reply import schema
+            output_schema=schema(focus_text=focus_text)
         if structured:
-            config.update(response_mime_type='application/json',response_json_schema=PUBLIC_OUTPUT_SCHEMA)
+            config.update(response_mime_type='application/json',response_json_schema=output_schema)
         request=g.GenerateContentRequest(model='models/'+model,system_instruction=g.Content(parts=[g.Part(text=prompt)]),
             contents=contents,generation_config=g.GenerationConfig(**config))
         size=0;finish=None
         if before_send is not None:
             # Reserve the full text payload and every possible hedge before the first RPC.
             size_bytes=len(prompt.encode())+sum(len(part.text.encode())+32 for item in contents for part in item.parts)
-            if structured:size_bytes+=len(json.dumps(PUBLIC_OUTPUT_SCHEMA).encode())
+            if structured:size_bytes+=len(json.dumps(output_schema).encode())
             before_send(size_bytes,request.generation_config.max_output_tokens,1+HEDGES)
         rpc_start=time.monotonic()
         def elapsed_ms():

@@ -143,7 +143,7 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         if status!='running':raise ProviderError('COMMENT_NO_LONGER_AVAILABLE')
         return developer_speaker
 
-    def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False,address_replies=None):
+    def history(self,viewer,count=4,*,turn_id=None,take=None,verbatim=False,address_replies=None,developer_session=None):
         if not count:return []
         owner=viewer.partition(':')[2]
         where="t.viewer=? AND t.played=1 AND t.status='completed' AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0"
@@ -153,6 +153,12 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 WHERE d.event_id=t.source_event_id AND d.owner_key=? AND s.viewer_key=d.owner_key
                   AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?)'''
             args.extend((owner,time.time()))
+        if developer_session is not None:
+            if turn_id is not None or owner.partition(':')[0] != 'developer' or not developer_session:
+                raise ValueError('INVALID_DEVELOPER_HISTORY_SCOPE')
+            where+=''' AND EXISTS(SELECT 1 FROM source_events prior
+                WHERE prior.id=t.source_event_id AND prior.stream_id=? AND prior.viewer_key=?)'''
+            args.extend((developer_session,owner))
         if turn_id is not None:
             # Bind to the persisted source, including the owner and stream. A reconnect starts
             # a new conversation; explicitly relevant older reports go through retrieval.
@@ -171,8 +177,8 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
             args.extend(take)
         with self.connect() as db:
             rows=db.execute('SELECT t.comment,t.reply FROM conversation_turns t WHERE '+where+
-                            ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id else count)).fetchall()
-        if turn_id is not None:
+                            ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id or developer_session else count)).fetchall()
+        if turn_id is not None or developer_session:
             viewer_chat = owner.partition(':')[0] in VIEWER_PLATFORMS
             eligible = []
             eligible_seen = 0
@@ -1767,7 +1773,7 @@ class SpeechController:
                     if (s_intent not in PRIVATE_FIELDS['intent'] or s_tone not in PRIVATE_FIELDS['tone'] or contact_details(first_part)
                             or ABUSE.search(first_part) or PERSONAL.search(first_part)):
                         return
-                    from ravora.ray_acting import choose as choose_acting
+                    from ravora.ray_acting import choose as choose_acting, reply_deadline
                     pred_dir = replace(direction, tone=s_tone)
                     if s_intent == 'stop' or direction.reaction == 'stop':
                         if not ACKNOWLEDGE.fullmatch(first_part):
@@ -1782,9 +1788,8 @@ class SpeechController:
                     spec_voice.acting = pred_acting
                     spec_voice.close_up = pred_close
                     spec_voice.quick_onset = True
-                    spec_voice.pause_deadline = time.monotonic() + 1.8 - (self.clock() - start)
-                    if host_end := getattr(self.text, 'cohost_speech_end', None):
-                        spec_voice.pause_deadline = min(spec_voice.pause_deadline, host_end + 1.55)
+                    spec_voice.pause_deadline = reply_deadline(
+                        time.monotonic() - (self.clock() - start), getattr(self.text, 'cohost_speech_end', None))
                     from concurrent.futures import Future
                     from tempfile import TemporaryDirectory
                     fut = Future()
@@ -2121,10 +2126,11 @@ class SpeechController:
                                 used_voice.acting = choose(direction)
                                 used_voice.close_up = direction.variant == 'F' and used_voice.acting == 'aside'
                                 if not index:
-                                    used_voice.pause_deadline = time.monotonic() + 1.8 - (self.clock() - start)
-                                    if host_end := getattr(self.text, 'cohost_speech_end', None):
+                                    from ravora.ray_acting import reply_deadline
+                                    host_end = getattr(self.text, 'cohost_speech_end', None)
+                                    used_voice.pause_deadline = reply_deadline(time.monotonic() - (self.clock() - start), host_end)
+                                    if host_end:
                                         used_voice.quick_onset = True
-                                        used_voice.pause_deadline = min(used_voice.pause_deadline, host_end + 1.55)
                                     if direction.variant == 'F' and direction.bit and used_voice.acting == 'proud':
                                         used_voice.close_up = True
                             spec_hit = (not index and spec_render is not None

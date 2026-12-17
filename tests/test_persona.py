@@ -14,6 +14,7 @@ from ravora.context_prompt import CONTEXT_RULES
 from ravora.comments import Comment, CommentInbox
 from ravora.conversation import MemoryStore
 from ravora.conversation_context import developer_keys
+from ravora.conversation_grounding import current_evidence
 from ravora.edge_grpc import EdgeClients
 from ravora.fast_voice import FastVoiceSession
 from ravora.fast_voice_server import MockVoiceClients
@@ -341,8 +342,11 @@ class PersonaPathTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(session.public()['avatar_name'],'RAY')
                         request = clients.edge.llm.requests[0]
                         rest.set_character_plan(plans[-1])
-                        list(rest.stream(text, history, developer_speaker=True))
-                        rest_prompt = http.requests[-1]['systemInstruction']['parts'][0]['text']
+                        # The session supplies current-turn evidence. Give REST the same context
+                        # and compare the complete instruction across both wire formats.
+                        ground = current_evidence(text, history)
+                        list(rest.stream(text, history, developer_speaker=True, grounding=ground))
+                        rest_prompt = '\n'.join(part['text'] for part in http.requests[-1]['systemInstruction']['parts'])
                         grpc_prompt = request.system_instruction.parts[0].text
                         self.assertEqual(rest_prompt, grpc_prompt)
                         self.assertIn(load_persona(settings.persona, settings.persona_file), grpc_prompt)
@@ -366,7 +370,10 @@ class PersonaPathTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(request.contents[-1].parts[-1].text, text)
                         self.assertEqual(http.requests[0]['contents'][-1]['parts'][-1]['text'], text)
                         self.assertEqual(request.contents[0].parts[0].text, 'Hello.')
-                        self.assertIn('We discussed a game.', request.contents[-1].parts[0].text)
+                        evidence = ground.prompt_parts(text)[1]
+                        self.assertEqual(request.contents[-1].parts[0].text, evidence)
+                        self.assertEqual(http.requests[-1]['contents'][-1]['parts'][-2]['text'], evidence)
+                        self.assertIn('We discussed a game.', request.contents[-1].parts[1].text)
                     finally:
                         await session.close()
             with store.connect() as db:

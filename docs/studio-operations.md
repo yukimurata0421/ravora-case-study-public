@@ -197,8 +197,13 @@ the validated phrase, delivery and close-up settings to agree. Only played
 turns can contribute new conversational callbacks.
 
 The optional [expression classifier](../src/ravora/host_ser.py) looks under
-`assets/ser` in the working directory for `ja-v2.npz` and `tiny/`. Without
-the v2 head it can check the older `ja-v1.npz` and `yamnet.onnx` pair.
+`assets/ser` in the working directory. It loads the newest available head
+in the order `ja-v4.npz`, `ja-v3.npz`, `ja-v2.npz`. All three require
+the matching `tiny/` encoder. Versions 3 and 4 use the opening of the
+utterance. Version 4 supports pretraining with `--pretrain` and a held-out
+speaker check with `--check-unseen`. If none of those heads is present,
+it checks the older `ja-v1.npz` and `yamnet.onnx` pair. If a selected
+file fails verification, the studio continues without the learned cue.
 Files are checked against pinned hashes. See [the local training script](../scripts/train_cohost_ser.py)
 for the expected inputs and separate held-out speakers. The training inputs
 are JVNV v1 (Detai Xin and collaborators, CC BY-SA 4.0) and the Japanese

@@ -34,10 +34,10 @@ function expression(name='neutral'){
   $('reaction-caption').textContent=captions[name];$('reaction-preview').setAttribute('aria-label',`Ravora: ${captions[name]}`);
 }
 function showFace(){
-  const visible=conversationExpression(listeningFace,current?.speaking,current?.action?.expression);
+  const visible=conversationExpression(listeningFace,current?.speaking||current?.anticipate,current?.action?.expression);
   if(visible!==diagnostics.expression)expression(visible);
 }
-function resetFace(){listeningFace='neutral';expression();}
+function resetFace(){listeningFace='neutral';avatar?.relax?.();expression();}
 const handsfree=()=>$('end-mode').value==='handsfree';
 const autoEnd=()=>$('end-mode').value!=='manual';
 $('language').addEventListener('change',()=>{if(ws?.readyState===WebSocket.OPEN)send({kind:'language',language:$('language').value});});
@@ -60,8 +60,8 @@ async function setupOutput(){
   node.port.onmessage=({data})=>{
     if(data.kind==='error'){fail('Playback buffer limit reached.');return;}
     if(data.kind==='started'&&current?.token.turn_id===data.turn_id&&!current.ended&&!reactionLocked){
-      current.speaking=true;showFace();avatar?.start(ctx,data.context_frame);
-      if(current.action)avatar?.motion?.(current.action.motion);
+      current.speaking=true;current.playoutPerformanceMs=performance.now();showFace();avatar?.start(ctx,data.context_frame);
+      if(current.action&&!current.anticipate)avatar?.motion?.(current.action.motion);
     }
     if(data.kind==='ended'&&current?.token.turn_id===data.turn_id){avatar?.stop();Object.assign(current,{frames:data.frames,underflow_frames:data.underflow_frames,ended:true});reactionLocked=true;resetFace();ack();}
   };
@@ -234,7 +234,7 @@ async function connect(){
       if(micMuted&&cfg.mic_mute_supported){mutePending=true;send({kind:'mic_mute',muted:true});}
       $('end-mode').querySelector('[value="handsfree"]').disabled=!cfg.handsfree;
       $('input-source').querySelector('[value="dell"]').disabled=!cfg.dell_mic_available;
-      if(!avatarLoading)avatarLoading=import('/talk-avatar.js').then(module=>module.startAvatar($('talk-avatar'),()=>diagnostics.expression,cfg.avatar_available)).then(view=>{avatar=view;}).catch(()=>{avatarLoading=null;});
+      if(!avatarLoading)avatarLoading=import('/talk-avatar.js').then(module=>module.startAvatar($('talk-avatar'),()=>diagnostics.expression,cfg.avatar_available,{anticipating:()=>Boolean(current?.anticipate&&!current.ended&&!reactionLocked)})).then(view=>{avatar=view;}).catch(()=>{avatarLoading=null;});
       $('notice').textContent=cfg.mock?'Offline simulation. Speech recognition is simulated and replies use test tones.':'Speech recognition uses the configured provider. Replies are in English.';
       $('limit').textContent=`Up to ${cfg.max_seconds} seconds per input. Stop ends recording and playback.`;busy=false;controls();status('Ready');return;
     }
@@ -244,11 +244,22 @@ async function connect(){
       return;
     }
     if(value.input_id&&value.input_id!==inputId)return;
+    if(value.kind==='listen_onset'){
+      if(!held||!busy||!inputId||value.input_id!==inputId||current||reactionLocked||micMuted)return;
+      diagnostics.onsetPerformanceMs=performance.now();
+      avatar?.attend?.();
+      return;
+    }
     if(value.kind==='character_action'){
       if(!current||current.ended||reactionLocked||value.token?.turn_id!==current.token.turn_id)return;
       if(!['neutral','joy','surprise','concerned','thinking'].includes(value.expression)||!['none','look_away','nod'].includes(value.motion))return;
+      if(current.anticipate)return;
       current.action={expression:value.expression,motion:value.motion};
-      if(current.speaking){showFace();avatar?.motion?.(value.motion);}
+      current.anticipate=value.anticipate===true;
+      if(current.speaking||current.anticipate){
+        current.actionPerformanceMs=performance.now();
+        showFace();avatar?.motion?.(value.motion);
+      }
       return;
     }
     if(value.kind==='stt_partial'&&value.segment_final){finalSttPerformanceMs=performance.now();return;}
@@ -316,10 +327,13 @@ async function connect(){
       return;
     }
     if(value.kind==='error'){await fail(`Stopped: ${value.code}`);}
+    if(value.kind==='cancelled'){
+      inputId=null;reactionLocked=true;resetFace();discard();
+    }
     if(value.kind==='cancelled'&&value.code==='MIC_MUTED'){
       inputId=null;busy=false;controls();status('Microphone capture stopped.');return;
     }
-    if(value.kind==='cancelled'){leaveHandsfree();discard();await stopMic();busy=false;controls();status(value.code==='DELL_MIC_UNAVAILABLE'?'The host microphone is unavailable. Check the configured capture device.':'Stopped');}
+    if(value.kind==='cancelled'){leaveHandsfree();await stopMic();busy=false;controls();status(value.code==='DELL_MIC_UNAVAILABLE'?'The host microphone is unavailable. Check the configured capture device.':'Stopped');}
   };
 }
 connect().catch(()=>connectionProblem('The console is unavailable. Check the local server or SSH connection, then reconnect.',true));

@@ -50,6 +50,12 @@ _TONE_TO_STYLE = {
 }
 
 
+def reply_deadline(started, last_voice=None):
+    """声の演技のための追加無音の上限。終話までに待った時間も含む。"""
+    limit = started + 1.8
+    return min(limit, last_voice + 1.55) if last_voice is not None else limit
+
+
 def choose(direction, speech=None, face=None, heard=None):
     """声は演技指示と拒否制約だけで選ぶ。旧比較スクリプトの後続引数は無視する。"""
     if direction.blocked or direction.reaction == 'stop':

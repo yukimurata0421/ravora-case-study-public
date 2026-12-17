@@ -81,6 +81,27 @@ The reply stream can start up to two additional requests at 1.3 and 2.6 seconds
 if no provider response has arrived. The controller selects one responding stream
 and cancels the others. Speech synthesis starts when validated reply text is available. These thresholds govern dispatch; the provider can still take longer.
 
+### Optional Japanese voice drafts
+
+The cloud developer console can prepare one private reply from a partial
+Japanese transcript. Set `RAVORA_VOICE_SPECULATIVE=true` to opt in. The
+default is off. The fast streaming route requires character and early reaction
+support and a positive monthly reply budget. After at least five seconds of
+input, a pause or a stop can trigger a draft. The provider may receive text
+that the speaker later changes. A discarded request can still incur a charge.
+
+[Draft preparation](../src/ravora/fast_draft.py) uses history from the current
+developer session. A correction, a resumed utterance or changed context
+can invalidate the result. Speech synthesis waits for final input checks.
+Playback acknowledgement still controls what becomes conversation history.
+Listening cues can move the eyes or brows before playback. Lip movement
+follows audio. The response time depends on the input, services and hardware.
+
+The studio microphone has a separate input route. Its optional local voice
+analysis supplies tentative delivery cues. A stop request takes priority over
+playful delivery. No trained voice weights, speaker recordings or personal
+profiles are included. See the [studio controls](studio-operations.md).
+
 ## Topic changes and recall
 
 Ray can offer a brief impression of a co-host's news or take the first step in

@@ -270,7 +270,8 @@ class LiveProgram:
             preview.decoder = decoder
             preview.result = result
 
-    def submit_audio(self, identifier, data, *, already_aired=False, cancel=None, language=None, speech_end=None, preview=None):
+    def submit_audio(self, identifier, data, *, already_aired=False, cancel=None, language=None,
+                     speech_end=None, preview=None, reply_gap_ms=None):
         if not re.fullmatch(r'[a-f0-9]{32}', identifier or ''):
             raise RequestError('INVALID_INPUT_ID')
         if not self.ingress.acquire(blocking=False):
@@ -302,7 +303,8 @@ class LiveProgram:
                     job = analyzer.start(packet.data) if language == 'ja' else analyzer.start(packet.data, japanese=False)
                 if self.cloud_stt and language != 'auto':
                     with self.cloud_stt.recognize(identifier, packet, language, cancel, comment.receipt) as text:
-                        return self._queue_host(identifier, text, data, already_aired, cancel, language, started, analyzer, job, speech_end)
+                        return self._queue_host(identifier, text, data, already_aired, cancel, language, started,
+                                                analyzer, job, speech_end, reply_gap_ms=reply_gap_ms)
                 options = {'cohost': True} if studio else {}
                 result = preview.result if preview else self.stt.transcribe(packet, cancel=cancel, language=language, **options)
             except ProviderError as exc:
@@ -321,13 +323,17 @@ class LiveProgram:
                     self.host_stt_counts[reason] += 1
                 raise RequestError(reason, 422)
             return self._queue_host(identifier, result['text'], data, already_aired, cancel, language, started, analyzer, job, speech_end,
-                                    preview.elapsed_ms if preview else None)
+                                    preview.elapsed_ms if preview else None, reply_gap_ms)
         finally:
             self.ingress.release()
 
-    def _queue_host(self, identifier, text, data, already_aired, cancel, language, started, analyzer, job, speech_end, preview_ms=None):
+    def _queue_host(self, identifier, text, data, already_aired, cancel, language, started, analyzer, job,
+                    speech_end, preview_ms=None, reply_gap_ms=None):
         stt_final = time.monotonic()
         analysis = analyzer.collect(job) if analyzer else None
+        if (already_aired and analysis and analysis[0] and type(reply_gap_ms) is int
+                and 0 <= reply_gap_ms <= 4000 and cancel is self.handsfree.cancel):
+            analysis = replace(analysis[0], reply_gap_ms=reply_gap_ms), analysis[1]
         inbox = self.pipeline.inbox
         comment = Comment('live-host', inbox.session, identifier, 'host', 'Host',
                           clean(text, 1000), time.time())
@@ -867,7 +873,11 @@ class LiveProgram:
             elif not self.token and self.cohost and self.cohost.mood:
                 # Smoothly hold lingering cross-turn mood inertia instead of snapping deadpan neutral.
                 emotion = self.cohost.mood.idle_expression()
-            if stage.speaker == 'Ray' and self.host_turn and self.clip:
+            speaking_reply = self.host_turn and stage.speaker == 'Ray' and self.clip is not None
+            # Keep the same face across a silent beat. Lip sync and spatial audio require an active clip.
+            between_phrases = (self.host_turn and self.token and self.last_signal and not stage.speaker
+                               and not host_speaking_now and self.bridge.fence.current(self.token))
+            if speaking_reply or between_phrases:
                 adapter = self.bridge.controller.text
                 direction = getattr(adapter, 'cohost_direction', None)
                 integrated = (getattr(direction, 'feeling', '') and
@@ -877,6 +887,7 @@ class LiveProgram:
                     self.provisional_listening = None
                     emotion = integrated_expression(direction, emotion)
                     mood = emotion.values
+            if speaking_reply:
                 style = getattr(self.clip, 'acting', 'normal')
                 self.last_host_acting = style
                 if style in ('proud', 'aside') and getattr(self.clip, 'close_up', False):
@@ -1153,6 +1164,8 @@ class LiveProgram:
                 adapter = getattr(self.bridge.controller, 'text', None) if self.host_turn else None
                 direction = getattr(adapter, 'cohost_direction', None)
                 if direction and self.last_signal and self.cohost:
+                    if self.cohost.analyzer:
+                        self.handsfree.played_ray(self.token['turn_id'])
                     self.cohost.played(direction, guarded=getattr(adapter, 'cohost_guarded', False),
                                        spoken=self.last_spoken, first_line=self.first_spoken, acting=self.last_host_acting,
                                        jev_scores=self.jev_scores)
@@ -1272,6 +1285,10 @@ class LiveProgram:
                     self.aired_round[-1] = (*previous[:3],2)
             if self.frame_signal and self.token:
                 first, end = self.frame_signal
+                if getattr(self, 'cohost', None) and self.cohost.analyzer:
+                    # 最終有音サンプルの位置。合成完了時刻や後置無音の長さには依存しない。
+                    tail = ((self.frame + 1) * SAMPLES - end) / RATE
+                    self.handsfree.encoded_ray(self.token['turn_id'], time.monotonic() - tail)
                 stamp = time.time()
                 opening = self.pipeline.active_followup
                 if not getattr(opening,'stance',''):

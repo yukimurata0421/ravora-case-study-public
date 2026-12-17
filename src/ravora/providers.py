@@ -795,7 +795,8 @@ _REACTION_CONTINUITY_MARGIN = .10
 class JevReaction:
     def __init__(self,settings,transport=None):self.s=settings;self.http=transport or Transport(min(settings.timeout,3),enabled=settings.api_enabled)
 
-    def classify(self,comment,*,dialogue=False,candidates=(),previous_message='',viewer_memories=(),proposed_memory_ids=()):
+    def classify(self,comment,*,dialogue=False,candidates=(),previous_message='',viewer_memories=(),proposed_memory_ids=(),
+                 host_delivery=None):
         self.usage={}
         questions = {
             label: {'type': 'noul', 'instructions': f'{_REACTION_CONTEXT} {question}'}
@@ -829,6 +830,9 @@ class JevReaction:
             state=encoded({'current_message':comment,'previous_message':previous_message[:1000],
                 'past_candidates':display})
         else:state=comment
+        if host_delivery:
+            from ravora.host_delivery import questions as delivery_questions
+            questions.update(delivery_questions())
         payload={'model':self.s.jev_model,'state':state,'questions':questions}
         answer=self.http.json('https://api.typesafe.ai/v1/systemone',{'Authorization':'Bearer '+self.s.jev_key},payload)
         self.usage={'response_model':answer.get('model')}
@@ -856,6 +860,11 @@ class JevReaction:
             continuity = ['joy', 'surprise']
         result={'reaction':reaction,'scores':scores,'source':'jev-noul','model':answer.get('model',self.s.jev_model),
                 'reaction_subject':'ray','continuity_reactions':continuity}
+        if host_delivery and result['model'] == self.s.jev_model:
+            from ravora.host_delivery import parse_estimate
+            estimate = parse_estimate(answer.get('answers'), comment, partial=host_delivery == 'partial')
+            if estimate:
+                result['_host_delivery'] = estimate
         if viewer_memories:
             from ravora.twitch_recall import parse_selection, parse_evidence
             try:result['semantic'] = (parse_evidence(answer, viewer_memories, proposed_memory_ids) if len(proposed_memory_ids)>1 else parse_selection(answer, viewer_memories, comment))

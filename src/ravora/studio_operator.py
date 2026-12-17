@@ -106,6 +106,9 @@ def bind_turn(text, inbox, receipt, name, cohost=None, *, rehearsal=None, revers
                     text.cohost_guarded = False
                     scope = (inbox.session, studio_take.for_turn(inbox.store, turn), inbox.removal_revision)
                     text.cohost_direction = cohost.plan(query, scope, getattr(text, 'cohost_features', None))
+                    if (getattr(text, 'cohost_speech_end', None) is not None and cohost.variant in 'DEF'
+                            and re.search(r'[ぁ-ヿ一-龯]', query)):
+                        text.cohost_direction = replace(text.cohost_direction, voice_request=query)
                     text.cohost_features = None
                     # Leave the existing two-part measurement exchange to the playout clock.
                     if getattr(text, 'reversal_turn', None) == turn and text.cohost_direction.move == 'reversal':

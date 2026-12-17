@@ -41,6 +41,10 @@ class Features:
     expression: str = field(default='', repr=False)
     pitch_path: tuple = ()
     energy_path: tuple = ()
+    onset_pitch_st: float | None = None
+    onset_energy_db: float | None = None
+    onset_pause_ms: int | None = None
+    reply_gap_ms: int | None = None
 
 
 def samples(data):
@@ -116,6 +120,20 @@ def analyze(data):
         levels = levels - np.median(levels)
         pitch_path = tuple(round(float(np.median(semitones[thirds == i]))) for i in range(3))
         energy_path = tuple(round(float(np.median(levels[thirds == i]))) for i in range(3))
+    # 出だしの320msを、その後の同じ発話の有声部と比較。録音開始時の余白は使わない。
+    voiced_at = offsets[voiced]
+    opening = voiced_at < start + 16
+    onset_pitch = onset_energy = onset_pause = None
+    if opening.sum() >= 4 and (~opening).sum() >= 6:
+        def contrast(values):
+            return round(float(np.median(values[opening]) - np.median(values[~opening])), 1)
+        onset_pitch = contrast(semitones)
+        onset_energy = contrast(db[voiced_at])
+    # 「ねえ…本当に？」など。冒頭の短い声の直後と中盤の長い間を区別する。
+    for i in np.flatnonzero((gaps >= 7) & (active[:-1] - start < 50)):
+        if (voiced_at <= active[i]).sum() >= 4 and (voiced_at > active[i]).sum() >= 4:
+            onset_pause = int(gaps[i]) * 20
+            break
     # Vectorized spectral brightness (high 1.8-6.0 kHz vs low 0.1-1.2 kHz) on voiced frames
     freqs = np.fft.rfftfreq(1024, 1.0 / RATE)
     mag2 = np.abs(spectrum[voiced]) ** 2
@@ -127,7 +145,8 @@ def analyze(data):
     return Features(float(np.sqrt(np.mean(pcm**2))), float(np.median(db[active])), pitch, span, trend,
                     (stop-start)/50, pause, bool(energy_range_db > 9), pulsed, airy,
                     float(voiced.mean()), round(brightness_db, 2), round(energy_range_db, 2), round(pause_ratio, 3),
-                    pitch_path=pitch_path, energy_path=energy_path)
+                    pitch_path=pitch_path, energy_path=energy_path, onset_pitch_st=onset_pitch,
+                    onset_energy_db=onset_energy, onset_pause_ms=onset_pause)
 
 
 def relative(value, threshold, labels):
@@ -139,24 +158,27 @@ def tolerance(deviations, floor):
     return max(floor, 2 * median(abs(d) for d in deviations)) if len(deviations) >= 6 else floor
 
 
+def delivery_point(f):
+    if not f or f.voiced_fraction < .50 or not .65 <= f.speech_seconds <= 5 or f.pitch <= 0:
+        return None
+    # 半音単位で比較し、マイクゲインや語句に左右される成分は弱く扱う。
+    values = (12 * math.log2(f.pitch) / 1.5, f.brightness_db / 2, f.dbfs / 8,
+              f.span_st / 8, f.energy_range_db / 10)
+    return values if all(map(math.isfinite, values)) else None
+
+
 def similar_delivery(current, examples):
     """本人が読み分けた別の文との比較。識別が曖昧な場合は何も返さない。"""
-    def vector(f):
-        if not f or f.voiced_fraction < .50 or not .65 <= f.speech_seconds <= 5 or f.pitch <= 0:
-            return None
-        # 半音単位で比較し、マイクゲインや語句に左右される成分は弱く扱う。
-        values = (12 * math.log2(f.pitch) / 1.5, f.brightness_db / 2, f.dbfs / 8,
-                  f.span_st / 8, f.energy_range_db / 10)
-        return values if all(map(math.isfinite, values)) else None
+    return nearest_delivery(delivery_point(current), (
+        (style, delivery_point(sample)) for style, sample in examples
+        if sample is not current and style in ('plain', 'joy', 'annoyed', 'irony')))
 
-    point = vector(current)
+
+def nearest_delivery(point, examples):
     if point is None:
         return ''
     distances = {}
-    for style, sample in examples:
-        if sample is current or style not in ('plain', 'joy', 'annoyed', 'irony'):
-            continue
-        other = vector(sample)
+    for style, other in examples:
         if other is not None:
             distances[style] = min(distances.get(style, math.inf), math.dist(point, other))
     nearest = sorted(distances, key=distances.get)
@@ -177,6 +199,7 @@ class Baseline:
     """
     def __init__(self):
         self.history = deque(maxlen=20)
+        self.gaps = deque(maxlen=20)
 
     def observe_structured(self, features, text):
         """Return (cue_string, observation_dict) with objective acoustic observations only."""
@@ -210,11 +233,28 @@ class Baseline:
             'relative_brightness': 'unknown',
         }
         cues = ['contour=' + features.contour]
+        gap = features.reply_gap_ms
+        if type(gap) is int and 0 <= gap <= 4000:
+            obs['reply_gap_ms'] = gap
+            cues.append(f'approx_reply_gap_ms={gap}')
+            recent = [ms for language, ms in self.gaps if language == lang]
+            if len(recent) >= 3:
+                difference = round(gap - median(recent))
+                obs['reply_gap_delta_ms'] = difference
+                cues.append(f'vs_recent_gap_ms={difference:+d}')
+            if obs['quality'] == 'good':
+                self.gaps.append((lang, gap))
+        if obs['quality'] == 'good' and features.onset_pitch_st is not None and features.onset_energy_db is not None:
+            obs.update(onset_pitch_st=features.onset_pitch_st, onset_energy_db=features.onset_energy_db)
+            cues.append(f'first 320ms vs rest={features.onset_pitch_st:+g}st/{features.onset_energy_db:+g}dB')
+        if features.onset_pause_ms is not None:
+            obs['onset_pause_ms'] = features.onset_pause_ms
+            cues.append(f'pause_after_opening_ms={features.onset_pause_ms}')
         if obs['quality'] == 'good' and features.pitch_path and features.energy_path:
             obs.update(pitch_path_st=features.pitch_path, energy_path_db=features.energy_path)
             cues.append('start/mid/end vs utterance median: pitch(st)=' + '/'.join(map(str, features.pitch_path))
                         + ' energy(dB)=' + '/'.join(map(str, features.energy_path)))
-        if features.pause_ms >= 200:
+        if features.pause_ms >= 200 and features.pause_ms != features.onset_pause_ms:
             cues.append(f'internal_pause_ms={features.pause_ms}')
         if features.span_st > 6:
             cues.append('wide_pitch_range')
@@ -272,7 +312,8 @@ class Analysis(Future):
 
 class Analyzer:
     """各処理は最大1件。SERの混雑・遅延・失敗は物理観測を妨げない。"""
-    def __init__(self, recognizer=None):
+    def __init__(self, recognizer=None, *, review=None):
+        self.review = review
         self.available = threading.BoundedSemaphore(1)
         self.ser_available = threading.BoundedSemaphore(1)
         self.recognizer = recognizer or Recognizer()
@@ -281,16 +322,24 @@ class Analyzer:
         """起動処理を待たせずモデルだけを準備する。準備中の入力は物理観測のみ。"""
         return self._start_ser(None)
 
-    def _start_ser(self, data):
+    def _start_ser(self, data, job=None):
         if not self.ser_available.acquire(blocking=False):
             return None
         future = Future()
         start = time.monotonic()
+        review = self.review
 
         def work():
             try:
                 if data is None:
                     candidate, status = '', self.recognizer.prepare()
+                elif review is not None:
+                    candidate, status = self.recognizer.infer(samples(data), review=lambda x, p: review.match(future, x, p))
+                    if (status == 'uncertain' and getattr(self.recognizer, 'pretrained', False)
+                            and job.done() and not job.cancelled() and not hasattr(future, 'uncertain')):
+                        candidate = review.short_reply(future, job.result()[0])
+                        if candidate:
+                            status = 'ready'
                 else:
                     candidate, status = self.recognizer.infer(samples(data))
             except Exception:
@@ -330,7 +379,7 @@ class Analyzer:
             self.available.release()
             return None
         if japanese:
-            job.ser = self._start_ser(data)
+            job.ser = self._start_ser(data, job)
         return job
 
     @staticmethod

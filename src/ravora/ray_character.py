@@ -540,6 +540,16 @@ class CharacterRuntime:
         self.unanswered_openings = 0
         self.counts = {'state_updates': 0, 'memory_references': 0, 'output_format_errors': 0}
 
+    def draft_copy(self):
+        """begin / react / route / plan 用。実際の会話状態や乱数列を進めない。"""
+        from copy import copy
+        with self.lock:
+            clone = copy(self)
+            clone.lock = threading.RLock()
+            for name in ('counts', 'seen', 'seen_set', 'opening_interests'):
+                setattr(clone, name, copy(getattr(self, name)))
+            return clone
+
     def begin(self, event, text, *, initiative=False, viewer=None, opening=None, scoped_history=False):
         with self.lock:
             self.epoch += 1; self.event = event; self.last_activity = self.clock()

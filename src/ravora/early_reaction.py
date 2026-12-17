@@ -29,6 +29,8 @@ class EarlyReactions:
         self.final_done=asyncio.Event()
         self.semantic_ready_at=None
         self.connection=None;self.warm_task=None
+        self.japanese_voice = False
+        self.delivery = {}
         self.wake=asyncio.Event();self.task=asyncio.create_task(self.run())
 
     def warm_final_connection(self):
@@ -46,7 +48,8 @@ class EarlyReactions:
             candidates=self.candidates if self._phase.get()=='final' else []
             if candidates:
                 candidates=self.store.revalidate_episode_candidates(self.semantic_viewer,text,self.s,candidates)
-            value=adapter.classify(text,dialogue=self.dialogue,candidates=candidates,previous_message=self.previous_message)
+            options = {'host_delivery': self._phase.get()} if self.japanese_voice else {}
+            value=adapter.classify(text,dialogue=self.dialogue,candidates=candidates,previous_message=self.previous_message,**options)
             return value,adapter.usage
         return await asyncio.to_thread(call)
 
@@ -169,6 +172,10 @@ class EarlyReactions:
                 break
             if snapshot['phase']=='partial':
                 if self.partial_started or self.sealed:continue
+                if self.japanese_voice:
+                    from ravora.host_delivery import stable_interim
+                    if not stable_interim(snapshot, stability=self.s.early_reaction_stability):
+                        continue
                 if len(snapshot['key'])<4:continue
                 stability=snapshot['stability']
                 now=time.monotonic();delay=None
@@ -199,6 +206,7 @@ class EarlyReactions:
                 value,usage=await self.classify(snapshot['text'])
             received=True
             semantic=value.pop('semantic',None)
+            delivery = value.pop('_host_delivery', None)
             if not self.active or not self.current():
                 self.finish(key,'discarded_after_cancel',value=value,usage=usage)
             elif snapshot['phase']=='partial' and not self.latest['key'].startswith(snapshot['key']):
@@ -209,6 +217,8 @@ class EarlyReactions:
                     self.finish(key,'superseded_or_closed',value=value,usage=usage)
                     return
                 value,update=accepted
+                if self.japanese_voice and delivery is not None:
+                    self.delivery[snapshot['phase']] = delivery
                 if snapshot['phase']=='final' and semantic is not None:
                     self.semantic=semantic
                     self.semantic_ready_at=time.monotonic()
@@ -235,6 +245,7 @@ class EarlyReactions:
 
     def stop(self):
         self.active=False;self.wake.set()
+        self.delivery.clear()
         if self.connection:self.connection.close()
         for child in self.children:
             if not child.done():child.cancel()

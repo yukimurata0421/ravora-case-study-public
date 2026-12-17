@@ -64,6 +64,21 @@ def host_wave(pcm):
     return pcm_wave(b''.join(f.to_ndarray().tobytes() for f in frames), 16000)
 
 
+def onset_age(detector):
+    """末尾の未処理分と発火に必要な連続音を遡る。先読み用の無音は含めない。"""
+    history = list(detector.history)
+    first = len(history) - detector.voiced
+    # 弱い子音を含む連続した立ち上がりも拾う。単発の打音は辿らない。
+    if first > 0:
+        frames = np.frombuffer(b''.join(history), '<i2').astype(np.float32).reshape(len(history), -1)
+        active = np.sum(frames * frames, axis=1) >= detector.frame_power_threshold * 10**(-.6)
+        while first and active[first-1]:
+            first -= 1
+    if first < 2:  # 再生中の入力抑制などで冒頭が欠けている可能性がある
+        return None
+    return ((len(history) - first) * detector.frame_bytes + len(detector.pending)) / (2 * RATE)
+
+
 class LiveHandsfree:
     def __init__(self, submit, max_seconds, onset_dbfs, silence_ms, *, language='auto'):
         self.submit = submit
@@ -79,6 +94,7 @@ class LiveHandsfree:
         self.cancel = self.worker = self.pending = self.utterance = None
         self.closed = self.processing = False
         self.playback_until = 0
+        self.ray_signal = self.ray_end = self.packet_at = None
         self.listen_during_playback = False
         self.result = ''
         self._listen_cue = ''
@@ -90,6 +106,7 @@ class LiveHandsfree:
     def _arm(self, wait_for_quiet=False):
         self.onset = SpeechOnset(self.onset_dbfs, sample_rate=RATE, wait_for_quiet=wait_for_quiet)
         self.utterance = None
+        self.ray_signal = self.ray_end = self.reply_gap_ms = self.packet_at = None
         self.quiet_bytes = 0
         self.hesitated = False
         self.clean_bytes = 0
@@ -125,15 +142,39 @@ class LiveHandsfree:
                 self._arm()
             self.playback_until = now + .3
 
+    def encoded_ray(self, turn, end):
+        """Keep only a provisional reference while the same microphone session is open."""
+        with self.condition:
+            self.ray_end = None
+            self.ray_signal = (turn, end) if self.cancel and self.utterance is None else None
+
+    def played_ray(self, turn):
+        with self.condition:
+            if self.ray_signal and self.ray_signal[0] == turn:
+                self.ray_end = self.ray_signal[1]
+                self.ray_signal = None
+
     def feed(self, pcm, *, gap=False):
         with self.condition:
-            if self.cancel is None or time.monotonic() < self.playback_until:
+            now = time.monotonic()
+            if self.cancel is None:
                 return
             if gap:
                 self._arm()
+            if now < self.playback_until:
+                return
             if self.utterance is None:
+                # 並べ直されたパケットや入力停止を相手の「間」として解釈しない。
+                if self.packet_at is not None and abs(now - self.packet_at - len(pcm)/(2*RATE)) > .12:
+                    self.ray_signal = self.ray_end = None
+                self.packet_at = now
                 onset = self.onset.feed(pcm)
                 if onset is not None:
+                    if self.ray_end is not None:
+                        age = onset_age(self.onset)
+                        if age is not None and 0 <= (delay := now - age - self.ray_end) <= 4:
+                            self.reply_gap_ms = round(delay * 1000)
+                    self.ray_signal = self.ray_end = None
                     self.utterance = bytearray(onset)
                     self.utterance_language = self.language
                     self.adaptive = self.cohost_endpoint and self.language == 'ja'
@@ -276,7 +317,8 @@ class LiveHandsfree:
         if self.pending is None:
             end = self.speech_end if self.adaptive and not full else None
             candidate = self.candidate if end is not None else None
-            self.pending = (self.cancel, bytes(self.utterance[:self.max_bytes]), self.utterance_language, end, candidate)
+            self.pending = (self.cancel, bytes(self.utterance[:self.max_bytes]), self.utterance_language,
+                            end, candidate, self.reply_gap_ms if not full else None)
             self.condition.notify()
         else:
             self.result = 'HOST_MIC_BUSY'
@@ -298,7 +340,7 @@ class LiveHandsfree:
                     self.preview_request = None
                     self.preview_busy = True
                 else:
-                    cancel, pcm, language, end, candidate = self.pending
+                    cancel, pcm, language, end, candidate, reply_gap_ms = self.pending
                     self.pending = None
                     self.processing = True
             if preview:
@@ -316,6 +358,8 @@ class LiveHandsfree:
                 continue
             try:
                 options = {'speech_end': end} if end is not None else {}
+                if reply_gap_ms is not None:
+                    options['reply_gap_ms'] = reply_gap_ms
                 if candidate and candidate.result:
                     options['preview'] = candidate
                 self.submit(uuid.uuid4().hex, host_wave(pcm), already_aired=True, cancel=cancel, language=language, **options)

@@ -1,27 +1,27 @@
 {
-  "status": "PASS_HOST_VOICE_AND_PERFORMANCE",
-  "validated_at_jst": "2026-12-17T08:44:26+09:00",
+  "status": "PASS_JAPANESE_VOICE_DRAFTS",
+  "validated_at_jst": "2026-12-18T08:31:46+09:00",
   "scope": "Local installed package and public source tools. Synthetic audio, scripted replies and silence. No inference requests or live microphone. These checks do not establish speech accuracy, delivery quality or a response-time guarantee.",
   "checks": {
     "python_version": "3.14.4",
     "installed_with_media": {
-      "discovered": 1366,
-      "passed": 1364,
+      "discovered": 1421,
+      "passed": 1419,
       "skipped": 2,
       "errors": 0,
       "failures": 0
     },
     "installed_without_media": {
-      "discovered": 1188,
-      "passed": 1001,
-      "skipped": 187,
+      "discovered": 1243,
+      "passed": 1049,
+      "skipped": 194,
       "errors": 0,
       "failures": 0
     },
-    "host_and_profile_subset": {
-      "discovered": 99,
-      "passed": 99,
-      "skipped": 0,
+    "voice_and_persona_subset": {
+      "discovered": 156,
+      "passed": 155,
+      "skipped": 1,
       "errors": 0,
       "failures": 0
     },
@@ -32,21 +32,19 @@
       "early-reaction",
       "relationships",
       "character-interview",
-      "media-timing",
-      "ravora-desk-preview",
-      "record_cohost --list"
+      "media-timing"
     ],
     "rehearsal": [
-      "explicit file selection and SHA-256 verification",
-      "target phrase excluded from voice examples",
-      "silence in A and F with stubbed warm-up",
-      "whole-reply validation and playout acknowledgement",
-      "vetoes override acting cues"
+      "speaker attribution",
+      "input corrections and cancellation",
+      "playback acknowledgement",
+      "uncertain delivery",
+      "facial continuity during a silent beat",
+      "grounding and persona consistency"
     ],
-    "avatar_bundle_rebuilt_and_compared": true,
     "publication": {
-      "files": 558,
-      "hashes": 556,
+      "files": 565,
+      "hashes": 563,
       "unexpected_files": 0,
       "private_defaults": 0,
       "broken_local_links": 0,
@@ -57,5 +55,5 @@
   "new_inference_api_calls": 0,
   "started_broadcast": false,
   "production_deployment": false,
-  "previous_validation": "publication/history/2026-12-16-cohost-validation.json"
+  "previous_validation": "publication/history/2026-12-17-cohost-validation.json"
 }

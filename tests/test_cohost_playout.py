@@ -56,7 +56,7 @@ class CohostPlayout(unittest.TestCase):
         self.requests.append(fields)
         if 'intent' in fields:
             data = dict(s=self.answer, l='ja', c=.99, e='neutral', m='none', intent=self.intent, tone=self.style,
-                        attitude='neutral', feeling='neutral', goal='answer')
+                        attitude='neutral', feeling=getattr(self, 'feeling', 'neutral'), goal='answer')
         else:
             data = dict(pace='none', input_language='ja', language_confidence=.99,
                         public_output=dict(speech=self.answer, expression='neutral', motion='none'))
@@ -81,9 +81,15 @@ class CohostPlayout(unittest.TestCase):
             status = studio_text.submit(app, uuid4().hex, question)['status']
         self.assertEqual(status, 'queued')
         limit = time.monotonic() + 12
+        self.paused_faces = []
         heard = False
         while time.monotonic() < limit:
+            previous = app.latency.get('reversal_wait_frames', 0)
             stage, pcm = app.next_frame()
+            if app.latency.get('reversal_wait_frames', 0) > previous:
+                self.assertFalse(any(pcm))
+                self.assertFalse(stage.speaker)
+                self.paused_faces.append(getattr(stage.emotion, 'preset', None))
             heard |= stage.speaker == 'Ray' and any(pcm)
             app.encoded(stage)
             # Freeze the test clock after the first audible frame so synthesis
@@ -106,8 +112,11 @@ class CohostPlayout(unittest.TestCase):
         return row[1], row[4]
 
     def test_timing_question_waits_only_after_the_spoken_lead(self):
+        self.feeling = 'joy'
         result, isolated = self.play('反応速度、もう一回測っていい？', 'もちろん。……今度は、そっちの反応を測るね')
         self.assertEqual(self.queries, ['もちろん。', '今度は、そっちの反応を測るね'])
+        self.assertTrue(self.paused_faces)
+        self.assertEqual(set(self.paused_faces), {'smile'})
         self.assertIn('……今度は', result)
         self.assertEqual(isolated, 1)
         self.assertEqual(self.app.latency['reversal_wait_frames'] * SAMPLES

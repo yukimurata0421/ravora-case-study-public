@@ -31,7 +31,7 @@ function spritePatch(bitmap, offset, regions, blink, speaking) {
   return patch;
 }
 
-export async function startAvatar(canvas, reaction, hasArtwork, {programClock=false}={}) {
+export async function startAvatar(canvas, reaction, hasArtwork, {programClock=false,anticipating=()=>false}={}) {
   const stage=canvas.parentElement, g=canvas.getContext('2d');
   if (!g) throw new Error('CANVAS_2D_UNAVAILABLE');
   const asset=hasArtwork?await (await fetch('/demo-avatar')).json():null;
@@ -45,7 +45,7 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
   const patches=new Map(), spriteActing=createExpressionMotion(.22,names,null,false);
   const plan=buildPresenceTimeline([],180,20261116), glance=createIdleGlance(20261116);
   let surface, acting, mouth, clock, origin, last=-Infinity, weight=0;
-  let gesture='none',gestureAt=0;
+  let gesture='none',gestureAt=0,attentionAt=-Infinity;
   const idle={open:0,width:1,shape:'closed',db:-100,vowels:null};
   stage.dataset.renderer='sprites';
   function draw(now, programElapsed=null){
@@ -56,8 +56,17 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
     const dt=Math.min(.1,(now-last)/1000);last=now;
     const t=now/1000, elapsed=programClock?programElapsed:(clock?clock.currentTime-origin:null);
     const playing=elapsed!==null&&elapsed>=0&&Boolean(mouth);
+    // 先行表情の絵に含まれる口も隠す。再生開始前は口形を閉じたままにする。
+    const holdMouth=!playing&&anticipating();
     const lip=playing?mouth.sample(elapsed):{...idle};
     const movement=samplePresence(t%180,plan,.75,Math.max(0,Math.min(1,(lip.db+40)/25)));
+    const age=now-attentionAt;
+    const listening=!playing&&age>=0&&age<700;
+    const attention=listening?Math.min(1,age/100,(700-age)/300):0;
+    const lift=listening&&age<400?Math.sin(Math.PI*age/400):0;
+    movement.gazeX*=1-attention;
+    movement.gazeY*=1-attention;
+    movement.headY-=1.6*lift;
     const gesturePhase=(now-gestureAt)/900;
     if(gesturePhase>=0&&gesturePhase<1){
       const amount=Math.sin(Math.PI*gesturePhase);
@@ -67,11 +76,12 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
     lip.blink=movement.blink;
     if(surface){
       const emotion=acting.sample(t,expressionName(reaction()),.65);
-      const face=composeExpression(lip,emotion,playing);
+      const face=composeExpression(lip,emotion,playing,holdMouth);
       const target=playing?speechEnvelope(mouth.span(elapsed),elapsed):0;
       weight=Math.max(weight-dt/.4,Math.min(weight+dt/.12,target));
-      face.expression.restPose=face.expression.mouthArt=1-weight;
-      movement.idleGlance=glance(t,!playing);
+      face.expression.restPose=face.expression.mouthArt=holdMouth?0:1-weight;
+      movement.idleGlance=glance(t,!playing&&!listening);
+      face.expression.browRaise=Math.min(1,(face.expression.browRaise||0)+.2*lift);
       surface.render(face.open,face.blink,face.width,face.expression,presenceForSurface(movement,face.expression.tilt),face.vowels);
     }else if(!images){
       // A synthetic face makes the playback clock visible without redistributing avatar artwork.
@@ -97,14 +107,15 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
       const bitmap=images[talk?(blink?'talking_blink':'talking'):(blink?'blink':'idle')];
       g.clearRect(0,0,canvas.width,canvas.height);
       const h=canvas.height,w=h*bitmap.width/bitmap.height;
-      const x=(canvas.width-w)/2+movement.bodyX,y=movement.breath,scale=h/bitmap.height;
+      const x=(canvas.width-w)/2+movement.bodyX,y=movement.breath-2*lift,scale=h/bitmap.height;
       g.drawImage(bitmap,x,y,w,h);
       const emotion=spriteActing.sample(t,expressionName(reaction()),1);
       for(const name of names){
         const amount=emotion['art_'+name];
         if(amount<=0)continue;
-        const key=name+'-'+blink+'-'+playing, offset=asset.expressions[name].offset;
-        if(!patches.has(key))patches.set(key,spritePatch(images['expr_'+name],offset,asset.regions,blink,playing));
+        const maskMouth=playing||holdMouth;
+        const key=name+'-'+blink+'-'+maskMouth, offset=asset.expressions[name].offset;
+        if(!patches.has(key))patches.set(key,spritePatch(images['expr_'+name],offset,asset.regions,blink,maskMouth));
         const patch=patches.get(key);
         if(patch){
           g.globalAlpha=amount;
@@ -142,11 +153,13 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
   }
   return {
     frame(seconds, elapsed){draw(seconds*1000, elapsed);return surface?.canvas||canvas;},
-    reset(){mouth=createPcmMouth(24000);clock=null;gesture='none';},
+    reset(){mouth=createPcmMouth(24000);clock=null;gesture='none';attentionAt=-Infinity;},
+    attend(now=performance.now()){if(!clock)attentionAt=now;},
+    relax(){gesture='none';attentionAt=-Infinity;},
     motion(name,now=performance.now()){if(['none','look_away','nod'].includes(name)){gesture=name;gestureAt=now;}},
     pcm(samples){mouth?.push(samples);},
     start(context,frame){clock=context;origin=frame/context.sampleRate;},
     finish(){mouth?.finish();},
-    stop(){clock=null;mouth=null;gesture='none';}
+    stop(){clock=null;mouth=null;gesture='none';attentionAt=-Infinity;}
   };
 }

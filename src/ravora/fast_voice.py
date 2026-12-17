@@ -18,12 +18,15 @@ from ravora.dell_microphone import open_microphone
 from ravora.input_records import InputRecords
 from ravora.edge_grpc import EdgeClients,EdgeError,pcm_wave
 from ravora.early_reaction import EarlyReactions
+from ravora.host_pipeline import VoiceLead, asks_for_reply
+from ravora.developer_identity import viewer_key
 from ravora.memory_worker import MemoryWorker
 from ravora.relationships import viewer_details_supplied
 from ravora.persona import storage_direction
 from ravora.persona import (AVATAR_NAME, DEVELOPER_SPEAKER, JAPANESE_QUESTION_WINDOW, asked_listener_in_japanese,
                            conversation_prompt, japanese_question_direction, listener_instruction)
 from ravora.providers import ProviderError
+from ravora.conversation_grounding import current_evidence, dialogue_evidence, followup_subject, opening_evidence
 from ravora.safety import TurnFence
 from ravora.settings import CONVERSATION_LANGUAGES, streaming_voice
 from ravora.semantic_memory import load_speech_background
@@ -41,16 +44,56 @@ def error_code(exc):
         'CancelledError':'TURN_CANCELLED'}.get(type(exc).__name__,'VOICE_PIPELINE_FAILED')
 
 
+_INVITE = re.compile(r'(?:ください|くれる|もらえる|お願い|聞かせて|教えて|どう思う|どうかな|'
+                     r'できますか|てほしい|て欲しい|どうですか|どうする|いいですか)(?:よ|ね|かな)?[。！!？?]?$')
+_THINKING = re.compile(r'(?:っけ|だろう|かな|よね|というか|待って(?:よ|ね)?|なくてもいい)[。？?…]*$')
+_CONTINUING = re.compile(r'(?:えー*っ?と|あの[ーね]?|うーん|その|つまり|けど|だけど|'
+                         r'途中|から|ので|とか|例えば|それで|待って(?:ね|よ)?|[をがはもとに、,])[。！!…]*$')
+
+
 class SpeechEndpoint:
     """Per-input speech activity, measured on the captured 16 kHz audio timeline."""
 
-    def __init__(self, silence_ms, *, local_onset=False):
+    def __init__(self, silence_ms, *, local_onset=False, japanese=False, adaptive=False):
         self.silence_ms = silence_ms
         self.local_onset = local_onset
         self.event_ms = -1
         self.speech_ended = False
         self.last_loud_ms = 0 if local_onset else None
         self.has_text = False
+        self.japanese = japanese
+        self.adaptive = adaptive
+        self.changed_at = None
+        self.interim = ''
+        self.stable = False
+        self.heard_until = -1
+        self.last_end = ''
+        self.repeated_end = False
+
+    def transcript(self, message, end_ms):
+        text = message.get('text', '').strip()
+        if not text:
+            return
+        self.has_text = True
+        if self.interim != text:
+            self.changed_at = end_ms
+        self.interim = text
+        self.heard_until = end_ms
+        ending = text.rstrip('。！!？?')[-6:]
+        self.repeated_end = len(ending) >= 4 and self.last_end == ending
+        self.last_end = ending
+        self.stable = message.get('segment_final') is True or (message.get('stability') or 0) >= .8
+
+    def observe_samples(self, end_ms, samples, power):
+        if not self.japanese:
+            self.observe_pcm(end_ms, power, len(samples))
+            return
+        # Preserve a quiet tail inside a 100 ms network packet. A later voiced
+        # window always vetoes an earlier END, even inside the same packet.
+        for pos in range(0, len(samples), 160):
+            block = samples[pos:pos+160]
+            stop = end_ms - (len(samples)-pos-len(block))/16
+            self.observe_pcm(stop, sum(x*x for x in block), len(block))
 
     def activity(self, event):
         offset = event['offset_ms']
@@ -74,6 +117,50 @@ class SpeechEndpoint:
             reason = 'transcript_silence' if self.has_text else 'onset_silence'
         else:
             return None
+        if self.japanese and self.has_text:
+            tail = self.interim.rstrip('。').rsplit('。', 1)[-1]
+            thinking = _THINKING.search(tail)
+            incomplete = _CONTINUING.search(tail)
+            voiced_until = self.last_loud_ms or 0
+            fresh = self.heard_until >= voiced_until - 100
+            long_turn = voiced_until >= 8000 or len(self.interim) >= 40
+            setup = incomplete and (voiced_until >= 800 or re.search(r'えっと|うーん|待って|あのー', tail))
+            explicit = _INVITE.search(tail)
+            question = re.search(r'(?:ですか|ますか|[てで]るの)[？?]$', tail)
+            if self.adaptive and voiced_until > 0:
+                # 発話権を渡す前に、言い直しの余地を残す。仮案の準備は別に進める。
+                quiet = end_ms - voiced_until
+                if quiet < 850:
+                    return None
+                settled = self.changed_at is not None and end_ms-self.changed_at >= 180
+                current = self.heard_until >= voiced_until and (self.stable or self.changed_at >= voiced_until)
+                # 完結した依頼の直後に弱い語末が残る場合も、クラウドの終了を照合する。
+                if fresh and self.speech_ended and self.event_ms >= voiced_until and self.stable:
+                    current = True
+                if (settled and current and not (thinking or incomplete) and len(tail) >= 4
+                        and (explicit or question or asks_for_reply(tail)
+                             or re.search(r'(?:お願いし(?:ます|たい)|[てで]よ)[。？！!?]?$', tail))):
+                    if self.speech_ended and self.event_ms >= voiced_until:
+                        return 'speech_activity_end'
+                    return 'request_silence'
+                # STTの古い末尾を再発声後の終話に流用しない。
+                if self.heard_until < voiced_until:
+                    pause = max(pause, 1600)
+                if long_turn or thinking or setup:
+                    # 発話の初めに待つよう言って考え込んだ場合も、途中の間を保つ。
+                    waiting = thinking and re.search(r'待って|えー*っ?と|うーん', self.interim[-40:])
+                    pause = max(pause, 3000 if long_turn or waiting or voiced_until >= 3000 else 1600)
+            elif (fresh and len(tail) >= 4 and not (incomplete or thinking)
+                    and (self.stable or (self.speech_ended and self.repeated_end))
+                    and (explicit or question) and (self.speech_ended or self.event_ms < 0)):
+                # Cloud END can include its own hangover. Count the already
+                # observed quiet frames once, never before the latest local voice.
+                if self.last_loud_ms and end_ms - self.last_loud_ms >= (360 if explicit else 500):
+                    return reason
+            elif long_turn or (fresh and (thinking or setup)):
+                # A long explanation may contain full sentences and several
+                # seconds of thinking. Do not take a VAD break as a handover.
+                pause = max(pause, 3000 if long_turn or voiced_until >= 3000 else 1600)
         if end_ms - max(self.event_ms, self.last_loud_ms or 0) >= pause:
             return reason
         return None
@@ -89,8 +176,10 @@ class SpeechOnset:
         self.pending = bytearray()
         self.voiced = 0
         self.quiet_needed = 10 if wait_for_quiet else 0
+        self.texture = deque(maxlen=4)
+        self.texture_threshold = samples * (32768 * 10 ** ((threshold_dbfs-7)/20))**2
 
-    def feed(self, data):
+    def feed(self, data, *, visual=False):
         self.pending.extend(data)
         while len(self.pending) >= self.frame_bytes:
             frame = bytes(self.pending[:self.frame_bytes])
@@ -100,6 +189,9 @@ class SpeechOnset:
             if __import__('sys').byteorder != 'little':
                 samples.byteswap()
             loud = sum(x*x for x in samples) >= self.frame_power_threshold
+            if visual:
+                # 起動直後の低域の衝撃だけで顔が反応しないよう、4窓中2窓で差分の強さも確認。
+                self.texture.append(sum((b-a)**2 for a,b in zip(samples,samples[1:])) >= self.texture_threshold)
             if self.quiet_needed:
                 # If STT rejected a still-open utterance, do not submit its tail as a new one.
                 self.quiet_needed = 10 if loud else self.quiet_needed - 1
@@ -107,7 +199,7 @@ class SpeechOnset:
                     self.history.clear()
                 continue
             self.voiced = self.voiced + 1 if loud else 0
-            if self.voiced >= 4:
+            if self.voiced >= 4 and (not visual or sum(self.texture)>=2):
                 return b''.join(self.history) + bytes(self.pending)
         return None
 
@@ -197,7 +289,9 @@ class FastVoiceSession:
         self.end_reason = None
         self.end_mode = end_mode
         handsfree = end_mode == 'handsfree'
-        self.endpoint = SpeechEndpoint(self.end_silence_ms, local_onset=handsfree) if end_mode != 'manual' else None
+        self.endpoint = SpeechEndpoint(self.end_silence_ms, local_onset=handsfree,
+                                       japanese=language == 'ja-JP',
+                                       adaptive=self.s.voice_speculative) if end_mode != 'manual' else None
         self.onset = SpeechOnset(self.s.handsfree_onset_dbfs, wait_for_quiet=self.wait_for_quiet) if handsfree else None
         self.wait_for_quiet = False
         self.input_language = self.conversation_language = language
@@ -251,7 +345,7 @@ class FastVoiceSession:
                         buffered = self.onset.feed(await asyncio.wait_for(stream.readexactly(640), 2))
                     first = buffered
                     self.onset = None
-                await self.start_stt(key, input_id, language)
+                await self.start_stt(key, input_id, language, initial=first)
                 if not self.input_current(key):
                     return
                 self.capture_pending.extend(first)
@@ -291,8 +385,17 @@ class FastVoiceSession:
         finally:
             self.capture_pending.clear()
 
-    async def start_stt(self, key, input_id, language):
+    async def start_stt(self, key, input_id, language, initial=b''):
         self.phase = 'listening'
+        self.reflex=SpeechOnset(self.s.handsfree_onset_dbfs) if language=='ja-JP' else None
+        if initial and self.reflex and self.reflex.feed(initial,visual=True) is not None:
+            # SpeechOnset.feed の連続4フレーム検出直後。RPC・台帳準備を待たせない。
+            self.reflex=None
+            await self.send({'kind':'listen_onset','input_id':input_id})
+            if not self.input_current(key):return
+        elif initial and self.reflex:
+            # 同じ先頭サンプルを STT 送信キューで二重に数えない。
+            self.reflex=SpeechOnset(self.s.handsfree_onset_dbfs)
         # Reserve the maximum duration before an open-ended microphone RPC.
         # Actual transmitted duration is separately retained in diagnostics, never refunded.
         self.records.prepare_audio(key,SimpleNamespace(duration=self.s.stt_max_seconds),self.s,'cloud_speech_grpc',self.s.voice_stt_model)
@@ -301,6 +404,7 @@ class FastVoiceSession:
         if self.mock:self.records.state(key,'simulated')
         if self.s.early_reaction_enabled:
             self.early=self.make_reactions(key,input_id)
+            self.early.japanese_voice = language == 'ja-JP' and not self.mock
             self.early.warm_final_connection()
         self.task=asyncio.create_task(self.audio_run(key,language))
         await self.send({'kind':'listening','input_id':input_id})
@@ -324,7 +428,7 @@ class FastVoiceSession:
             if data is None:
                 return
             self.onset = None
-            await self.start_stt(self.key, input_id, self.input_language)
+            await self.start_stt(self.key, input_id, self.input_language, initial=data)
             if self.phase != 'listening':
                 return
             while len(data) > 3200:
@@ -347,7 +451,7 @@ class FastVoiceSession:
         if __import__('sys').byteorder!='little':samples.byteswap()
         power=sum(x*x for x in samples)
         self.power+=power;self.audio_size+=len(data);self.hash.update(data)
-        if self.endpoint:self.endpoint.observe_pcm(self.audio_size/32,power,len(samples))
+        if self.endpoint:self.endpoint.observe_samples(self.audio_size/32,samples,power)
         try:self.queue.put_nowait(data)
         except asyncio.QueueFull:raise EdgeError('INPUT_BACKPRESSURE_LIMIT') from None
         self.evaluate('pcm',data)
@@ -369,13 +473,51 @@ class FastVoiceSession:
         await self.stop_capture()
     async def audio_run(self,key,language):
         begin=time.monotonic();input_id=self.input_id;early=self.early
+        def lookup(text):
+            if not self.s.memory_enabled:
+                return ()
+            owner=viewer_key('developer-mock' if self.mock else 'developer',self.s.developer_id)
+            notes,_=self.store.conversation_memories(owner,text,self.s)
+            return [item['memory_id'] for item in notes]
+        lead=VoiceLead(lookup) if language=='ja-JP' and early else None
+        draft=None
+        if (lead and self.s.voice_speculative and self.s.monthly_reply_llm_usd
+                and not self.mock and self.character and isinstance(self.clients,EdgeClients)
+                and getattr(self.clients.generate,'ray_public_output',False)):
+            from ravora.fast_draft import FastDraft
+            draft=FastDraft(self,key,lead)
+        energy=self.endpoint or SpeechEndpoint(800,japanese=True)
+        sent=0
+        stopped_at=None
+        reflex=self.reflex
+        self.reflex=None
+        def consider(update=False):
+            if not draft or not self.input_current(key) or sent<5000:return
+            after=0 if stopped_at is None else (time.monotonic()-stopped_at)*1000
+            lead.offer(sent,sent-(energy.last_loud_ms or sent)+after,stopped_at is not None,
+                       early.delivery.get('partial'),draft.prepare,update=update)
         billing_usage = {}
         onset_settings = {'handsfree_onset_dbfs':self.s.handsfree_onset_dbfs} if self.end_mode=='handsfree' else {}
         queue=self.queue
         async def frames():
+            nonlocal sent,stopped_at,reflex
             while True:
                 value=await queue.get()
-                if value is None:return
+                if value is None:
+                    stopped_at=time.monotonic()
+                    consider()
+                    return
+                sent+=len(value)/32
+                if reflex and reflex.feed(value,visual=True) is not None:
+                    reflex=None
+                    if self.input_current(key) and not self.audio_end:
+                        await self.send({'kind':'listen_onset','input_id':input_id})
+                if draft:
+                    if not self.endpoint:
+                        samples=array('h')
+                        samples.frombytes(value)
+                        energy.observe_samples(sent,samples,0)
+                    consider()
                 yield value
         async def emit(value):
             if self.input_current(key):
@@ -384,7 +526,10 @@ class FastVoiceSession:
                     if self.endpoint and not self.audio_end:self.endpoint.activity(value)
                     return
                 if value.get('kind')=='stt_partial':
-                    if self.endpoint and value.get('text'):self.endpoint.has_text=True
+                    if lead:
+                        lead.observe(value,sent)
+                        consider(True)
+                    if self.endpoint and not self.audio_end:self.endpoint.transcript(value,self.audio_size/32)
                     if early is not None:early.offer(value)
                 await self.send({**value,'input_id':input_id,'stt_elapsed_ms':(time.monotonic()-begin)*1000})
         try:
@@ -398,7 +543,7 @@ class FastVoiceSession:
             with self.store.connect() as db:db.execute('UPDATE developer_inputs SET payload_sha256=? WHERE id=?',(self.hash.hexdigest(),key))
             if early is not None:early.seal(clean(text,1000))
             if not self.input_current(key):return
-            await self.respond(clean(text,1000),language)
+            await self.respond(clean(text,1000),language,lead=lead,draft=draft)
             early=None  # respond owns final reaction cleanup once it accepts the transcript.
         except BaseException as exc:
             code=error_code(exc)
@@ -422,6 +567,8 @@ class FastVoiceSession:
                 await self.stop_capture();await self.send({'kind':'reaction_reset','input_id':input_id})
                 await self.send({'kind':'error','code':code,'input_id':input_id})
         finally:
+            if lead:await lead.close()
+            if draft:await draft.close()
             if early is not None and not self.input_current(key):await early.close()
     def select_language(self,language):
         if language not in CONVERSATION_LANGUAGES:raise EdgeError('INVALID_INPUT_LANGUAGE')
@@ -444,9 +591,11 @@ class FastVoiceSession:
         with self.store.connect() as db:
             row=db.execute('SELECT t.status,s.is_deleted,s.raw_purged_at FROM conversation_turns t JOIN source_events s ON s.id=t.source_event_id WHERE t.turn_id=?',(turn,)).fetchone()
         return bool(row and row[0] not in ('cancelled','source_removed','source_expired') and row[1]==0 and row[2] is None)
-    async def respond(self,text,language):
+    async def respond(self,text,language,*,lead=None,draft=None):
         key=self.key;input_id=self.input_id;begin=time.monotonic();token=None;tasks=[];stop=asyncio.Event();queue=asyncio.Queue(maxsize=4);errors=[];reply=[];audio=bytearray()
         failure=None
+        host_reply = None
+        adopted = None
         metrics={'profile':'fast_streaming','first_text_ms':None,'first_pcm_ms':None,'characters':0,'pcm_packets':0,'provider_requests':0}
         try:
             comment=Comment('ray-initiative' if self.initiative else 'developer-mock' if self.mock else 'developer',
@@ -476,9 +625,8 @@ class FastVoiceSession:
                 route = self.character.route(self.character_epoch,text,route_history,initiative=self.initiative)
             rag = route.allow_retrieval(metrics, text)
             semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off'
+            candidates = ()
             if semantic_enabled:
-                # Extraction remains asynchronous; this path never blocks speech on a remote job.
-                self.memory.wake()
                 self.early.semantic_viewer=viewer
                 lookup=time.monotonic()
                 candidates=await asyncio.to_thread(self.store.episode_candidates,viewer,text,scope=self.s.mode,
@@ -489,9 +637,7 @@ class FastVoiceSession:
                 self.early.previous_message=self.store.semantic_previous_message(viewer,scope=self.s.mode,turn_id=turn) if candidates else ''
             if not self.initiative:
                 self.early.finalize(text)
-            if rag and not (semantic_enabled or self.memory.live_extraction):
-                ready=await asyncio.to_thread(self.memory.wait_for,viewer,cancel=self.cancelled)
-                if not ready:raise EdgeError('MEMORY_WORKER_NOT_READY')
+            metrics['memory_wait_ms'] = 0.0
             decision_deadline=time.monotonic()+self.s.semantic_wait_ms/1000
             elapsed=lambda:(time.monotonic()-begin)*1000
             async def emit(value):
@@ -512,6 +658,7 @@ class FastVoiceSession:
                     try:await asyncio.wait_for(queue.put(value),.1);return
                     except TimeoutError:pass
             async def generate():
+                nonlocal host_reply,adopted
                 call=None
                 usage={}
                 generation_started=False
@@ -527,6 +674,10 @@ class FastVoiceSession:
                     call=prepare('gemini','stream_generate',self.s.gemini_model)
                     notes,strategy=self.store.conversation_memories(viewer,text,self.s,judgment=semantic_decision) if rag else ([], 'dialogue_gate')
                     notes = self.store.prior_viewer_notes(notes,viewer,self.s.mode,turn)
+                    if lead:
+                        prefetched = lead.candidates(text)
+                        metrics['voice_lead'] = lead.metrics
+                        lead.metrics['revalidated'] = sum(n['memory_id'] in (prefetched or ()) for n in notes)
                     if rag and metrics['knowledge_rag'] != 'explicit_recall' and developer_speaker:
                         notes+=self.store.developer_banter_memory(viewer,self.s)
                     metrics['memory_strategy']=strategy
@@ -540,12 +691,35 @@ class FastVoiceSession:
                             limit=self.s.context_max_items,max_chars=self.s.context_max_chars,turn_id=turn)
                     history,context=load_speech_background(self.s,text,bool(self.early.candidates),semantic_decision,
                         lambda:self.store.history(self.s.mode+':'+viewer,self.s.memory_turns,turn_id=turn),read_context,selected=notes)
+                    ground = dialogue_evidence(text, history) if not self.initiative and self.character else None
+                    opening = (self.store.opening_history(self.character,self.character_epoch,self.s.mode)
+                               if self.followup is None else [])
+                    if not ground and not history and not self.initiative and followup_subject(text) == '':
+                        ground = opening_evidence(opening)
+                    if not ground and self.character and not self.initiative and not notes and not candidates:
+                        ground = current_evidence(text, history)
+                    def grounded_output(output):
+                        if ground:
+                            if ground.mode == 'public_opening':
+                                if opening_evidence(self.store.opening_history(self.character,self.character_epoch,self.s.mode)) != ground:
+                                    raise EdgeError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
+                            elif ground.mode not in ('current_turn', 'unresolved_reference'):
+                                fresh, _ = load_speech_background(self.s,text,bool(self.early.candidates),semantic_decision,
+                                    lambda:self.store.history(self.s.mode+':'+viewer,self.s.memory_turns,turn_id=turn),
+                                    lambda:[],selected=notes)
+                                if dialogue_evidence(text, fresh) != ground:
+                                    raise EdgeError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
+                            wording = ground.check(output.speech, language[:2], text)
+                            if wording != output.speech:
+                                metrics['conversation_grounding_repaired'] = True
+                                return PublicOutput(wording, output.expression, output.motion)
+                        return output
                     own_detail = viewer_details_supplied(history,context,notes)
                     if self.followup is not None:
                         history = self.store.followup_history(self.followup,self.s.mode)
                         context = []
                     else:
-                        history = history + self.store.opening_history(self.character,self.character_epoch,self.s.mode)
+                        history = history + opening
                     self.store.record_context_retrievals(turn,context,call_id=call,prepared=True)
                     metrics['context_tiers']=[e['tier'] for e in context];metrics['context_items']=len(context)
                     lookup=time.monotonic()
@@ -556,6 +730,13 @@ class FastVoiceSession:
                     reaction=(self.early.value or {}).get('reaction') if semantic_decision else None
                     prompt=self.prompts[language]+listener_instruction(strategy,reaction)+storage_direction(text,self.s.memory_ttl_days)
                     if developer_speaker:prompt+=DEVELOPER_SPEAKER
+                    delivery = None
+                    if developer_speaker and self.early.japanese_voice and self.key == key:
+                        from ravora.host_delivery import select
+                        delivery = select(text, self.early.delivery.get('partial'), self.early.delivery.get('final'))
+                        if delivery:
+                            metrics['host_delivery'] = dict(label=delivery.label, partial=delivery.partial,
+                                                           candidate=delivery.candidate, score=delivery.score)
                     character_begin=time.monotonic()
                     character_memories=self.memory.character_memories(viewer,route,text) if self.character else ()
                     hook=await asyncio.to_thread(claim_hook,self.store,self.s.mode,viewer,turn,text,
@@ -563,15 +744,33 @@ class FastVoiceSession:
                     plan=self.character.plan(text,character_memories,background,initiative=self.initiative,epoch=self.character_epoch,
                                              host_speaking=developer_speaker,hook=hook) if self.character else None
                     structured=bool(plan and getattr(self.clients.generate,'ray_public_output',False))
+                    if (structured and developer_speaker and self.early.japanese_voice
+                            and isinstance(self.clients, EdgeClients)):
+                        from ravora.host_reply import HostReply
+                        host_reply = HostReply(delivery, self.s.max_reply_chars, focus=draft is not None, source=text)
+                    elif delivery:
+                        prompt += delivery.instruction()
                     decoder=PublicDecoder(structured=structured,buffer=SentenceBuffer(self.s.sentence_chars),plan=plan,limit=self.s.max_reply_chars) if plan else None
-                    if plan:
+                    if host_reply:
+                        from ravora.ray_character import PUBLIC_PROTOCOL
+                        decoder.expand_wire = host_reply.expand
+                        prompt += plan.instruction() + '\n' + PUBLIC_PROTOCOL + host_reply.instruction()
+                    elif plan:
                         prompt=public_prompt(prompt,plan) if structured else prompt+plan.instruction()
+                    if plan:
                         self.memory.character_referenced(character_memories)
                     if language=='ja-JP' and not self.initiative:
                         prompt+=japanese_question_direction(self.recent_questions, text)
                     metrics['character_prepare_ms']=round((time.monotonic()-character_begin)*1000,3)
                     metrics['llm_generate_start_ms']=round(elapsed(),3)
                     timing_args={}
+                    if host_reply:
+                        timing_args['host_reply'] = True
+                        if host_reply.focus:
+                            timing_args['focus_host_tail'] = True
+                    if ground:
+                        timing_args['grounding'] = ground
+                        metrics['conversation_grounding'] = ground.mode
                     if isinstance(self.clients,EdgeClients):
                         metrics['gemini_stream']={}
                         timing_args['timings']=metrics['gemini_stream']
@@ -583,13 +782,41 @@ class FastVoiceSession:
                             self.store.dispatch_budgeted_reply(call,size,output,attempts,self.s.monthly_reply_llm_usd)
                             metrics['provider_requests']+=1
                         timing_args['before_send']=before_send
-                    generation_started=True
-                    async for delta in self.clients.generate(text,**timing_args,developer_speaker=developer_speaker,model=self.s.gemini_model,prompt=prompt,history=history,memories=notes,context=context,relationship=background,language=language):
+                    pending = lead.take(text,delivery) if lead and host_reply else None
+                    options = dict(prompt=prompt,history=history,grounding=ground)
+                    if (pending and draft and not (notes or context or background or candidates)
+                            and (draft.options is None or draft.options == options)):
+                        if draft.options == options:
+                            draft.audio_allowed.set()
+                        candidate = await pending
+                        if candidate and candidate.options == options:
+                            candidate.audio_allowed.set()
+                            adopted = candidate
+                            self.store.call_state(call,'cancelled_before_send')
+                            call=None
+                    if draft and lead.draft:
+                        lead.metrics['adopted'] = bool(adopted)
+                        if not adopted:
+                            draft.discard()
+                    if adopted:
+                        stream = adopted.replay()
+                    else:
+                        generation_started=True
+                        stream = self.clients.generate(text,**timing_args,developer_speaker=developer_speaker,model=self.s.gemini_model,prompt=prompt,history=history,memories=notes,context=context,relationship=background,language=language)
+                    async for delta in stream:
                         if not self.current(token) or not self.source_current(turn):raise EdgeError('TURN_CANCELLED')
                         if metrics['first_text_ms'] is None:metrics['first_text_ms']=elapsed()
                         if decoder:
                             outputs=decoder.feed(delta)
+                            if host_reply and not adopted and (not ground or ground.mode == 'current_turn'):
+                                preview = host_reply.preview_output(decoder.raw)
+                                if preview and grounded_output(preview) == preview:
+                                    metrics['preview_ready_ms'] = elapsed()
+                                    await put(preview)
+                                elif preview:
+                                    host_reply.preview = None
                             for output in outputs:
+                                output = grounded_output(output)
                                 metrics['characters']+=len(output.speech)
                                 if metrics['characters']>self.s.max_reply_chars:raise EdgeError('REPLY_CHARACTER_LIMIT')
                                 metrics.setdefault('public_output_ready_ms',elapsed())
@@ -602,14 +829,21 @@ class FastVoiceSession:
                             reply.append(delta);await emit({'kind':'text','text':delta});await put(delta)
                     if decoder:
                         for output in decoder.feed('',final=True):
+                            output = grounded_output(output)
                             metrics['characters']+=len(output.speech)
                             if metrics['characters']>self.s.max_reply_chars:raise EdgeError('REPLY_CHARACTER_LIMIT')
                             metrics.setdefault('public_output_ready_ms',elapsed())
                             reply.append((' ' if reply else '')+output.speech)
-                            await emit({'kind':'character_action',**output.action()})
-                            await emit({'kind':'text','text':output.speech});await put(output)
+                            await emit({'kind':'character_action','anticipate':bool(host_reply),**output.action()})
+                            await emit({'kind':'text','text':output.speech})
+                            if not host_reply or not host_reply.preview:
+                                await put(output)
+                            if host_reply:
+                                metrics['host_delivery_selected'] = host_reply.decision
+                                metrics['host_delivery_model'] = host_reply.model_choice
+                                metrics['host_capability_corrected'] = host_reply.corrected
                         metrics['character_state_updates']=self.character.metrics()['state_updates']
-                    self.store.call_state(call,'accepted')
+                    if call:self.store.call_state(call,'accepted')
                 except BaseException as exc:
                     if isinstance(exc,CharacterError):
                         self.character.format_error()
@@ -621,7 +855,8 @@ class FastVoiceSession:
                     if call and generation_started:
                         self.store.call_usage(call,usage if isinstance(self.clients,EdgeClients) else getattr(self.clients,'llm_usage',{}))
                     await put(None)
-            reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars) if not self.mock else None
+            deferred_reserve=bool(lead and lead.draft)
+            reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars) if not self.mock and not deferred_reserve else None
             tasks=[asyncio.create_task(generate())]
             call=None
             first_delta=None
@@ -641,10 +876,20 @@ class FastVoiceSession:
                         # An unadmitted generation cannot dispatch TTS. The wire adapter also waits for text.
                         first_delta=await queue.get()
                         if first_delta is None:raise EdgeError(errors[0] if errors else 'EMPTY_GENERATED_REPLY')
-                    call=prepare('tts','streaming_synthesize',streaming_voice(self.s.voice_tts_voice,language))
-                    tts_options={'language':language} if isinstance(self.clients,EdgeClients) else {}
-                    async with aclosing(self.clients.synthesize_stream(texts(),**tts_options)) as packets:
+                    if adopted:
+                        audio_stream=adopted.audio(first_delta)
+                    else:
+                        if deferred_reserve and not self.mock:
+                            reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars)
+                        call=prepare('tts','streaming_synthesize',streaming_voice(self.s.voice_tts_voice,language))
+                        tts_options={'language':language} if isinstance(self.clients,EdgeClients) else {}
+                        audio_stream=self.clients.synthesize_stream(texts(),**tts_options)
+                    async with aclosing(audio_stream) as packets:
                         async for pcm in packets:
+                            if host_reply and host_reply.preview and not audio:
+                                await tasks[0]
+                                if errors or reply != [host_reply.preview.speech]:
+                                    raise EdgeError(errors[0] if errors else 'PUBLIC_OUTPUT_PREVIEW_MISMATCH')
                             if not self.current(token) or not self.source_current(turn):raise EdgeError('TURN_CANCELLED')
                             if len(pcm)%2 or len(audio)+len(pcm)>30*48000:raise EdgeError('PCM_LIMIT_OR_ALIGNMENT')
                             if metrics['first_pcm_ms'] is None:metrics['first_pcm_ms']=elapsed()
@@ -655,7 +900,7 @@ class FastVoiceSession:
                     await asyncio.gather(*tasks)
                 if errors:raise EdgeError(errors[0])
                 if not audio or not reply:raise EdgeError('EMPTY_GENERATED_REPLY')
-                self.store.call_state(call,'accepted')
+                if call:self.store.call_state(call,'accepted')
                 if reservation:self.store.usage_complete(reservation)
             except BaseException as exc:
                 if call:failed(call,exc)
@@ -680,6 +925,9 @@ class FastVoiceSession:
             metrics.update(jev_requests=self.early.sequence,
                 early_reaction_requests=self.early.phase_requests['partial'],final_reaction_requests=self.early.phase_requests['final'],
                 early_reactions_emitted=self.early.phase_emitted['partial'])
+            if draft:
+                lead.metrics['draft_requests'] = draft.requests
+                metrics['provider_requests'] += draft.requests
             if not self.mock:metrics['provider_requests']+=self.early.sequence
             metrics.update(total_ms=elapsed(),pcm_frames=self.expected_frames)
             if self.character:

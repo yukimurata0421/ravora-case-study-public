@@ -11,6 +11,9 @@ ROOT = Path.cwd() / 'assets' / 'ser'
 ENCODER_SHA = '1510041dce24a2e9e84ec546807ac408ae496da6d1ed41bc3ccba649623f8e19'
 HEAD_SHA = '57fa6a8b4ca60fb92c75fbb930e9010c10bd5369bd3de873b7f07d6455a247a3'
 TINY_HEAD_SHA = '952a75f0ede6afeb44b9ab8b5d3612255d58e468bd40a957cb897f03c399a93a'
+ONSET_HEAD_SHA = 'b8812ff1f4fc590a5be7dd1a4745cef1139066521f3bf47c153db7cfc5a2c613'
+PRETRAINED_HEAD_SHA = 'c4da51ff0b666621aa11deea7415683af185af37201f5e9514a1d4330cb19527'
+PRETRAINED_MINIMUM = .86
 TINY_FILES = {
     'model.bin': (75538270, 'dcb76c6586fc06cbdac6dd21f14cfd129cc4cdd9dce19bf4ffa62e59cbe6e6d1'),
     'config.json': (2249, 'a73a28cdfe1c43ccc7202fa333d1f89c202477271407ae9a7f19afa52039cac8'),
@@ -80,7 +83,7 @@ class TinyEncoder:
         self.model = ctranslate2.models.Whisper('local', files=files, device='cpu', compute_type='int8',
                                                 intra_threads=1, inter_threads=1)
 
-    def features(self, pcm):
+    def features(self, pcm, *, onset=False):
         import ctranslate2
         if pcm.ndim != 1 or len(pcm) < .6 * RATE or not np.isfinite(pcm).all():
             raise ValueError('INVALID_SER_AUDIO')
@@ -92,11 +95,31 @@ class TinyEncoder:
         frames = np.asarray(self.model.encode(ctranslate2.StorageView.from_array(mel)))[0]
         if frames.ndim != 2 or frames.shape[1] != 384 or len(frames) < 2 or not np.isfinite(frames).all():
             raise ValueError('INVALID_SER_OUTPUT')
-        return np.concatenate((frames.mean(0), frames.std(0), np.diff(frames, axis=0).std(0)))
+        parts = [frames.mean(0), frames.std(0), np.diff(frames, axis=0).std(0)]
+        if onset:
+            # 同じ推論の20ms刻みの出力を再利用。無音の長さは表出分類に使わない。
+            parts.append(opening_spread(pcm, frames))
+        return np.concatenate(parts)
+
+
+def opening_spread(pcm, frames):
+    """冒頭の持続音から400ms。単発の打音では窓を開始しない。"""
+    blocks = pcm[:len(pcm)//320*320].reshape(-1, 320)
+    rms = np.sqrt(np.mean(blocks*blocks, axis=1))
+    active = rms >= max(.002, .12*np.quantile(rms, .95))
+    core = np.flatnonzero(np.convolve(active.astype(int), np.ones(5), mode='valid') >= 3)
+    offset = int(core[0]) if len(core) else 0
+    initial = frames[offset:offset+20]
+    if len(initial) < 6:
+        initial = frames[:20]
+    return initial.std(0)
 
 
 def tiny_vector(features):
-    return np.concatenate([unit(part) for part in np.split(features, 3, axis=-1)], axis=-1)
+    parts = [unit(part) for part in np.split(features[..., :1152], 3, axis=-1)]
+    if features.shape[-1] == 1536:
+        parts.append(.25 * unit(features[..., 1152:]))
+    return np.concatenate(parts, axis=-1)
 
 
 @dataclass(frozen=True, repr=False)
@@ -105,19 +128,26 @@ class Head:
     bias: np.ndarray
     centers: np.ndarray
     temperature: float
+    minimum: float = .80
 
     @classmethod
-    def load(cls, path, *, tiny=False):
+    def load(cls, path, *, tiny=False, onset=False, pretrained=False):
         if path.stat().st_size > 120_000:
             raise ValueError('INVALID_SER_HEAD')
         raw = path.read_bytes()
-        if sha256(raw).hexdigest() != (TINY_HEAD_SHA if tiny else HEAD_SHA):
+        if pretrained:
+            expected, minimum = PRETRAINED_HEAD_SHA, PRETRAINED_MINIMUM
+        elif onset:
+            expected, minimum = ONSET_HEAD_SHA, .825
+        else:
+            expected, minimum = (TINY_HEAD_SHA if tiny else HEAD_SHA), .80
+        if sha256(raw).hexdigest() != expected:
             raise ValueError('INVALID_SER_HEAD')
         with np.load(io.BytesIO(raw), allow_pickle=False) as data:
-            scale = 10. if tiny else float(data['temperature'])
-            return cls(data['beta'], data['bias'], data['centers'], scale)
+            scale = 10. if tiny or onset or pretrained else float(data['temperature'])
+            return cls(data['beta'], data['bias'], data['centers'], scale, minimum)
 
-    def predict(self, x, speech=None):
+    def predict(self, x, speech=None, *, review=None):
         # read は読み上げ用の棄却クラス。学習範囲外や曖昧な表出は「平静」にもしない。
         if speech is not None and not speech >= .4:
             return ''
@@ -127,7 +157,11 @@ class Head:
         logits = (x @ self.beta + self.bias) * self.temperature
         weights = np.exp(logits - logits.max())
         index = int(logits.argmax())
-        if index == len(CLASSES)-1 or not weights[index] >= .80 * weights.sum():
+        if index == len(CLASSES)-1:
+            return ''
+        if not weights[index] >= self.minimum * weights.sum():
+            if review is not None:
+                return review(unit(x), weights / weights.sum())
             return ''
         return CLASSES[index]
 
@@ -137,17 +171,22 @@ class Recognizer:
     def __init__(self, root=ROOT):
         self.root = root
         self.session = self.head = None
-        self.tiny = False
+        self.tiny = self.onset = False
+        self.pretrained = False
         self.status = 'cold'
 
     def prepare(self):
         if self.status == 'cold':
             try:
-                self.tiny = (self.root / 'ja-v2.npz').is_file()
+                version = next((v for v in (4, 3, 2) if (self.root / f'ja-v{v}.npz').is_file()), 1)
+                self.onset = version >= 3
+                self.pretrained = version == 4
+                self.tiny = version >= 2
                 if self.tiny:
-                    self.head = Head.load(self.root / 'ja-v2.npz', tiny=True)
+                    path = self.root / f'ja-v{version}.npz'
+                    self.head = Head.load(path, tiny=True, onset=self.onset, pretrained=version == 4)
                     self.session = TinyEncoder(self.root / 'tiny')
-                    self.session.features(np.zeros(RATE, dtype=np.float32))
+                    self.session.features(np.zeros(RATE, dtype=np.float32), onset=self.onset)
                 else:
                     self.head = Head.load(self.root / 'ja-v1.npz')
                     self.session = encoder(self.root / 'yamnet.onnx')
@@ -159,7 +198,7 @@ class Recognizer:
                 self.status = 'ready'
         return self.status
 
-    def infer(self, pcm):
+    def infer(self, pcm, *, review=None):
         self.prepare()
         if self.status != 'ready':
             return '', self.status
@@ -167,7 +206,8 @@ class Recognizer:
             if self.tiny:
                 if len(pcm) < .65 * RATE or np.max(np.abs(pcm), initial=0.) < .004:
                     return '', 'uncertain'
-                candidate = self.head.predict(tiny_vector(self.session.features(pcm)))
+                x = tiny_vector(self.session.features(pcm, onset=self.onset))
+                candidate = self.head.predict(x, review=review) if self.pretrained and review else self.head.predict(x)
             else:
                 mean, spread, peaks = encode(self.session, pcm)
                 candidate = self.head.predict(vector(mean, spread, peaks), peaks[0])

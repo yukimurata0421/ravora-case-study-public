@@ -4,11 +4,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from ravora.cohost import Cohost
 
 try:
+    import av
     import numpy as np
     from ravora import host_acoustics as audio, host_ser as ser
     from ravora.edge_grpc import pcm_wave
@@ -18,6 +19,83 @@ except ModuleNotFoundError:
 
 @unittest.skipIf(np is None, '音声オプションが必要')
 class HostSerTests(unittest.TestCase):
+    def test_pretraining_only_admits_public_training_speakers(self):
+        from scripts import train_cohost_ser as train
+        def source(path):
+            self.assertIn(path.name, ('jvnv.zip', 'dev.tar.gz'))
+            for speaker in (('F1', 'F2', 'M1', 'M2', 'owner') if path.suffix == '.zip' else ('dev', 'test')):
+                yield speaker, 'read', 'clip', b''
+        with patch.object(train, 'recordings', source):
+            speakers = [item[0] for item in train.pretraining_inputs(Path('fixture'))]
+        self.assertEqual(speakers, ['F1', 'F2', 'M1', 'dev'])
+        self.assertEqual(train.prompt_fold('ねえ、レイ。Ａ？'), train.prompt_fold('ねえ レイ A'))
+        with self.assertRaises(ValueError):
+            train.prompt_fold('…')
+
+    def test_pretraining_views_are_reproducible_and_leave_original_intact(self):
+        from scripts import train_cohost_ser as train
+        pcm = audio.samples(self.wav)
+        original = pcm.copy()
+        for speaker, count in [('F1', 3), ('dev', 4)]:
+            views = list(train.pretraining_views(speaker, 'voice.wav', pcm))
+            self.assertEqual(len(views), count)
+            np.testing.assert_array_equal(original, pcm)
+            np.testing.assert_array_equal(views[-1], train.turn_variant('voice.wav', pcm))
+            self.assertGreater(len(views[-1]), .6*16000)
+            self.assertLessEqual(float(np.max(np.abs(views[-1]))), 1.)
+
+    def test_pretrained_head_precedes_previous_versions_and_has_its_own_cutoff(self):
+        import hashlib
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            x = ser.tiny_vector(np.ones(1536, dtype='f'))
+            path = root / 'ja-v4.npz'
+            np.savez(path, beta=np.zeros((1536, 7), dtype='f'),
+                     bias=np.eye(7)[0]*np.log(6*.84/.16)/10,
+                     centers=np.tile(ser.unit(x[:1152]), (6, 1)))
+            (root / 'ja-v3.npz').write_bytes(b'older')
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            with patch.object(ser, 'PRETRAINED_HEAD_SHA', digest), patch.object(ser, 'TinyEncoder'):
+                worker = ser.Recognizer(root)
+                self.assertEqual(worker.prepare(), 'ready')
+                self.assertTrue(worker.onset)
+                self.assertFalse(worker.head.predict(x))
+                self.assertEqual(replace(worker.head, minimum=.825).predict(x), 'anger')
+                path.write_bytes(b'invalid')
+                with patch.object(ser, 'ONSET_HEAD_SHA', hashlib.sha256(b'older').hexdigest()):
+                    self.assertEqual(ser.Recognizer(root).prepare(), 'failed')
+
+    def test_opening_does_not_count_padding_or_a_later_pause(self):
+        def tone(hz, amplitude, n):
+            return (amplitude*np.sin(2*np.pi*hz*np.arange(n*320)/16000)).astype('<i2').tobytes()
+        sound = tone(240, 6000, 16) + bytes(320*2*14) + tone(160, 3000, 40)
+        sound += bytes(320*2*24) + tone(160, 3000, 30)
+        for pad in [0, 32000]:
+            f = audio.analyze(pcm_wave(bytes(pad)+sound+bytes(pad), 16000))
+            self.assertEqual((f.onset_pause_ms, f.pause_ms), (280, 480))
+            self.assertAlmostEqual(f.onset_pitch_st, 7, delta=.25)
+            self.assertAlmostEqual(f.onset_energy_db, 6, delta=.25)
+            d = Cohost('F').plan('ねえ、レイ、本当に？', 1, f)
+            self.assertIn('pause_after_opening_ms=280', d.prompt())
+            self.assertNotIn('reply_gap_ms', d.prompt())
+            self.assertFalse(d.delivery_candidate)
+
+    def test_timing_is_scoped_and_never_grants_consent(self):
+        c = Cohost('F')
+        for wait in (400, 700, 600):
+            d = c.plan('なるほどね。', 1, replace(self.base, reply_gap_ms=wait))
+            self.assertNotIn('reply_gap_delta_ms', d.affect)
+        f = replace(self.base, reply_gap_ms=2100)
+        d = c.plan('もういじらないで', 1, f)
+        self.assertEqual(d.affect['reply_gap_delta_ms'], 1500)
+        self.assertTrue(d.blocked)
+        self.assertFalse(d.delivery_candidate)
+        d = c.plan('今日はどう？', 2, f)
+        self.assertNotIn('reply_gap_delta_ms', d.affect)
+        self.assertNotIn('reply_gap_ms', d.affect)
+        self.assertNotIn('reply_gap_ms', Cohost('D').plan('大丈夫？', 1, f).prompt())
+        self.assertNotIn('reply_gap_ms', c.plan('今日はどう？', 2, replace(f, reply_gap_ms=-1)).prompt())
+
     def test_tiny_signal_and_rejection_are_independent_of_the_transcript(self):
         x = ser.tiny_vector(np.ones(1152, dtype=np.float32))
         encoder = Mock()
@@ -36,11 +114,37 @@ class HostSerTests(unittest.TestCase):
     def test_damaged_upgrade_cannot_activate_an_older_head(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
+            (root/'ja-v3.npz').write_bytes(b'broken')
+            self.assertEqual(ser.Recognizer(root).prepare(), 'failed')
+            (root/'ja-v3.npz').unlink()
             (root/'ja-v2.npz').write_bytes(b'broken')
             self.assertEqual(ser.Recognizer(root).prepare(), 'failed')
             (root/'model.bin').write_bytes(b'wrong')
             with self.assertRaisesRegex(ValueError, 'INVALID_TINY_ENCODER'):
                 ser.TinyEncoder(root)
+
+    def test_onset_uses_one_encoding_and_keeps_the_whole_utterance_gate(self):
+        import sys
+        from unittest.mock import patch
+        encoder = object.__new__(ser.TinyEncoder)
+        encoder.model, encoder.mel = Mock(), Mock(return_value=np.zeros((80, 100)))
+        frames = np.random.default_rng(22).normal(size=(50, 384)).astype('f')
+        encoder.model.encode.return_value = frames[None, ...]
+        signal = np.zeros(16000, dtype='f')
+        signal[:320] = .3  # 短い打音
+        signal[3200:] = .1
+        with patch.dict(sys.modules, ctranslate2=Mock()):
+            data = encoder.features(signal, onset=True)
+        self.assertEqual(encoder.model.encode.call_count, 1)
+        np.testing.assert_allclose(data[1152:], frames[8:28].std(0))
+        x = ser.tiny_vector(data)
+        self.assertEqual(x.shape, (1536,))
+        self.assertAlmostEqual(float(np.linalg.norm(x[1152:])), .25, places=5)
+        head = ser.Head(np.zeros((1536, 7)), np.eye(7)[0], ser.unit(x[:1152])[None, :], 10., .825)
+        self.assertEqual(head.predict(x), 'anger')
+        self.assertEqual(head.predict(np.r_[-x[:1152], x[1152:]]), '')
+        ambiguous = replace(head, bias=np.eye(7)[0] * np.log(6*.81/.19)/10)
+        self.assertFalse(ambiguous.predict(x))
 
     def test_tiny_uses_at_most_five_seconds_and_preserves_tail(self):
         import sys
