@@ -242,6 +242,10 @@ def ray_v2_recording(voice, text):
 
 
 def fixed_reply(reason, language, original_voice):
+    from .irodori_speech import IrodoriSpeech
+    if language == 'ja' and isinstance(original_voice, IrodoriSpeech):
+        text = (CLARIFICATIONS if reason in CLARIFICATIONS else FIXED)[reason][language]
+        return text, original_voice.recorded(text)
     if reason in CLARIFICATIONS:
         text = CLARIFICATIONS[reason][language]
         if language != 'ja' or getattr(original_voice, 'voice', None) != 'ja-JP-Aivis-Kanon-Normal':
@@ -279,7 +283,7 @@ def read_recording(original_voice, text, path):
 def prepare_recorded_replies(language, voice):
     """Create missing clips outside playout and replace each complete WAV atomically."""
     if getattr(voice,'ray_v2',False):
-        return  # Keep the v2 voice separate from the shared cache.
+        return  # These clips ship with the release. Never overwrite the shared voice.
     if not getattr(voice, 'local', False) or not re.fullmatch(r'[A-Za-z0-9_-]+', voice.voice):
         return
     kinds = list(FIXED)
@@ -323,7 +327,7 @@ def split_reply_audio(text, output, render):
             with wave.open(str(path)) as wav:
                 n = wav.getnframes()
                 rate = rate or wav.getframerate()
-                if (rate not in (24000,44100) or (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1,2,rate)
+                if (rate not in (24000,44100,48000) or (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) != (1,2,rate)
                         or not n or len(pcm) + 2 * n > 60 * 2 * rate):
                     raise ProviderError('INVALID_TTS_RESULT')
                 data = wav.readframes(n)

@@ -1,0 +1,4 @@
+# Copy this section into your studio configuration to select the room.
+[program_avatar]
+renderer = "ray-v3"
+bundle_sha256 = "9c325054a5d75e3ece8c17dc2cb6b05d52852a69429da97cd96e155ccea91a00"

@@ -15,7 +15,7 @@ from ravora.settings import streaming_voice
 
 class FastDraft:
     """音声は外部送信・再生せず最大30秒までメモリに保持。費用は破棄時も計上。"""
-    def __init__(self, session, key, lead):
+    def __init__(self, session, key, lead, previous=None):
         self.session = session
         self.key = key
         self.lead = lead
@@ -30,6 +30,19 @@ class FastDraft:
         self.valid = False
         self.discarded = False
         self.audio_allowed = asyncio.Event()
+        self.confirmed = asyncio.Event()
+        self.output_checked = asyncio.Event()
+        self.previous = previous
+        self.tts_route = {}
+
+    @property
+    def total_requests(self):
+        return self.requests + (self.previous.total_requests if self.previous else 0)
+
+    def renew(self):
+        """古い案を失効させ、状態を共有しない次の案へ移る。"""
+        self.discard()
+        return FastDraft(self.session, self.key, self.lead, previous=self)
 
     def current(self):
         return not self.discarded and self.session.input_current(self.key) and not self.lead.closed
@@ -38,9 +51,35 @@ class FastDraft:
         token = self.session.token
         return self.current() and (token is None or self.session.source_current(token['turn_id']))
 
+    def prime_local(self, text, source):
+        """終話後、照合済みの入力でローカル合成だけを先行。外部送信は許可しない。"""
+        if self.session.audio_end:
+            self._allow_local(text, source)
+
+    def prime_segment(self, text, split):
+        """手動停止待ち。先に終了した認識区間の全文だけで非公開の合成を許す。"""
+        if (self.settings.voice_cohost_preview and self.session.end_mode == 'manual'
+                and not self.session.audio_end and not split.resumed and not split.decided.is_set()):
+            self._allow_local(text, 'closed_segment')
+
+    def _allow_local(self, text, source):
+        binding = self.lead.binding
+        if (self.audio_allowed.is_set() or not self.current()
+                or not binding or binding[0] != ' '.join(text.split())
+                or self.session.local_speech('ja-JP') is None):
+            return
+        self.lead.metrics['local_overlap'] = source
+        self.audio_allowed.set()
+
+    def authorize(self):
+        self.confirmed.set()
+        self.audio_allowed.set()
+
     def discard(self):
         # 送信済みの要求は受信結果と費用を記録する。破棄後に新規の合成を始めない。
         self.discarded = True
+        self.confirmed.set()
+        self.output_checked.set()
         self.audio_allowed.set()
         self.packets = asyncio.Queue()
 
@@ -61,7 +100,9 @@ class FastDraft:
         if route.dialogue_policy == 'SHIFT_TO_HOOK':
             return
         # 先読みで得た記憶本文やプロフィールは送らない。回想・個別の根拠は本経路のみ。
-        if route.allow_retrieval({}, text) and (self.lead.candidates(text) or route.explicit_recall(text)):
+        if route.allow_retrieval({}, text) and (
+                self.lead.candidates(text) or (route.explicit_recall(text)
+                and (s.s.memory_enabled or route.explicit_recall(text[-100:])))):
             return
         scoped = history[-2*s.s.memory_turns:] if s.s.memory_turns else []
         history, _ = load_speech_background(s.s, text, False, None, lambda: scoped, lambda: [])
@@ -71,8 +112,11 @@ class FastDraft:
         if not ground or ground.mode != 'current_turn':
             return
         plan = character.plan(text, epoch=epoch, host_speaking=True)
-        self.speech = PrivateSpeech(estimate, s.s.max_reply_chars, source=text)
-        prompt = (s.prompts['ja-JP'] + storage_direction(text, s.s.memory_ttl_days) + DEVELOPER_SPEAKER
+        local = s.local_speech('ja-JP')
+        self.speech = PrivateSpeech(estimate, s.s.max_reply_chars, source=text,
+                                    kanon=getattr(local, 'native_acting', False) is True,
+                                    local_preview=local is not None)
+        prompt = (s.reply_prompt('ja-JP', text, spoken=True) + storage_direction(text, s.s.memory_ttl_days) + DEVELOPER_SPEAKER
                   + plan.instruction() + '\n' + PUBLIC_PROTOCOL + self.speech.reply.instruction()
                   + japanese_question_direction(s.recent_questions, text))
         self.options = dict(prompt=prompt, history=history, grounding=ground)
@@ -103,9 +147,12 @@ class FastDraft:
                     raise asyncio.CancelledError
                 self.store.dispatch_budgeted_reply(call, size, output, attempts, s.s.monthly_reply_llm_usd)
                 self.requests += 1
+                if self.lead.delivery:
+                    self.lead.delivery.offer(text)
+            hedge = {'voice_hedge_ms': s.s.voice_hedge_ms} if s.s.voice_hedge_ms != 1300 else {}
             async with aclosing(s.clients.generate(text, **self.options, developer_speaker=True,
                     host_reply=True, focus_host_tail=True, language='ja-JP', model=s.s.gemini_model, usage=usage,
-                    before_send=before_send)) as stream:
+                    before_send=before_send, **hedge)) as stream:
                 async for delta in stream:
                     line = self.speech.feed(delta)
                     if line and not self.voice and self.current() and ground.check(line, 'ja', text) == line:
@@ -114,11 +161,14 @@ class FastDraft:
             self.speech.finish()
             self.store.call_state(call, 'accepted')
             self.valid = True
-            self.lead.metrics['draft_ready_ms'] = round(1000*(time.monotonic()-self.started), 2)
+            self.output_checked.set()
+            if not self.discarded:
+                self.lead.metrics['draft_ready_ms'] = round(1000*(time.monotonic()-self.started), 2)
             return self if self.voice else None
         except CharacterError:
+            if not self.discarded:
+                self.lead.metrics['draft_skipped'] = 'invalid_output'
             self.discard()
-            self.lead.metrics['draft_skipped'] = 'invalid_output'
             self.store.call_state(call, 'failed', code='INVALID_DRAFT_OUTPUT')
             return None
         except BaseException:
@@ -131,39 +181,83 @@ class FastDraft:
             self.store.finish(self.turn, '', 'held', {'profile':'voice_draft','validated':self.valid})
 
     async def _synthesize(self, line):
-        # 一致する最終入力と会話条件を受け取るまで音声サービスは使わない。
+        # ローカルの仮音声は、本経路で照合するまで出力キューから取り出さない。
         await self.audio_allowed.wait()
         if not self.may_dispatch():
             return
         cfg = self.settings
-        reservation = self.store.reserve(len(line), cfg.monthly_tts_chars)
-        call = self.store.prepare_call(self.turn, 'tts', 'streaming_synthesize',
-            {'profile':'voice_draft','characters':len(line)},
-            model=streaming_voice(cfg.voice_tts_voice,'ja-JP'), mode=cfg.mode)
+        local = self.session.local_speech('ja-JP')
+        sample_rate = getattr(local, 'sample_rate', 24000)
+        if not local:
+            await self.confirmed.wait()
+            if not self.may_dispatch():
+                return
+        reservation = call = None
+        def begin(model, *, characters=None):
+            nonlocal reservation, call
+            if characters is not None:
+                reservation = self.store.reserve(characters, cfg.monthly_tts_chars)
+            call = self.store.prepare_call(self.turn, 'tts',
+                'synthesize_parts' if characters is None else 'streaming_synthesize',
+                {'profile':'voice_draft','characters':len(line)},
+                model=model, mode='local' if characters is None else cfg.mode)
+            self.store.call_state(call, 'dispatched', attempted=True)
+            if characters is not None:
+                self.requests += 1
+        async def cloud(source, exc=None):
+            # A failed local preview must not send a partially checked utterance outside.
+            await self.confirmed.wait()
+            await self.output_checked.wait()
+            if not self.valid or not self.may_dispatch():
+                raise asyncio.CancelledError
+            async with aclosing(cloud_stream(source, exc)) as stream:
+                async for packet in stream:
+                    yield packet
+        def cloud_stream(source, exc=None):
+            nonlocal call
+            if exc is not None:
+                from ravora.fast_voice import error_code
+                code = error_code(exc)
+                self.store.call_state(call, 'failed', code=code)
+                call = None
+                self.tts_route = dict(tts_route='google_after_local', tts_fallback=code)
+                if not self.may_dispatch():
+                    raise asyncio.CancelledError
+            begin(streaming_voice(cfg.voice_tts_voice,'ja-JP'), characters=len(line))
+            return self.session.clients.synthesize_stream(source, language='ja-JP')
         async def texts():
             yield line
         size = 0
         try:
-            self.store.call_state(call, 'dispatched', attempted=True)
-            self.requests += 1
-            async with aclosing(self.session.clients.synthesize_stream(texts(), language='ja-JP')) as packets:
+            if local:
+                begin(local.voice)
+                self.tts_route = dict(tts_route=getattr(local, 'route', 'kanon'))
+                if self.speech.reply.kanon:
+                    local = local.with_acting(lambda: self.speech.reply.acting)
+                    self.tts_route['voice_acting'] = self.speech.reply.acting
+                stream = local.stream(texts(), cloud)
+            else:
+                stream = cloud_stream(texts())
+            async with aclosing(stream) as packets:
                 async for pcm in packets:
                     size += len(pcm)
-                    if not pcm or len(pcm)%2 or size > 30*48000:
+                    if not pcm or len(pcm)%2 or size > 30 * 2 * sample_rate:
                         raise ValueError('INVALID_DRAFT_PCM')
                     if self.current():
                         self.packets.put_nowait(pcm)
             self.store.call_state(call, 'accepted')
-            self.store.usage_complete(reservation)
+            if reservation:
+                self.store.usage_complete(reservation)
         except BaseException:
-            self.store.call_state(call, 'outcome_unknown')
+            if call:
+                self.store.call_state(call, 'outcome_unknown')
             raise
 
     async def replay(self):
         yield self.speech.decoder.raw
 
     async def audio(self, validated):
-        if not self.valid or not self.current() or validated != self.speech.final:
+        if not self.confirmed.is_set() or not self.valid or not self.current() or validated != self.speech.final:
             raise ValueError('UNVERIFIED_VOICE_DRAFT')
         while True:
             if self.voice.done() and self.packets.empty():
@@ -175,6 +269,8 @@ class FastDraft:
         await self.voice
 
     async def close(self):
+        if self.previous:
+            await self.previous.close()
         if self.voice:
             self.voice.cancel()
             await asyncio.gather(self.voice, return_exceptions=True)

@@ -4,6 +4,7 @@ from pathlib import Path
 import os
 import re
 
+from ravora.jev_models import BASELINE as DEFAULT_JEV_MODEL
 from ravora.persona import DEFAULT_PERSONA, DEFAULT_REPLY_STYLE, REPLY_STYLES, PersonaError, load_persona
 
 DEFAULT_STREAMING_VOICE = 'en-US-Chirp3-HD-Zephyr'
@@ -71,8 +72,14 @@ class ProviderSettings:
     voice_input_language: str = 'en-US'
     voice_tts_region: str = 'asia-northeast1'
     voice_tts_voice: str = DEFAULT_STREAMING_VOICE
+    voice_ja_tts: str = 'google'
     voice_input_chunk_ms: int = 100
     voice_speculative: bool = False
+    voice_parallel_delivery: bool = False
+    voice_local_overlap: bool = False
+    voice_cohost_preview: bool = False
+    voice_tail_check: bool = False
+    voice_hedge_ms: int = 1300
     voice_jitter_buffer_ms: int = 60
     early_reaction_enabled: bool = True
     early_reaction_stability: float = .8
@@ -100,7 +107,7 @@ class ProviderSettings:
     persona: str = DEFAULT_PERSONA
     persona_file: str = field(default='', repr=False)
     reply_style: str = DEFAULT_REPLY_STYLE
-    jev_model: str = 'jev-1.14.0'
+    jev_model: str = DEFAULT_JEV_MODEL
     voice: str = 'en-US-Wavenet-F'
     language: str = 'en-US'
     speaking_rate: float = .96
@@ -136,6 +143,7 @@ class ProviderSettings:
     stt_language: str = 'auto'
     stt_timeout: float = 45.
     stt_max_seconds: int = 30
+    voice_stream_max_seconds: int | None = None
     stt_monthly_audio_seconds: int = 3600
     stt_session_requests: int = 60
     stt_min_rms: float = .001
@@ -170,8 +178,17 @@ class ProviderSettings:
     tts_language_confidence: float = 0.80
 
     def validate(self):
-        if type(self.voice_speculative) is not bool:
+        if type(self.voice_speculative) is not bool or type(self.voice_local_overlap) is not bool:
             raise SettingsError('INVALID_VOICE_SPECULATIVE')
+        if type(self.voice_parallel_delivery) is not bool or (self.voice_parallel_delivery and not self.voice_speculative):
+            raise SettingsError('INVALID_VOICE_PARALLEL_DELIVERY')
+        if type(self.voice_cohost_preview) is not bool or (self.voice_cohost_preview and
+                not (self.voice_speculative and self.voice_local_overlap)):
+            raise SettingsError('INVALID_VOICE_COHOST_PREVIEW')
+        if type(self.voice_tail_check) is not bool or (self.voice_tail_check and not self.voice_local_overlap):
+            raise SettingsError('INVALID_VOICE_TAIL_CHECK')
+        if type(self.voice_hedge_ms) is not int or not 600 <= self.voice_hedge_ms <= 1300:
+            raise SettingsError('INVALID_VOICE_HEDGE_MS')
         if (type(self.character_enabled) is not bool or type(self.character_initiative_enabled) is not bool
                 or type(self.character_idle_seconds) is not int or not 30<=self.character_idle_seconds<=1800
                 or type(self.character_max_initiatives) is not int or not -1<=self.character_max_initiatives<=4):
@@ -203,8 +220,10 @@ class ProviderSettings:
             raise SettingsError('INVALID_VOICE_PROFILE_OR_STT')
         if self.twitch_en_tts not in ('kokoro', 'google'):
             raise SettingsError('INVALID_TWITCH_EN_TTS')
-        if self.twitch_ja_tts not in ('aivis', 'google'):
+        if self.twitch_ja_tts not in ('aivis', 'google', 'irodori'):
             raise SettingsError('INVALID_TWITCH_JA_TTS')
+        if self.voice_ja_tts not in ('kanon', 'google', 'irodori'):
+            raise SettingsError('INVALID_VOICE_JA_TTS')
         if type(self.tts_language_confidence) not in (int, float) or not 0 < self.tts_language_confidence <= 1:
             raise SettingsError('INVALID_TTS_LANGUAGE_CONFIDENCE')
         if self.voice_input_language not in CONVERSATION_LANGUAGES or self.voice_tts_region!='asia-northeast1' or not re.fullmatch(r'(?:en-US|ja-JP)-Chirp3-HD-[A-Za-z]{1,40}',self.voice_tts_voice):
@@ -247,6 +266,10 @@ class ProviderSettings:
             raise SettingsError('INVALID_STT_MODEL_OR_LANGUAGE')
         if any(type(v) is not int for v in (self.stt_max_seconds,self.stt_monthly_audio_seconds,self.stt_session_requests)) or not (1<=self.stt_timeout<=90 and 1<=self.stt_max_seconds<=30 and 60<=self.stt_monthly_audio_seconds<=86400 and 1<=self.stt_session_requests<=240 and 0<=self.stt_min_rms<=.05):
             raise SettingsError('INVALID_STT_LIMITS')
+        if self.voice_stream_max_seconds is not None and (
+                type(self.voice_stream_max_seconds) is not int or not 1 <= self.voice_stream_max_seconds <= 60
+                or (self.voice_stream_max_seconds > 30 and self.stt_timeout < self.voice_stream_max_seconds + 5)):
+            raise SettingsError('INVALID_STREAMING_STT_LIMIT')
         if self.stt_provider!='local_cpu' or not re.fullmatch(r'assets/stt/[A-Za-z0-9_./-]{1,180}',self.stt_model_path) or '..' in Path(self.stt_model_path).parts:
             raise SettingsError('INVALID_LOCAL_STT_PROVIDER_OR_PATH')
         if not (.3<=self.stt_vad_probability<=.8 and .2<=self.stt_no_speech<=.9 and -2<=self.stt_log_probability<=-.1 and 1.5<=self.stt_compression<=3.5 and 0<=self.stt_language_probability<=1):raise SettingsError('INVALID_LOCAL_STT_THRESHOLDS')
@@ -276,7 +299,7 @@ class ProviderSettings:
             'character_enabled','character_initiative_enabled','character_idle_seconds','character_max_initiatives',
             'early_reaction_debounce_ms','early_reaction_cooldown_ms','early_reaction_max_requests',
             'twitch_recall_mode','monthly_reply_llm_usd','context_enabled','context_max_items','context_max_chars','relationship_enabled','voice_profile','voice_stt_region','voice_stt_model','voice_input_language',
-            'voice_tts_region','voice_tts_voice','voice_input_chunk_ms','voice_jitter_buffer_ms','voice_speculative','stt_provider','stt_model_path','stt_noise_percentile',
+            'voice_tts_region','voice_tts_voice','voice_ja_tts','voice_input_chunk_ms','voice_jitter_buffer_ms','voice_stream_max_seconds','voice_speculative','voice_parallel_delivery','voice_local_overlap','voice_cohost_preview','voice_tail_check','voice_hedge_ms','stt_provider','stt_model_path','stt_noise_percentile',
             'stt_margin_db','stt_floor_db','stt_min_speech_ms','stt_silence_ms','stt_pad_ms','stt_min_output_ms',
             'stt_vad_probability','stt_no_speech','stt_log_probability','stt_compression','stt_language_probability')}
 
@@ -305,7 +328,12 @@ def load_settings(path: Path, *, mode=None, environ=None, live_studio=False):
         'twitch_ja_tts':('RAVORA_TWITCH_JA_TTS',str),'twitch_en_tts':('RAVORA_TWITCH_EN_TTS',str),'tts_language_confidence':('RAVORA_TTS_LANGUAGE_CONFIDENCE',float),
         'voice_tts_region':('RAVORA_VOICE_TTS_REGION',str),'voice_tts_voice':('RAVORA_VOICE_TTS_VOICE',str),
         'voice_input_chunk_ms':('RAVORA_VOICE_INPUT_CHUNK_MS',int),'voice_jitter_buffer_ms':('RAVORA_VOICE_JITTER_BUFFER_MS',int),
-        'voice_speculative':('RAVORA_VOICE_SPECULATIVE',boolean),
+        'voice_hedge_ms':('RAVORA_VOICE_HEDGE_MS',int),
+        'voice_tail_check':('RAVORA_VOICE_TAIL_CHECK',boolean),
+        'voice_local_overlap':('RAVORA_VOICE_LOCAL_OVERLAP',boolean),
+        'voice_cohost_preview':('RAVORA_VOICE_COHOST_PREVIEW',boolean),
+        'voice_parallel_delivery':('RAVORA_VOICE_PARALLEL_DELIVERY',boolean),
+        'voice_speculative':('RAVORA_VOICE_SPECULATIVE',boolean),'voice_ja_tts':('RAVORA_VOICE_JA_TTS',str),
         'cloud_project':('GOOGLE_CLOUD_PROJECT',str)})
     spec.update({'character_enabled':('RAVORA_CHARACTER_ENABLED',boolean),
                  'character_initiative_enabled':('RAVORA_CHARACTER_INITIATIVE_ENABLED',boolean),
@@ -322,6 +350,7 @@ def load_settings(path: Path, *, mode=None, environ=None, live_studio=False):
                  'memory_api_timeout':('RAVORA_MEMORY_API_TIMEOUT_SECONDS',float),'memory_min_confidence':('RAVORA_MEMORY_MIN_CONFIDENCE',float)})
     spec.update({'stt_api_enabled':('RAVORA_STT_API_ENABLED',boolean),'stt_model':('GEMINI_STT_MODEL',str),
         'stt_language':('RAVORA_STT_LANGUAGE',str),'stt_timeout':('RAVORA_STT_TIMEOUT_SECONDS',float),
+        'voice_stream_max_seconds':('RAVORA_VOICE_STREAM_MAX_SECONDS',int),
         'stt_max_seconds':('RAVORA_STT_MAX_SECONDS',int),'stt_monthly_audio_seconds':('RAVORA_STT_MONTHLY_AUDIO_SECONDS',int),
         'stt_session_requests':('RAVORA_STT_SESSION_REQUESTS',int),'stt_min_rms':('RAVORA_STT_MIN_RMS',float),
         'developer_id':('RAVORA_DEVELOPER_ID',str)})

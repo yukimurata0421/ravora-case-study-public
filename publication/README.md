@@ -14,6 +14,8 @@ extracted source files with hashes. Generated case-study files are also listed.
 - streaming orchestration, input ledgers, and session-bound playback fences;
 - provisional and final transcript reactions with a durable reservation for each stage;
 - phone timing, mouth geometry and PCM-based video timestamps;
+- [Ray v3](../avatar/README.md#ray-v3-room), room artwork, high-resolution mouth and body layers, camera, subtitles and a staged preview.
+- [Japanese streaming speech](../docs/conversation-controls.md#optional-japanese-voice-drafts), final transcript checks, speech synthesis routes and browser playback.
 - [Ray v2](../avatar/README.md), its 27 PNG layers, rig, compiled renderer and attribution files;
 - Japanese article preparation, screened desk notes, chat handoff and playback resumption;
 - a registered WebGL face renderer and a masked gaze-frame builder for user-supplied artwork;
@@ -113,7 +115,9 @@ are retained unchanged.
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-17 | Japanese voice cues, delivery, avatar controls and recorded rehearsal | [Record](validation.json) |
+| 2026-12-20 | Ray v3 room, streaming recognition and Japanese voice playback | [Record](validation.json) |
+| 2026-12-18 | Japanese voice drafts and listening cues | [Record](history/2026-12-18-voice-drafts-validation.json) |
+| 2026-12-17 | Japanese voice cues, delivery, avatar controls and recorded rehearsal | [Record](history/2026-12-17-cohost-validation.json) |
 | 2026-12-16 | Host dialogue, timing, memory separation and profile review | [Record](history/2026-12-16-cohost-validation.json) |
 | 2026-12-15 | Spoken signoff and reproducible avatar tools | [Record](history/2026-12-15-signoff-avatar-validation.json) |
 | 2026-12-15 | Japanese news, tier boards and viewer participation | [Record](history/2026-12-15-news-tier-validation.json) |

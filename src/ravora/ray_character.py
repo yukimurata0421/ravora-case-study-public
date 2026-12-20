@@ -219,6 +219,24 @@ class CharacterError(ValueError):
     """Stable codes only. Never include model text or private state in errors."""
 
 
+def _resume_goal(text, host_speaking):
+    """開発者の現在の発話に出る「続き」と、以前の話題の再開依頼を区別する。"""
+    if re.search(r'\b(last time|continue|pick up|remember)\b', text):
+        return True
+    if not host_speaking:
+        return '続き' in text or 'この前' in text
+    # 文中の引用や取りやめを過去の目標への誘導にしない。
+    tail = re.sub(r'「[^」]*」|『[^』]*』|“[^”]*”|"[^"]*"', '', text).strip()
+    if re.search(r'(?:続き|この前).{0,40}(?:やめ|止め|しない|いらない|要らない|なくていい|また今度)', tail):
+        return False
+    request = r'(?:(?:聞かせて|話して|教えて)(?:ください|ほしい|くれる)?|話そう|お願い(?:します)?|やろう|再開(?:して|しよう)?)'
+    return bool(re.search(
+        r'(?:この前|前回|昨日|以前|先週|あの話).{0,36}続き(?:を|から|は|の話)?\s*'
+        rf'(?:(?:また|もう一度)\s*)?(?:{request}|覚えてる|どうなった)?[。！!？?\s]*$'
+        rf'|^(?:じゃあ|では)?[、\s]*続き(?:を|から)?\s*{request}[。！!？?\s]*$'
+        r'|この前.{0,35}(?:覚えてる|どうなった|再開しよう)[。！!？?\s]*$', tail))
+
+
 def topics_in(text):
     normalized = unicodedata.normalize('NFKC', text).casefold()
     return tuple(topic for topic, words in TOPICS.items() if any(
@@ -643,7 +661,7 @@ class CharacterRuntime:
             elif re.search(r'\b(what (?:interests you|are you (?:curious about|into)|would you like to (?:explore|try))|your call)\b'
                            r'|(?:^|[,.!?]\s*)you (?:pick|choose)\b|何に興味|何が気になる|何をしてみたい|話題を選んで', lower):
                 intent = 'share_interest'
-            elif goals and re.search(r'\b(last time|continue|pick up|remember)\b|続き|この前', lower): intent = 'resume_topic'
+            elif goals and _resume_goal(lower, host_speaking): intent = 'resume_topic'
             elif (not asked_listener_in_japanese(text) and self.state.desire != 'correct_the_mistake'
                   and not re.search(r'^\s*(?:what|why|how|where|when|who|which|explain|tell me)\b|教えて|説明して', lower)
                   and not re.search(r'\b(thank|sorry|yes|okay|sad|tired|exhausted)\b|ありがとう|疲れ', lower)):

@@ -20,7 +20,10 @@ def live_reply_profiles(settings, *, twitch=False):
             localized = replace(settings, language=locale, voice=default_wavenet_voice(locale)).validate()
         cloud_speech = LiveChirpSpeech(localized) if fast else WaveNetSpeech(localized)
         speech = cloud_speech
-        if twitch and code == 'ja' and settings.twitch_ja_tts == 'aivis':
+        if twitch and code == 'ja' and settings.twitch_ja_tts == 'irodori':
+            from ravora.irodori_speech import IrodoriSpeech
+            speech = IrodoriSpeech(localized)
+        elif twitch and code == 'ja' and settings.twitch_ja_tts == 'aivis':
             from ravora.aivis_voice import KanonSpeech
             speech = KanonSpeech(localized)
             if settings.api_enabled and settings.tts_key:

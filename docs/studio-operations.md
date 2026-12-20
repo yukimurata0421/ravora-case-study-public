@@ -293,6 +293,38 @@ can be attached. It has a three-minute reuse delay. No owner records or
 approved summaries ship here. See the [fictional rehearsal tests](../tests/test_profile_dialogue.py)
 for the explicit setup and revocation checks.
 
+## Optional Japanese speech worker
+
+The [local service](../scripts/irodori_service.py) is an optional Linux
+integration for a compatible v5 Small two-step runtime. Use a separate
+environment with the installed case study, `irodori_tts` and its tokenizer
+dependencies, CUDA-enabled `torch`, NumPy, SciPy and `praat-parselmouth`.
+It requires NVIDIA device 0, NVML and same-user access to the worker's
+process information. The package contains no model weights or voice reference.
+
+In a private working directory supply `models/voice/model.safetensors`,
+`models/decoder/weights.pth` and `models/pre.pt`. The last file is an
+authorized synthetic speaker latent with shape `[1, frames, 32]` for 60 to 749
+frames. Verify the files against a trusted source before pinning them.
+Run these commands there with `REPO` set to the checkout directory.
+
+```bash
+sha256sum models/voice/model.safetensors models/decoder/weights.pth models/pre.pt > models.sha256
+sha256sum models.sha256
+```
+
+Record the reviewed manifest digest separately. Set
+`RAVORA_IRODORI_MANIFEST_SHA256` to that pinned value in the worker
+environment. Run `python3 "$REPO/scripts/irodori_service.py"` in the same
+private directory. After warm-up the worker listens on
+`$XDG_RUNTIME_DIR/ray-irodori/ja/tts.sock`. The [client](../src/ravora/irodori_protocol.py)
+checks the user, GPU process and voice profile before sending text.
+
+`RAVORA_TWITCH_JA_TTS=irodori` selects the 48 kHz program route. The default
+remains `aivis`. The English route is independent. Scheduled GPU slots keep
+their hardware checks and disable voice fallback. The [streaming console](conversation-controls.md#japanese-voice-output)
+uses a separate setting and fallback policy.
+
 ## Read live telemetry
 
 The card beside the preview follows the newest viewer or host input in the

@@ -1,3 +1,6 @@
+import importlib.util
+from array import array
+from contextlib import contextmanager
 import asyncio
 import json
 import math
@@ -5,17 +8,16 @@ from pathlib import Path
 import struct
 import tempfile
 import unittest
-import importlib.util
 import uuid
 from types import SimpleNamespace as NS
 from unittest.mock import patch
 
-from ravora.host_pipeline import StreamingTranscript, VoiceLead, PrivateSpeech
+from ravora.host_pipeline import PhrasePause, StreamingTranscript, VoiceLead, PrivateSpeech
 from ravora.host_reply import HostReply, speaker_turn, schema
 from ravora.ray_character import CharacterError
 from ravora.fast_voice import FastVoiceSession, SpeechOnset, SpeechEndpoint
 from ravora.conversation import MemoryStore
-from ravora.edge_grpc import EdgeClients
+from ravora.edge_grpc import EdgeClients, EdgeError
 from ravora.settings import ProviderSettings
 
 
@@ -38,6 +40,19 @@ class TranscriptTests(unittest.TestCase):
         self.assertIn('聞けない', question.guard('聞こえてるよ。', 'ja'))
         self.assertIsNone(direction.guard('聞こえてるよ。', 'ja'))
         self.assertEqual(replace(question, reaction='stop').guard('聞こえてるよ。','ja'), 'わかった、やめるね。')
+
+    def test_kanon_can_prepare_at_closed_string_but_only_release_complete_valid_utterance(self):
+        text = '一緒に決めてくれる？'
+        draft = PrivateSpeech(None, 65, kanon=True, source=text)
+        self.assertIn('一息', draft.reply.instruction())
+        self.assertNotIn('一息', PrivateSpeech(None, 65, source=text).reply.instruction())
+        self.assertIsNone(draft.feed('{"acting":"warm","public_output":{"speech":"一緒に選ぼう。'))
+        self.assertEqual(draft.feed('"'), '一緒に選ぼう。')
+        self.assertIsNone(draft.final)
+        with self.assertRaises(CharacterError):
+            draft.feed(',"expression":"smile","motion":"none"},"delivery":"invalid"}')
+            draft.finish()
+        self.assertIsNone(draft.final)
 
     def test_separate_corrected_condition_from_question_without_a_period(self):
         text = '左の列を消して。間違えた。消すのは右の列だけ残すのはどっち？'
@@ -137,12 +152,63 @@ class TranscriptTests(unittest.TestCase):
         self.assertNotIn('対象は相手', response_direction('「僕のどこが好き？」って台詞を読んで。'))
         self.assertIn('掘り返さない', response_direction('俺の何がいい？いや、この話はやめよう。'))
 
+    def test_one_measurement_or_an_unknown_route_is_checked_before_synthesis(self):
+        from ravora.host_reply import _capability_limit
+        text = '図面の長さが８０ミリで厚さが五ミリ。厚さだけ。もう一度答えて。'
+        self.assertEqual(_capability_limit(text, '長さも厚さも分かるよ。'), '厚さは五ミリだよ。')
+        for source in ('高さは５センチ。高さは６センチ。高さだけ教えて。',
+                       '高さは４センチから９センチ。高さだけ答えて。', '深さだけ教えて。'):
+            self.assertEqual(_capability_limit(source, 'もう一度教えて。'), 'もう一度教えて。')
+        routes = '快速電車は横浜に向かうよ。普通電車は品川まで。'
+        self.assertIn('もう一度', _capability_limit(routes+'名古屋に行くのはどちら？', '快速だよ。'))
+        self.assertEqual(_capability_limit(routes+'横浜に行くのはどちら？', '快速だよ。'), '快速だよ。')
+
+    def test_place_only_does_not_promise_to_meet_the_speaker(self):
+        from ravora.host_reply import _capability_limit, response_direction
+        text = '東口じゃなくて西口に変更。待ち合わせの出口だけ教えて。'
+        self.assertIn('答えだけ', response_direction(text))
+        self.assertIn('行き先は復唱せず', response_direction('山と海のバスがある。山に行くのはどちら？'))
+        self.assertIn('答えだけ', response_direction('番号と記号が続くよ。記号だけ。もう一度教えて。'))
+        self.assertEqual(_capability_limit(text, '西口の階段で待ってるよ。'), '西口だよ。')
+        self.assertEqual(_capability_limit(text, '西口。'), '西口。')
+        self.assertEqual(_capability_limit('西口に集合だね。', '西口で合ってるよ。'), '西口で合ってるよ。')
+
+    def test_spoken_deltas_are_not_wall_clock_measurements(self):
+        from ravora.host_reply import _difference, response_direction, _capability_limit
+        for source, delta in (
+                ('四千五百円から５,７５０円になった。何円の差？', '1250円'),
+                ('三十分かかったのに今度は十分で着いた。何分短くなった？', '20分'),
+                ('配送料が700から950に増えたんだけど何円余計にかかったの？', '250円'),
+                ('前は八秒で今は十四秒。差は何秒かな。', '6秒')):
+            self.assertEqual(_difference(source), delta)
+            self.assertIn(delta, response_direction(source))
+            self.assertIn(delta, _capability_limit(source, '計測していないから分からないよ。'))
+        self.assertIn('計測', response_direction('話し始めて何分経ったかな？'))
+        for source in ('今日は十分に休んだよ。何分かな？', '八秒と四分。差は何秒？',
+                       '前は７円、今は８円だった。何円か教えて。', '四分半と八分の差は何分？',
+                       '１円と２円と４円の差は何円？', '６００円から７５０円に増えた。今は何円？',
+                       '七分と三分の差は何分？この話はやめて。', '２時３分と９分の差は何分？',
+                       '１.２秒と５秒、差は何秒？', '三百円と十百円の差は何円？',
+                       '二分と三分。差は何分？いや、やっぱり答えないで。'):
+            self.assertIsNone(_difference(source), source)
+
+    def test_delta_guard_matches_preview_and_preserves_delivery_style_and_correct_humor(self):
+        text = 'ご立派な節約だよ。会費が千円から千五百円に増えた。何円余計に払うの？'
+        for raw, expected in [('三千円だよ。', '差は500円だよ。'), ('500秒だよ。', '差は500円だよ。'),
+                              ('五百円、節約も高くつくね。', '五百円、節約も高くつくね。')]:
+            draft = PrivateSpeech(None, 65, kanon=True, source=text)
+            wire = json.dumps(dict(acting='ironic', public_output=dict(speech=raw, expression='neutral',
+                                                                       motion='none'), delivery='irony'))
+            self.assertEqual(draft.feed(wire), expected)
+            self.assertEqual(draft.finish().speech, expected)
+            self.assertEqual((draft.reply.decision, draft.reply.acting), ('irony', 'ironic'))
+
     def test_resolve_quantity_across_asr_repetition(self):
         prompt = schema(focus_text='お互いに好きな話題を二つ選んで。私も私も考えておくから。')
         self.assertIn('個数', prompt['properties']['public_output']['properties']['speech']['description'])
         self.assertNotIn('好きな話題', str(prompt))
 
-    @unittest.skipUnless(importlib.util.find_spec("numpy"), "media extra required")
+    @unittest.skipUnless(importlib.util.find_spec('numpy'), 'media extra required')
     def test_kanon_beat_budget_includes_time_spent_waiting_for_silence(self):
         from ravora.ray_acting import reply_deadline
         self.assertAlmostEqual(reply_deadline(13), 14.8)
@@ -297,6 +363,105 @@ class ContextTests(unittest.IsolatedAsyncioTestCase):
             await lead.close()
         self.assertEqual(calls, [text]*3)
 
+    async def test_pause_prefetch_is_local_and_only_matching_prefix_is_reused(self):
+        calls, reactions = [], []
+        lead = VoiceLead(lambda text: calls.append(text) or ['id'])
+        self.addAsyncCleanup(lead.close)
+        pause = PhrasePause()
+        prefix = '最初に話していた映画の続き'
+        msg = dict(text=prefix+'がまだ', final_chars=len(prefix), stability=.01)
+        lead.observe(msg, 2100)
+        pause.feed(2000, True, 100)
+        pause.feed(2190, False, 10)
+        lead.checkpoint(pause, 2190, reactions.append)
+        self.assertIsNone(lead.background)
+        pause.feed(2200, False, 10)
+        for now in (2200, 2300):
+            lead.checkpoint(pause, now, reactions.append)
+        await lead.background
+        self.assertEqual(reactions, [msg])
+        self.assertEqual(calls, [prefix])
+        self.assertEqual(lead.candidates(prefix+'が楽しみだね'), {'id'})
+        self.assertIsNone(lead.candidates('訂正、別の映画です'))
+        self.assertIsNone(lead.draft)
+
+    async def test_pause_does_not_authorize_draft_after_resuming(self):
+        lead = VoiceLead(lambda _: ())
+        self.addAsyncCleanup(lead.close)
+        text = '三つある箱のうち青い箱は何個必要？'
+        pause = PhrasePause()
+        for start in (3000, 5300):
+            pause.feed(start, True, 100)
+            pause.feed(start+200, False, 10)
+            lead.observe(dict(text=text, stability=.01), start+300)
+            for quiet in (300, 500):
+                lead.checkpoint(pause, start+quiet, lambda _: None)
+                lead.offer(start+quiet, quiet, False, None, lambda *_: asyncio.sleep(0), pause=pause)
+                self.assertEqual(lead.draft is not None, start == 5300 and quiet == 500)
+        pause.feed(6060, True, 10)
+        lead.checkpoint(pause, 6100, lambda _: None)
+        self.assertIsNone(lead.take(text, None))
+        self.assertEqual(lead.metrics['draft_result'], 'voice_resumed')
+        self.assertEqual(lead.metrics['phrase_resumes'], 2)
+
+    async def test_stale_draft_is_replaced_once_only_when_a_new_one_is_ready(self):
+        calls = []
+        async def prepare(text, delivery):
+            calls.append(text)
+            return text
+        lead = VoiceLead(lambda _: ())
+        self.addAsyncCleanup(lead.close)
+        texts = [head+'どう思う？' for head in ('最初に話した青い箱について', 'それから二番目の赤い箱について', '最後に残った白い箱について')]
+        for number, text in enumerate(texts):
+            now = 6000+number*2000
+            lead.observe(dict(text=text, stability=.9), now)
+            # 待ち時間が足りない間は、前の案を残す。
+            lead.offer(now+200, 200, False, None, prepare)
+            self.assertEqual(lead.attempts, min(number, 2))
+            lead.offer(now+300, 300, False, None, prepare)
+            self.assertEqual(lead.attempts, min(number+1, 2))
+        await asyncio.gather(lead.draft, *lead.retired)
+        self.assertEqual(calls, texts[:2])
+        # 認識が二番目の文面に戻れば、その案だけを使える。
+        self.assertEqual(await lead.take(texts[1], None), texts[1])
+        self.assertIsNone(lead.take(texts[0], None))
+
+    async def test_resumed_voice_allows_one_new_draft_even_for_the_same_words(self):
+        lead = VoiceLead(lambda _: ())
+        self.addAsyncCleanup(lead.close)
+        text = '三つある箱のうち青い箱は何個必要？'
+        pause = PhrasePause()
+        for number, start in enumerate((6000, 8000, 10000), 1):
+            pause.feed(start, True, 100)
+            lead.checkpoint(pause, start, lambda _: None)
+            if number > 1:
+                self.assertEqual(lead.metrics['draft_result'], 'voice_resumed')
+                self.assertIsNone(lead.binding)
+            pause.feed(start+200, False, 10)
+            lead.observe(dict(text=text, stability=.9), start+200)
+            lead.offer(start+300, 300, False, None, lambda *_: asyncio.sleep(0, number), pause=pause)
+            self.assertEqual(lead.attempts, min(number, 2))
+            if number == 2:
+                self.assertNotIn('draft_result', lead.metrics)
+        self.assertIsNone(lead.take(text, None))
+
+    async def test_save_the_single_draft_for_the_complete_question_in_a_long_turn(self):
+        lead = VoiceLead(lambda _: ())
+        self.addAsyncCleanup(lead.close)
+        prefix = 'そろそろ今までの作業について、確認できた事実と推測を分けてほしいんだけど、実際に読んだのはどこまで。'
+        pause = PhrasePause()
+        pause.feed(12000, True, 100)
+        pause.feed(12200, False, 200)
+        lead.observe(dict(text=prefix, stability=.01), 12300)
+        lead.offer(12400, 400, False, None, lambda *_: asyncio.sleep(0), pause=pause)
+        self.assertIsNone(lead.draft)
+        pause.feed(12600, True, 100)
+        pause.feed(12800, False, 200)
+        question = prefix+'その範囲だけ教えてくれる？'
+        lead.observe(dict(text=question, stability=.01), 12900)
+        lead.offer(13000, 400, False, None, lambda *_: asyncio.sleep(0), pause=pause)
+        self.assertIsNotNone(lead.take(question, None))
+
     async def test_prefetch_sees_only_a_stable_prefix_once(self):
         calls = []
         lead = VoiceLead(lambda s: calls.append(s) or ['id'])
@@ -319,6 +484,106 @@ def sound(ms, hz=300):
 
 
 class ReflexTests(unittest.TestCase):
+    def test_pause_is_provisional_counted_once_and_revoked_inside_packet(self):
+        e = SpeechEndpoint(800, japanese=True, adaptive=True)
+        e.observe_samples(100, array('h', [700]*1600), 0)
+        e.observe_samples(290, array('h', [0]*3040), 0)
+        self.assertFalse(e.pause.active)
+        e.observe_samples(400, array('h', [0]*1760), 0)
+        self.assertEqual((e.pause.first_ms, e.pause.count), (300, 1))
+        self.assertIsNone(e.end_reason(400))
+        e.observe_samples(500, array('h', [0]*1440+[900]*160), 0)
+        self.assertEqual((e.pause.active, e.pause.resumed), (False, 1))
+        e.observe_samples(800, array('h', [0]*4800), 0)
+        self.assertEqual(e.pause.count, 1)  # 単発の打音
+        self.assertIsNone(SpeechEndpoint(800, japanese=True).pause)
+        self.assertIsNone(SpeechEndpoint(800, adaptive=True).pause)
+
+    def test_advice_and_questions_are_distinct_from_hesitation_and_waiting(self):
+        for text, ready in [('最初の一行だけ書いた方がいいかな？', True),
+                            ('入り口はどちらにあるの？', True), ('そこまで待たなくてもいいかな？', False),
+                            ('合計で何分かかる？', True), ('候補を二つ出して。', True),
+                            ('まだ考えてるから少し待ってください。', False),
+                            ('行くのはやめようかな。', False), ('もう一つは、えーっと。', False)]:
+            e = SpeechEndpoint(800, japanese=True, adaptive=True)
+            e.observe_samples(9000, array('h', [900]*1600), 0)
+            e.observe_samples(9200, array('h', [0]*3200), 0)
+            e.transcript(dict(text=text, stability=.01), 9420)
+            self.assertIsNone(e.end_reason(9800), text)
+            self.assertEqual(bool(e.end_reason(9900)), ready, text)
+
+    def test_long_feedback_requires_both_end_and_a_closed_segment(self):
+        e = SpeechEndpoint(800, japanese=True, adaptive=True)
+        e.observe_samples(14000, array('h', [1800]*1600), 0)
+        e.observe_samples(14200, array('h', [0]*3200), 0)
+        text = '今日の練習はここまででいいかな。最後のところ、かなり難しかったよ。'
+        from ravora.host_reply import response_direction
+        self.assertIn('最後の感想', response_direction('声だけで分かったの？' + text))
+        e.transcript(dict(text=text, stability=.95), 14300)
+        self.assertIsNone(e.end_reason(15100))
+        e.activity(dict(type='SPEECH_ACTIVITY_END', offset_ms=14500))
+        self.assertIsNone(e.end_reason(15100))
+        e.transcript(dict(text=text, segment_final=True), 15100)
+        self.assertEqual(e.end_reason(15100), 'speech_activity_end')
+        e.transcript(dict(text=text+'でも少し待って。', segment_final=True), 15200)
+        self.assertIsNone(e.end_reason(15500))
+
+    def test_provisional_recognition_closure_never_hands_over_the_turn(self):
+        e = SpeechEndpoint(800, japanese=True, adaptive=True)
+        e.observe_samples(14000, array('h', [1200]*1600), 0)
+        e.observe_samples(14400, array('h', [0]*6400), 0)
+        text = '棚の下の段に何が残っているか教えてくれる？'
+        e.transcript(dict(text=text, stability=.03), 14400)
+        self.assertFalse(e.can_finish_segment(14500, text))
+        self.assertFalse(e.can_finish_segment(14600, text+'訂正'))
+        self.assertTrue(e.can_finish_segment(14600, text))
+        self.assertIsNone(e.end_reason(14600))
+        e.observe_samples(14700, array('h', [1100]*1600), 0)
+        self.assertFalse(e.can_finish_segment(14800, text))
+        e.transcript(dict(text=text+'いや、待って。', segment_final=True), 14800)
+        self.assertIsNone(e.end_reason(15800))
+        self.assertFalse(e.can_finish_segment(15800, text+'いや、待って。'))
+
+    def test_timing_feedback_does_not_grant_audio_perception(self):
+        from ravora.host_reply import _capability_limit
+        for word in ('息遣い', '息づかい', '呼吸音'):
+            self.assertEqual(_capability_limit('レイの反応、かなり早いよ。', f'{word}で全部伝わった！'),
+                             '私、ちょっと先走ったかな。')
+        self.assertEqual(_capability_limit('今の表情は少し早いよ。', '声の調子でタイミングを読んだよ。'),
+                         '私、ちょっと先走ったかな。')
+        self.assertEqual(_capability_limit('息づかいでわかるの？', '息づかいで分かるわけじゃないよ。'),
+                         '息づかいで分かるわけじゃないよ。')
+
+    def test_burst_needs_a_fresh_transcript_and_cannot_hide_resumed_speech(self):
+        for length in (50, 80, 200):
+            e = SpeechEndpoint(800, japanese=True, adaptive=True)
+            e.observe_samples(14000, array('h', [950]*1600), 0)
+            e.observe_samples(14500, array('h', [0]*8000), 0)
+            text = 'ところで、今度はどっちがいいと思う？'
+            e.transcript(dict(text=text, stability=.92), 14400)
+            e.activity(dict(type='SPEECH_ACTIVITY_END', offset_ms=14500))
+            e.observe_samples(14500+length, array('h', [950]*(16*length)), 0)
+            self.assertEqual(e.pause.resumed, 1)
+            self.assertIsNone(e.end_reason(15200))
+            e.transcript(dict(text=text, segment_final=True), 14750)
+            self.assertIsNone(e.end_reason(14950))
+            self.assertEqual(bool(e.end_reason(15200)), length < 80)
+            e.activity(dict(type='SPEECH_ACTIVITY_BEGIN', offset_ms=15000))
+            self.assertIsNone(e.end_reason(15200))
+
+    def test_short_statement_needs_cloud_end_and_final_segment(self):
+        e = SpeechEndpoint(800, japanese=True, adaptive=True)
+        e.observe_samples(6000, array('h', [700]*1600), 0)
+        e.observe_samples(6200, array('h', [0]*3200), 0)
+        text = '図書館の本を借りたら、古い切符が挟まっていたんだ。'*2
+        e.transcript(dict(text=text, stability=.95), 6340)
+        e.activity(dict(type='SPEECH_ACTIVITY_END', offset_ms=6600))
+        self.assertIsNone(e.end_reason(7200))
+        e.transcript(dict(text=text, segment_final=True), 7130)
+        self.assertEqual(e.end_reason(7200), 'speech_activity_end')
+        e.observe_samples(7300, array('h', [700]*1600), 0)
+        self.assertIsNone(e.end_reason(8500))
+
     def test_adaptive_recognizes_questions_even_when_punctuation_is_lost(self):
         for tail in ('これから何を試せばいい。', '記録できたのはどこまで。', 'どの場面が良かった。',
                      '案を一つ挙げてくれない。', '何を変えたらいいと思う。',
@@ -419,6 +684,62 @@ class PreviewEdge(EdgeClients):
             yield (b'\x01\x00' if len(self.spoken)==1 else b'\x02\x00')*2400
 
 
+@contextmanager
+def ordered_reaction(edge, *, late=False):
+    """Control whether the listening cue is known when the draft prompt is built."""
+    from ravora.fast_draft import FastDraft
+    reacted = asyncio.Event()
+    prepare = FastDraft.prepare
+
+    async def classify(controller, text):
+        if late:
+            await edge.drafted.wait()
+        reacted.set()
+        return {'reaction': 'neutral'}, {}
+
+    async def prepare_after_cue(draft, text, estimate):
+        if not late:
+            await asyncio.wait_for(reacted.wait(), 3)
+        return await prepare(draft, text, estimate)
+
+    with (patch('ravora.early_reaction.EarlyReactions._classify', classify),
+          patch.object(FastDraft, 'prepare', prepare_after_cue)):
+        yield reacted
+
+
+class SplitEdge(PreviewEdge):
+    """区間ごとに受け取った音声を残す認識役。"""
+    def __init__(self, rest=None):
+        super().__init__()
+        self.rest = rest
+        self.received, self.requested = [], []
+        self.ended, self.second = asyncio.Event(), asyncio.Event()
+
+    async def transcribe_frames(self, frames, emit, *, billing_usage, **kwargs):
+        number = len(self.received)
+        self.received.append(b'')
+        self.notify = emit
+        if number:
+            self.second.set()
+        async for data in frames:
+            self.received[number] += data
+        self.ended.set()
+        await emit(dict(kind='input_complete', input_seconds=1))
+        billing_usage['provider_billed_seconds'] = number+1
+        text = self.rest if number else self.text
+        if not text:
+            raise EdgeError('STT_NO_FINAL_TRANSCRIPT')
+        await emit(dict(kind='stt_partial', text=text, final_chars=len(text), segment_final=True))
+        return text, {}
+
+    async def generate(self, text, **options):
+        self.requested.append(text)
+        async for part in super().generate(text, **options):
+            yield part
+
+    generate.ray_public_output = True
+
+
 class SessionTests(unittest.IsolatedAsyncioTestCase):
     async def check(self, *, correction='', stop=False, revise_context=False, spelling=False):
         with tempfile.TemporaryDirectory() as path:
@@ -504,6 +825,201 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                             self.assertEqual(db.execute('SELECT count(*) FROM conversation_turns WHERE played=1 AND viewer="voice-draft"').fetchone()[0],0)
             finally:
                 await s.close()
+
+    async def test_auto_pause_reacts_to_confirmed_prefix_without_stopping_or_speaking(self):
+        path = self.enterContext(tempfile.TemporaryDirectory())
+        cfg = ProviderSettings(api_enabled=True, stt_api_enabled=True, memory_enabled=False,
+                               voice_speculative=True, monthly_reply_llm_usd=1)
+        edge = PreviewEdge()
+        seen, messages, audio = [], [], []
+        reacted = asyncio.Event()
+        async def send(msg):
+            messages.append(msg)
+            if msg['kind'] == 'reaction':
+                reacted.set()
+        async def emit_pcm(token, data):
+            audio.append(data)
+        async def classify(controller, text):
+            seen.append(text)
+            return {'reaction':'joy'}, {}
+        store = MemoryStore(Path(path)/'talk.db')
+        s = FastVoiceSession(cfg, store, path, edge, send, emit_pcm)
+        self.addAsyncCleanup(s.close)
+        uid = uuid.uuid4().hex
+        with patch('ravora.early_reaction.EarlyReactions._classify', classify):
+            await s.start_audio(uid, 'ja-JP', end_mode='auto')
+            for _ in range(23):
+                await s.audio_chunk(uid, sound(100))
+                await asyncio.sleep(0)
+            prefix = '昨日ずっと練習していた逆上がりがやっとできたよ。'
+            await edge.notify(dict(kind='stt_partial', text=prefix+' でも', stability=.01,
+                                   final_chars=len(prefix)))
+            await s.audio_chunk(uid, bytes(3200))
+            await asyncio.sleep(.02)
+            self.assertFalse(reacted.is_set())
+            await s.audio_chunk(uid, bytes(3200))
+            await asyncio.wait_for(reacted.wait(), 2)
+            self.assertEqual(seen, [prefix])
+            self.assertTrue(next(m for m in messages if m['kind']=='reaction')['provisional'])
+            self.assertFalse(s.audio_end)
+            await s.audio_chunk(uid, sound(100))
+            self.assertFalse(s.endpoint.pause.active)
+            self.assertFalse(edge.drafted.is_set())
+            self.assertFalse(edge.spoken or audio)
+            await s.cancel()
+
+    async def test_second_draft_replaces_the_first_without_speaking_it(self):
+        path = self.enterContext(tempfile.TemporaryDirectory())
+        cfg = ProviderSettings(api_enabled=True, stt_api_enabled=True, memory_enabled=False,
+                               voice_speculative=True, monthly_reply_llm_usd=1)
+        edge = PreviewEdge()
+        messages, audio = [], []
+        async def send(msg):
+            messages.append(msg)
+        async def emit_pcm(token, data):
+            audio.append(data)
+        async def classify(controller, text):
+            return {'reaction':'neutral'}, {}
+        store = MemoryStore(Path(path)/'talk.db')
+        s = FastVoiceSession(cfg, store, path, edge, send, emit_pcm)
+        self.addAsyncCleanup(s.close)
+        uid = uuid.uuid4().hex
+        async def feed(data, count):
+            for _ in range(count):
+                await s.audio_chunk(uid, data)
+                await asyncio.sleep(.002)
+        with patch('ravora.early_reaction.EarlyReactions._classify', classify):
+            await s.start_audio(uid, 'ja-JP')
+            await feed(sound(100), 52)
+            await edge.notify(dict(kind='stt_partial', text='いまの説明をもう一度聞かせてくれる？', stability=.9))
+            await feed(bytes(3200), 4)
+            await asyncio.wait_for(edge.drafted.wait(), 2)
+            edge.drafted.clear()
+            await feed(sound(100), 4)
+            await edge.notify(dict(kind='stt_partial', text=edge.text, stability=.9))
+            await feed(bytes(3200), 4)
+            await asyncio.wait_for(edge.drafted.wait(), 2)
+            self.assertFalse(edge.spoken or audio)
+            await s.end_audio(uid)
+            edge.confirm.set()
+            await asyncio.wait_for(s.task, 4)
+        self.assertEqual(s.phase, 'generated', messages)
+        self.assertEqual(edge.spoken, ['順番に話すよ。'])
+        lead = next(m for m in messages if m['kind'] == 'complete')['metrics']['voice_lead']
+        self.assertEqual((lead['draft_attempts'], lead['draft_result'], lead['adopted']), (2, 'matched', True))
+        # 捨てた案の生成1回、採用した案の生成と合成の2回。費用の記録も両方残る。
+        self.assertEqual(lead['draft_requests'], 3)
+        with store.connect() as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM api_usage WHERE provider='gemini' AND attempted=1").fetchone()[0], 2)
+            self.assertEqual(db.execute("SELECT count(*) FROM conversation_turns WHERE viewer='voice-draft' AND (comment!='' OR reply!='' OR played=1)").fetchone()[0], 0)
+
+    async def check_early_finish(self, *, rest=None, cfg=None, noise=False, stop=False):
+        """自動終話で、1本目の認識を先に閉じてから入力の終わりまで通す。"""
+        path = self.enterContext(tempfile.TemporaryDirectory())
+        cfg = ProviderSettings(**{**dict(api_enabled=True, stt_api_enabled=True, memory_enabled=False,
+                                         voice_speculative=True, monthly_reply_llm_usd=1), **(cfg or {})})
+        edge = SplitEdge(rest)
+        messages, audio = [], []
+        async def send(msg):
+            messages.append(msg)
+        async def emit_pcm(token, data):
+            audio.append(data)
+        async def classify(controller, text):
+            return {'reaction':'neutral'}, {}
+        store = MemoryStore(Path(path)/'talk.db')
+        s = FastVoiceSession(cfg, store, path, edge, send, emit_pcm)
+        self.addAsyncCleanup(s.close)
+        uid = uuid.uuid4().hex
+        fed = bytearray()
+        async def feed(data, count):
+            for _ in range(count):
+                if s.audio_end:
+                    return
+                await s.audio_chunk(uid, data)
+                fed.extend(data)
+                await asyncio.sleep(.004)
+        with patch('ravora.early_reaction.EarlyReactions._classify', classify):
+            await s.start_audio(uid, 'ja-JP', end_mode='auto')
+            await feed(sound(100), 52)
+            await edge.notify(dict(kind='stt_partial', text=edge.text, stability=.9))
+            await feed(bytes(3200), 7)
+            closed_early = edge.ended.is_set()
+            self.assertFalse(s.audio_end)
+            self.assertFalse(edge.spoken or audio)
+            if stop:
+                tasks = asyncio.all_tasks()
+                self.assertTrue(any('keep_listening' in repr(t) for t in tasks))
+                await s.cancel()
+                self.assertFalse(any('keep_listening' in repr(t) for t in asyncio.all_tasks()))
+                self.assertFalse(edge.spoken or audio)
+                return closed_early, s, store, edge, messages, bytes(fed)
+            if rest is not None or noise:
+                await feed(sound(20 if noise else 100), 1 if noise else 6)
+                if rest:
+                    await asyncio.wait_for(edge.second.wait(), 2)
+                    await edge.notify(dict(kind='stt_partial', text=rest, stability=.9))
+            await feed(bytes(3200), 40)
+            await asyncio.wait_for(s.task, 4)
+        self.assertEqual(s.phase, 'generated', messages[-3:])
+        return closed_early, s, store, edge, messages, bytes(fed)
+
+    def recorded(self, store):
+        with store.connect() as db:
+            return db.execute("SELECT input_state,request_attempted,duration_seconds,stt_diagnostics FROM developer_inputs ORDER BY rowid").fetchall()
+
+    async def test_recognition_closes_early_but_speech_waits_for_the_end(self):
+        closed, s, store, edge, messages, fed = await self.check_early_finish()
+        self.assertTrue(closed)
+        self.assertEqual(len(edge.received), 1)
+        self.assertLess(len(edge.received[0]), len(fed))
+        self.assertEqual(fed[:len(edge.received[0])], edge.received[0])
+        self.assertEqual(edge.spoken, ['順番に話すよ。'])
+        kinds = [m['kind'] for m in messages]
+        self.assertEqual(kinds.count('input_complete'), 1)
+        lead = next(m for m in messages if m['kind'] == 'complete')['metrics']['voice_lead']
+        self.assertTrue(lead['adopted'])
+        self.assertNotIn('stt_resumed', lead)
+        self.assertEqual(len(self.recorded(store)), 1)
+
+    async def test_speech_after_the_early_close_is_never_lost(self):
+        rest = 'いや、やっぱり短くまとめてくれる？'
+        closed, s, store, edge, messages, fed = await self.check_early_finish(rest=rest)
+        self.assertTrue(closed)
+        # 二本の認識に渡した音声をつなぐと、入力した音声と完全に一致する。
+        self.assertEqual(len(edge.received), 2)
+        self.assertEqual(b''.join(edge.received), fed)
+        self.assertEqual(edge.spoken, ['ここでやめるよ。'])
+        self.assertEqual(edge.requested[-1], edge.text+' '+rest)
+        partial = [m for m in messages if m['kind'] == 'stt_partial'][-1]
+        self.assertEqual(partial['text'], edge.text+' '+rest)
+        self.assertNotIn('tail', partial)
+        offsets = [m for m in messages if m['kind'] == 'input_complete']
+        self.assertEqual(len(offsets), 1)
+        first, second = self.recorded(store)
+        self.assertEqual((second[0], second[1]), ('completed', 1))
+        self.assertEqual(json.loads(second[3])['provider_billed_seconds'], 2)
+        self.assertEqual(json.loads(first[3])['provider_billed_seconds'], 1)
+
+    async def test_noise_after_the_early_close_keeps_the_confirmed_words(self):
+        closed, s, store, edge, messages, fed = await self.check_early_finish(noise=True)
+        self.assertTrue(closed)
+        self.assertEqual(b''.join(edge.received), fed)
+        self.assertEqual(edge.requested[-1], edge.text)
+        self.assertEqual(self.recorded(store)[1][0], 'empty')
+        lead = next(m for m in messages if m['kind'] == 'complete')['metrics']['voice_lead']
+        # 物音の前の案は捨て、確定した同じ文面から作り直した案だけを使う。
+        self.assertTrue(lead['stt_resumed'])
+        self.assertEqual((lead['draft_attempts'], lead['draft_result']), (2, 'matched'))
+
+    async def test_no_early_close_without_room_for_another_recognition(self):
+        closed, s, store, edge, messages, fed = await self.check_early_finish(cfg=dict(stt_session_requests=1))
+        self.assertFalse(closed)
+        self.assertEqual(edge.received, [fed])
+        self.assertEqual(len(self.recorded(store)), 1)
+
+    async def test_cancel_after_the_early_close_stops_listening(self):
+        closed, *_ = await self.check_early_finish(stop=True)
+        self.assertTrue(closed)
 
     async def test_adopt_only_after_transcript_matches(self):
         await self.check()

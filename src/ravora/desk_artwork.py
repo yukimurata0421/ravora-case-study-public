@@ -413,3 +413,23 @@ def listener_note(view):
         _text(draw, 20, 78, "チャットはいつでも気軽にどうぞ", size=20, color=_CREAM, bold=True, width=420, anchor="lm")
         _text(draw, 20, 118, "感想やツッコミ、リクエストも待ってます", size=18, color=_SUBTEXT, bold=False, width=420, anchor="lm")
     return _round_card(img, 18)
+
+
+def _ease_out_cubic(t):
+    t = max(0.0, min(1.0, t))
+    return 1.0 - (1.0 - t) ** 3
+
+
+def _stamp_transform(progress):
+    """1.32 -> 0.96 -> 1.00 の端正な押印イージングを返す。"""
+    t = max(0.0, min(1.0, float(progress)))
+    if t >= 1.0:
+        return 1.0, 1.0
+    alpha = _ease_out_cubic(min(1.0, t / 0.45))
+    if t < 0.72:
+        u = _ease_out_cubic(t / 0.72)
+        scale = 1.32 + (0.96 - 1.32) * u
+    else:
+        u = _ease_out_cubic((t - 0.72) / 0.28)
+        scale = 0.96 + (1.00 - 0.96) * u
+    return scale, alpha

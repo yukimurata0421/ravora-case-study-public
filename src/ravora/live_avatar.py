@@ -23,13 +23,22 @@ import websocket
 from ravora.live_media import FPS, RATE, SAMPLES, Stage
 from ravora.settings import SettingsError
 
+RIGS = ('ray-v2', 'ray-v3')
+
+
+def _rig(renderer):
+    if renderer == 'ray-v3':
+        from ravora import ray_v3
+        return ray_v3
+    from ravora import ray_v2
+    return ray_v2
+
 
 def bind_program_avatar(server, root, config):
     """Load only the selected model's pinned public assets at startup."""
     section = config.get('program_avatar', {})
-    if section.get('renderer') == 'ray-v2':
-        from ravora.ray_v2 import bind
-        return bind(server,root,section)
+    if section.get('renderer') in RIGS:
+        return _rig(section['renderer']).bind(server,root,section)
     if not section or section.get('renderer') == 'pngtuber':
         from ravora.pngtuber import pngtuber_binding
         server.avatar_assets, server.avatar_manifest = pngtuber_binding(root, config)
@@ -72,6 +81,16 @@ def mouth_aperture(clip):
 def _decode_rgb(encoded):
     with Image.open(io.BytesIO(base64.b64decode(encoded, validate=True))) as image:
         return image.convert('RGB')
+
+
+def _with_room(image, room):
+    # 非同期描画で同じ絵を再利用しても紙と文字の動きを一致させる。
+    if room is not None:
+        if isinstance(image, av.VideoFrame):
+            image.opaque = room
+        else:
+            image.info['ray_room'] = room
+    return image
 
 
 class BustPose:
@@ -132,6 +151,8 @@ class ProgramAvatar:
         self.pose = None
         self.pose_decoder = None
         self.video_poses = True
+        self.pose_lead = 1
+        self.gpu_decode = False
         try:
             binary = next((str(p) for p in (Path('/opt/google/chrome/chrome'),
                           Path('/snap/chromium/current/usr/lib/chromium-browser/chrome')) if p.is_file()),
@@ -171,7 +192,7 @@ class ProgramAvatar:
             self.resources.callback(self.socket.close)
             while time.monotonic() < deadline:
                 self.renderer = self.evaluate('window.programAvatar?.then(a=>a.renderer)')
-                if self.renderer in ('rig','sprites','psd2live','ray-v2'):
+                if self.renderer in ('rig','sprites','psd2live',*RIGS):
                     break
                 time.sleep(.05)
             else:
@@ -205,14 +226,14 @@ class ProgramAvatar:
                     raise SettingsError('PROGRAM_AVATAR_DRAW_FAILED')
                 return result['result'].get('value')
 
-    def render(self, frame, stage, clip):
+    def render(self, frame, stage, clip, shot=None):
         clip = clip if stage.speaker == 'Ray' else None
         elapsed = clip.frame_start / (2*RATE) if clip else None
         bust = self.renderer == 'psd2live'
         aperture = mouth_aperture(clip) if bust else 0.
-        if self.renderer == 'ray-v2':
-            from ravora.ray_v2 import controls
-            aperture = controls(stage,clip,lead_frames=1)
+        if self.renderer in RIGS:
+            view = dict(shot=shot) if self.renderer == 'ray-v3' else {}
+            aperture = _rig(self.renderer).controls(stage,clip,lead_frames=self.pose_lead,**view)
             clip = None
         with self.condition:
             if self.failure:
@@ -246,23 +267,58 @@ class ProgramAvatar:
                 self.failure = SettingsError('PROGRAM_AVATAR_DRAW_FAILED')
 
     def draw(self, frame, stage, clip, elapsed, aperture=0., *, pipelined=False):
-        if self.renderer == 'ray-v2':
-            from ravora.ray_v2 import controls
-            values = aperture or controls(stage,clip)
+        if self.renderer in RIGS:
+            values = aperture or _rig(self.renderer).controls(stage,clip)
             args = json.dumps([frame,FPS,*values,pipelined and self.video_poses],allow_nan=False)
             data = self.evaluate('window.programAvatar.then(a=>a.draw(...'+args+'))')
+            room = None
+            if self.renderer == 'ray-v3' and isinstance(data, dict):
+                room = data.get('room')
+                data = data.get('jpeg', data)
+            if self.renderer == 'ray-v3' and pipelined and self.video_poses:
+                # V3 の初回は圧縮を開始し、次の呼び出しでその絵が届く。
+                # 番組側の受け渡しと合わせ、確保済みの音声内だけ2枚先を読む。
+                if data is None:
+                    self.pose_lead = 2
+                    return None
+                if isinstance(data, str):
+                    self.video_poses = False
+                    self.pose_lead = 1
+                    self.pose_decoder = None
             if isinstance(data,str):
-                return _decode_rgb(data)
+                return _with_room(_decode_rgb(data), room)
             try:
+                packet = base64.b64decode(data['packet'],validate=True)
+                if self.pose_decoder is None and self.gpu_decode:
+                    # Only the first packet is guaranteed to be independently decodable.
+                    # Never reset the browser's prediction chain during a compositor swap.
+                    try:
+                        from av.codec.hwaccel import HWAccel
+                        decoder = av.CodecContext.create('h264','r', hwaccel=HWAccel(
+                            'cuda', allow_software_fallback=False))
+                        decoder.thread_count = 1
+                        decoded, = decoder.decode(av.Packet(packet))
+                        if not decoder.is_hwaccel or decoded.format.name != 'nv12':
+                            raise ValueError('NVDEC_FORMAT')
+                        self.pose_decoder = decoder
+                        print('JA_VIDEO_NVDEC active', flush=True)
+                        return _with_room(decoded, room)
+                    except (ImportError, av.FFmpegError, RuntimeError, ValueError, TypeError) as exc:
+                        self.gpu_decode = False
+                        print('JA_VIDEO_NVDEC_FALLBACK', type(exc).__name__, flush=True)
                 if self.pose_decoder is None:
                     self.pose_decoder = av.CodecContext.create('h264','r')
                     self.pose_decoder.thread_count = 1
-                decoded, = self.pose_decoder.decode(av.Packet(base64.b64decode(data['packet'],validate=True)))
+                decoded, = self.pose_decoder.decode(av.Packet(packet))
+                if self.gpu_decode and decoded.format.name == 'nv12':
+                    return _with_room(decoded, room)
                 rgba = decoded.reformat(format='rgba')
                 plane = rgba.planes[0]
-                return Image.frombuffer('RGBA',(rgba.width,rgba.height),plane,'raw','RGBA',plane.line_size,1)
+                image = Image.frombuffer('RGBA',(rgba.width,rgba.height),plane,'raw','RGBA',plane.line_size,1)
+                return _with_room(image, room)
             except (av.FFmpegError,ValueError):
                 self.video_poses = False
+                self.pose_lead = 1
                 self.pose_decoder = None
                 return self.draw(frame,stage,clip,elapsed,aperture)
         if self.renderer == 'psd2live':

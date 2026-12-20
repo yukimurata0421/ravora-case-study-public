@@ -26,6 +26,15 @@ The [Japanese news editor](docs/japanese-news-editing.md) revisits rejected
 commentary using the reporting behind each story. A 46-story replay gained
 18 minutes of speech. It also repeated more phrases.
 
+### Ray's room
+
+![Ray in the v3 room with a fictional night-train story and a spoken subtitle](docs/media/ray-v3-room.png)
+
+The v3 camera moves between a desk, a close-up and two discussion boards.
+Ray can look thoughtful during a pause. Only spoken lines get new subtitles.
+[Build or select the room](avatar/README.md#ray-v3-room) and
+[follow a Japanese voice turn from recognition to playback](docs/conversation-controls.md#optional-japanese-voice-drafts).
+
 ### From news to a tier board
 
 In the optional Japanese evening program, Ray ranks ten items at a time.
@@ -63,9 +72,10 @@ environment at the repository root.
 ```bash
 python3 -m pip install '.[youtube-live]'
 ravora-ray-preview desk.png
+ravora-ray-preview --room room.png
 ```
 
-The command starts a temporary loopback server, renders one frame and exits.
+Each command starts a temporary loopback server, renders one frame and exits.
 It needs no channel, credentials, speech engine or model calls.
 [Inspect the rig and rebuild the browser bundle](avatar/README.md).
 The [avatar tools](avatar/README.md#render-eight-expressions) measure the
@@ -247,7 +257,7 @@ details from Japanese and English conversations.
 
 ## Scope
 
-This snapshot includes Ray v2's layered artwork, motion code and browser bundle.
+This snapshot includes the layered artwork, motion code and browser bundles for Ray v2 and v3.
 Private recordings, conversation databases, model weights and deployment
 settings stay outside the repository.
 

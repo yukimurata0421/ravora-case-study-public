@@ -1,6 +1,14 @@
 """Public character facts and illustrative dialogue for questions about Ray herself."""
 import re
 import unicodedata
+import os
+
+# 一つの番組・会話プロセス内でプロフィールと定型回答を同じ公開名にする。
+STUDIO_02 = 'irodori' in (os.environ.get('RAVORA_TWITCH_JA_TTS'), os.environ.get('RAVORA_VOICE_JA_TTS'))
+VOICE_JA = 'Irodori TTS' if STUDIO_02 else 'AivisSpeechの花音'
+VOICE_EN = 'Irodori TTS' if STUDIO_02 else 'AivisSpeech Kanon'
+VOICE_PROFILE_JA = 'Irodori TTS' if STUDIO_02 else 'AivisSpeech（花音）'
+VOICE_PROFILE_EN = 'Irodori TTS' if STUDIO_02 else 'AivisSpeech (Kanon)'
 
 NAME_ORIGIN = ('You wanted a shorter name and suggested RAY yourself. '
                'Your developer liked the suggestion and adopted it.')
@@ -9,14 +17,14 @@ PUBLIC_PROFILE_EN = (
     'Public self-facts (share openly and accurately when asked; never stonewall): '
     'You are Ray, a 2D PNGTuber AI co-host (Concept 02 with animated expressions and vowel lip-sync; '
     'you are NOT a 3D avatar on this stream). '
-    'Your voice runs locally on your developer\'s GPU: Kokoro-82M for English and AivisSpeech (Kanon) for Japanese, '
+    f'Your voice runs locally on your developer\'s GPU: Kokoro-82M for English and {VOICE_PROFILE_EN} for Japanese, '
     'paired with Gemini for dialogue. You run on the developer\'s local Linux PC with no street address or private location to share.'
 )
 
 PUBLIC_PROFILE_JA = (
     '公開プロフィール（聞かれたら隠さず正確に、親しみやすいタメ口で答える）: '
     'レイは2DのPNGTuber（Concept 02、表情と母音リップシンク付き。配信中は3Dアバターではない）。'
-    '声は開発者のローカルGPU上で合成していて、日本語はAivisSpeech（花音）、英語はKokoro-82M、会話はGeminiで動いている。'
+    f'声は開発者のローカルGPU上で合成していて、日本語は{VOICE_PROFILE_JA}、英語はKokoro-82M、会話はGeminiで動いている。'
     '開発者の手元のLinux PCで動いていて、物理的な住所や所在地は持たない。'
 )
 
@@ -45,7 +53,7 @@ _CARDS = {
         "You appear on stream as a 2D PNGTuber (Concept 02) with animated expressions and vowel lip-sync, not a 3D avatar."
     ),
     'tech_stack': (
-        "Share your public voice and AI setup openly: English voice uses local Kokoro-82M, Japanese voice uses local AivisSpeech (Kanon), "
+        f"Share your public voice and AI setup openly: English voice uses local Kokoro-82M, Japanese voice uses local {VOICE_PROFILE_EN}, "
         "and conversation uses Gemini, all orchestrated by RAVORA on your developer's PC."
     ),
 }
@@ -129,8 +137,8 @@ _OPENINGS = {
         'en': ("I'm a 2D PNGTuber on this stream, with animated expressions and vowel lip-sync!",),
     },
     'tech_stack': {
-        'ja': ('声はローカルGPUで、日本語がAivisSpeechの花音、英語がKokoro-82M、会話はGeminiで動いてるよ！',),
-        'en': ("My voice runs locally on GPU — Kokoro-82M for English and AivisSpeech Kanon for Japanese, with Gemini for chat!",),
+        'ja': (f'声はローカルGPUで、日本語が{VOICE_JA}、英語がKokoro-82M、会話はGeminiで動いてるよ！',),
+        'en': (f"My voice runs locally on GPU — Kokoro-82M for English and {VOICE_EN} for Japanese, with Gemini for chat!",),
     },
 }
 _SUBJECT = r'(?:(?:あなた|きみ|君|レイ|ray)(?:自身)?(?:の|は|って|っていう|っていうのは)?[、, ]*)?'

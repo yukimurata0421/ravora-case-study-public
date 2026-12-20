@@ -77,6 +77,23 @@ class EarlyReactions:
             'prefix_ready_at':prefix_ready,'phase':'partial'}
         self.wake.set()
 
+    def offer_pause(self, message):
+        """短い間でSTT確定済みの前半だけを既存の途中判定枠に渡す。"""
+        if (not self.japanese_voice or not self.active or self.partial_started or self.sealed
+                or not self.latest or self.latest['phase'] != 'partial' or not self.current()):
+            return
+        from ravora.host_delivery import stable_interim
+        if stable_interim(self.latest, stability=self.s.early_reaction_stability):
+            return
+        text = message.get('text', '')
+        chars = message.get('final_chars', 0)
+        if not 0 < chars < len(text) or clean(text,1000) != self.latest['text']:
+            return
+        prefix = clean(text[:chars],1000)
+        if stable_interim(dict(text=prefix, segment_final=True)) and self.latest['key'].startswith(normalized(prefix)):
+            self.latest['pause_prefix'] = prefix
+            self.wake.set()
+
     def seal(self,text):
         # Stop new partial requests without cancelling one already in flight.
         self.sealed=True
@@ -173,6 +190,8 @@ class EarlyReactions:
             if snapshot['phase']=='partial':
                 if self.partial_started or self.sealed:continue
                 if self.japanese_voice:
+                    if prefix := snapshot.get('pause_prefix'):
+                        snapshot.update(text=prefix, key=normalized(prefix), segment_final=True)
                     from ravora.host_delivery import stable_interim
                     if not stable_interim(snapshot, stability=self.s.early_reaction_stability):
                         continue

@@ -18,7 +18,7 @@ from ravora.dell_microphone import open_microphone
 from ravora.input_records import InputRecords
 from ravora.edge_grpc import EdgeClients,EdgeError,pcm_wave
 from ravora.early_reaction import EarlyReactions
-from ravora.host_pipeline import VoiceLead, asks_for_reply
+from ravora.host_pipeline import PhrasePause, VoiceLead, asks_for_reply, turn_cue
 from ravora.developer_identity import viewer_key
 from ravora.memory_worker import MemoryWorker
 from ravora.relationships import viewer_details_supplied
@@ -28,6 +28,7 @@ from ravora.persona import (AVATAR_NAME, DEVELOPER_SPEAKER, JAPANESE_QUESTION_WI
 from ravora.providers import ProviderError
 from ravora.conversation_grounding import current_evidence, dialogue_evidence, followup_subject, opening_evidence
 from ravora.safety import TurnFence
+from ravora.voice_activity import QuietSpeech
 from ravora.settings import CONVERSATION_LANGUAGES, streaming_voice
 from ravora.semantic_memory import load_speech_background
 from ravora.conversation import SentenceBuffer
@@ -63,12 +64,28 @@ class SpeechEndpoint:
         self.has_text = False
         self.japanese = japanese
         self.adaptive = adaptive
-        self.changed_at = None
+        self.pause = PhrasePause() if adaptive and japanese else None
+        self.changed_at = self.previous_change = None
         self.interim = ''
         self.stable = False
+        self.segment_final = False
         self.heard_until = -1
         self.last_end = ''
         self.repeated_end = False
+        self.short_split = False
+        self.quiet_speech = QuietSpeech() if self.pause else None
+
+    @property
+    def diagnostics(self):
+        detector = self.quiet_speech
+        return dict(silero=bool(detector and detector.model),
+                    quiet_voice_ms=detector.added_ms if detector else 0,
+                    ignored_bursts=detector.ignored_bursts if detector else 0)
+
+    def split_here(self):
+        if self.quiet_speech:
+            self.quiet_speech.split = True
+            self.short_split = bool(self.last_loud_ms and self.last_loud_ms < 8000)
 
     def transcript(self, message, end_ms):
         text = message.get('text', '').strip()
@@ -76,13 +93,16 @@ class SpeechEndpoint:
             return
         self.has_text = True
         if self.interim != text:
+            prefix = self.interim.rstrip('。？！!?')
+            self.previous_change = self.changed_at if prefix and text.startswith(prefix) else None
             self.changed_at = end_ms
         self.interim = text
         self.heard_until = end_ms
         ending = text.rstrip('。！!？?')[-6:]
         self.repeated_end = len(ending) >= 4 and self.last_end == ending
         self.last_end = ending
-        self.stable = message.get('segment_final') is True or (message.get('stability') or 0) >= .8
+        self.segment_final = message.get('segment_final') is True
+        self.stable = self.segment_final or (message.get('stability') or 0) >= .8
 
     def observe_samples(self, end_ms, samples, power):
         if not self.japanese:
@@ -93,7 +113,7 @@ class SpeechEndpoint:
         for pos in range(0, len(samples), 160):
             block = samples[pos:pos+160]
             stop = end_ms - (len(samples)-pos-len(block))/16
-            self.observe_pcm(stop, sum(x*x for x in block), len(block))
+            self.observe_pcm(stop, sum(x*x for x in block), len(block), block)
 
     def activity(self, event):
         offset = event['offset_ms']
@@ -102,12 +122,63 @@ class SpeechEndpoint:
         self.event_ms = offset
         self.speech_ended = event['type'] == 'SPEECH_ACTIVITY_END'
 
-    def observe_pcm(self, end_ms, power, samples):
+    def observe_pcm(self, end_ms, power, samples, block=None):
         # Local energy vetoes a late cloud END if the speaker has already resumed.
-        if power >= samples * (32768 * .01) ** 2:  # -40 dBFS RMS
+        voiced = power >= samples * (32768 * .01) ** 2  # -40 dBFS RMS
+        if self.quiet_speech and block is not None:
+            quiet = end_ms - (self.last_loud_ms or end_ms)
+            voiced = self.quiet_speech.observe(block, power, quiet, end_ms, voiced)
+        if self.pause:
+            self.pause.feed(end_ms, voiced, samples / 16)
+        if voiced:
             self.last_loud_ms = end_ms
 
+    def recognizer_behind(self, end_ms):
+        """長い無音中にも未確定部分が伸びる場合、STTのみ閉じて残りを受け取る。"""
+        voice = self.last_loud_ms
+        if (not self.pause or not self.pause.active or not voice or voice < 8000
+                or len(self.interim) < 100 or self.segment_final or self.stable
+                or not self.quiet_speech.model or self.quiet_speech.waiting(end_ms)
+                or self.quiet_speech.probability >= .20 or end_ms - voice < 650
+                or self.previous_change is None or self.previous_change < voice + 300
+                or self.changed_at - self.previous_change < 60 or end_ms - self.changed_at > 150):
+            return False
+        tail = self.interim.rstrip('。').rsplit('。', 1)[-1]
+        return bool(tail and turn_cue(tail) != 'wait' and not _THINKING.search(tail)
+                    and not _CONTINUING.search(tail))
+
+    def can_finish_segment(self, end_ms, draft_text):
+        """長尺の分割認識で、末尾の無音待ちと最後のSTT区間の確定を重ねられるか。
+
+        入力停止・発話許可には使わない。呼出側は入力を継続し、再発声時は
+        保持した末尾を次の認識区間へ渡し、全文を再照合する必要がある。
+        """
+        # Long complete requests already have a draft and a stable transcript
+        # window. Closing only the first RPC does not end capture.
+        minimum_quiet = 400 if self.last_loud_ms and self.last_loud_ms >= 8000 and len(self.interim) >= 100 else 550
+        if (not self.pause or self.quiet_speech.burst_start is not None or self.quiet_speech.attack_power is not None
+                or not self.last_loud_ms or not self.interim or not draft_text
+                or self.changed_at is None or end_ms - self.changed_at < 120
+                or self.heard_until < self.last_loud_ms - 100
+                or end_ms - self.last_loud_ms < minimum_quiet
+                or ' '.join(self.interim.split()) != draft_text):
+            return False
+        tail = self.interim.rstrip('。').rsplit('。', 1)[-1]
+        cue = turn_cue(tail)
+        if cue == 'wait' or _CONTINUING.search(tail) or (_THINKING.search(tail) and cue != 'request'):
+            return False
+        if cue == 'feedback':
+            return self.speech_ended and self.event_ms >= self.last_loud_ms
+        return bool(cue == 'request' or _INVITE.search(tail) or asks_for_reply(tail)
+                    or re.search(r'(?:[てで]よ|[てで]るの[？?])[。？！!?]?$', tail))
+
     def end_reason(self, end_ms):
+        # Short requests are frequently followed by a correction after a breath.
+        # STT can already finish in parallel; do not hand the floor over yet.
+        if self.short_split and self.last_loud_ms and end_ms - self.last_loud_ms < 1050:
+            return None
+        if self.quiet_speech and self.quiet_speech.waiting(end_ms):
+            return None
         if self.speech_ended:
             pause = self.silence_ms
             reason = 'speech_activity_end'
@@ -130,19 +201,40 @@ class SpeechEndpoint:
             if self.adaptive and voiced_until > 0:
                 # 発話権を渡す前に、言い直しの余地を残す。仮案の準備は別に進める。
                 quiet = end_ms - voiced_until
-                if quiet < 850:
+                # 区切り後の80ms未満の単発音にも仮案は失効させる。
+                # 長尺で、終了通知と直近の認識が揃う場合のみ、待機の起点を戻せる。
+                burst = self.pause.before_burst
+                short_burst = (long_turn and burst is not None and quiet >= 450
+                               and end_ms - burst >= 850 and self.speech_ended
+                               and self.event_ms >= burst and self.heard_until >= voiced_until)
+                if quiet < 850 and not short_burst:
                     return None
                 settled = self.changed_at is not None and end_ms-self.changed_at >= 180
                 current = self.heard_until >= voiced_until and (self.stable or self.changed_at >= voiced_until)
                 # 完結した依頼の直後に弱い語末が残る場合も、クラウドの終了を照合する。
                 if fresh and self.speech_ended and self.event_ms >= voiced_until and self.stable:
                     current = True
-                if (settled and current and not (thinking or incomplete) and len(tail) >= 4
-                        and (explicit or question or asks_for_reply(tail)
+                cue = turn_cue(tail) if self.pause.active or self.segment_final else ''
+                if cue == 'wait':
+                    thinking = True
+                if (settled and current and not incomplete and len(tail) >= 4
+                        and (not thinking or cue == 'request')
+                        and (explicit or question or cue == 'request' or asks_for_reply(tail)
                              or re.search(r'(?:お願いし(?:ます|たい)|[てで]よ)[。？！!?]?$', tail))):
                     if self.speech_ended and self.event_ms >= voiced_until:
                         return 'speech_activity_end'
                     return 'request_silence'
+                # 長い説明に続く評価は、クラウドの区間確定と終了通知の両方を待つ。
+                if (cue == 'feedback' and self.segment_final and settled and current
+                        and self.speech_ended and self.event_ms >= voiced_until):
+                    return 'speech_activity_end'
+                if quiet < 850:
+                    return None
+                # 短い返事は文字数だけで長い独白と扱わない。クラウドの区間確定も必要。
+                if (self.pause.active and voiced_until < 8000 and quiet >= 1200
+                        and self.segment_final and settled and current and self.speech_ended
+                        and self.event_ms >= voiced_until and not (thinking or incomplete)):
+                    return 'speech_activity_end'
                 # STTの古い末尾を再発声後の終話に流用しない。
                 if self.heard_until < voiced_until:
                     pause = max(pause, 1600)
@@ -164,6 +256,20 @@ class SpeechEndpoint:
         if end_ms - max(self.event_ms, self.last_loud_ms or 0) >= pause:
             return reason
         return None
+
+
+class EarlyFinish:
+    """先に閉じた認識区間と、その後の音声。再発声がなければ音声は破棄する。"""
+    def __init__(self, mark):
+        self.mark = mark
+        self.resumed = False
+        self.decided = asyncio.Event()
+        self.audio = asyncio.Queue()
+        self.task = None
+
+    async def frames(self):
+        while (value := await self.audio.get()) is not None:
+            yield value
 
 
 class SpeechOnset:
@@ -212,6 +318,9 @@ class FastVoiceSession:
         self.generated_asked=None
         self.prompts={lang:conversation_prompt(self.s.persona,self.s.persona_file,reply_style=self.s.reply_style,language=lang)
                       for lang in CONVERSATION_LANGUAGES}
+        self.spoken_prompt = (conversation_prompt(self.s.persona, self.s.persona_file,
+                              reply_style=self.s.reply_style, language='ja-JP', spoken_cohost=True)
+                              if self.s.voice_cohost_preview else None)
         self.store=store;self.output=Path(output);self.clients=clients;self.send=send_json;self.send_pcm=send_pcm;self.mock=mock
         self.phone_aligner=phone_aligner;self.dialogue_reactions=dialogue_reactions
         self.inbox=CommentInbox(store,capacity=settings.comment_queue_size,ttl=settings.comment_ttl,
@@ -231,14 +340,32 @@ class FastVoiceSession:
     def evaluate(self,method,*args,**kwargs):
         if self.evaluation is not None:
             return self.evaluation.call(method,self.key,*args,**kwargs)
+    def local_speech(self,language):
+        return self.clients.local_speech(language) if isinstance(self.clients,EdgeClients) else None
+    def reply_prompt(self, language, text, *, spoken):
+        # 仮案と確定経路で、長い日本語音声にだけ同じ共演用の指示を使う。
+        if (self.spoken_prompt and spoken and language == 'ja-JP' and len(text) >= 100
+                and self.local_speech(language) is not None):
+            return self.spoken_prompt
+        return self.prompts[language]
+    @property
+    def max_input_seconds(self):
+        return self.s.voice_stream_max_seconds or self.s.stt_max_seconds
+
+    def output_rate(self, language):
+        return getattr(self.local_speech(language), 'sample_rate', 24000)
+
     def public(self):
+        local=self.local_speech(self.s.voice_input_language)
         return {'profile':'fast_streaming','avatar_name':AVATAR_NAME,'api_enabled':self.s.api_enabled,'stt_api_enabled':self.s.stt_api_enabled,
             'input_language':self.s.voice_input_language,'stt_region':self.s.voice_stt_region,'stt_model':self.s.voice_stt_model,
-            'llm_model':self.s.gemini_model,'persona':self.s.persona,'reply_style':self.s.reply_style,'tts_voice':streaming_voice(self.s.voice_tts_voice,self.s.voice_input_language),'tts_region':self.s.voice_tts_region,
-            'tts_pitch_semitones':0 if self.mock else self.s.pitch,'tts_speaking_rate':self.s.speaking_rate,
-            'sample_rate':24000,'input_chunk_ms':self.s.voice_input_chunk_ms,'jitter_buffer_ms':self.s.voice_jitter_buffer_ms,
+            'llm_model':self.s.gemini_model,'persona':self.s.persona,'reply_style':self.s.reply_style,'tts_voice':local.voice if local else streaming_voice(self.s.voice_tts_voice,self.s.voice_input_language),'tts_region':'local' if local else self.s.voice_tts_region,
+            'tts_pitch_semitones':0 if self.mock or local else self.s.pitch,'tts_speaking_rate':1. if local else self.s.speaking_rate,
+            'sample_rate':self.output_rate(self.s.voice_input_language),
+            'sample_rates':{lang:self.output_rate(lang) for lang in CONVERSATION_LANGUAGES},
+            'input_chunk_ms':self.s.voice_input_chunk_ms,'jitter_buffer_ms':self.s.voice_jitter_buffer_ms,
             'handsfree_onset_dbfs':self.s.handsfree_onset_dbfs,
-            'max_seconds':self.s.stt_max_seconds,'memory_enabled':self.s.memory_enabled,
+            'max_seconds':self.max_input_seconds,'memory_enabled':self.s.memory_enabled,
             'early_reaction_enabled':self.s.early_reaction_enabled,'early_reaction_max_requests':self.s.early_reaction_max_requests,
             'phone_alignment':self.phone_aligner is not None,'mock':self.mock}
     def allowed(self):
@@ -331,7 +458,7 @@ class FastVoiceSession:
     async def capture_dell(self, key, input_id, language, device):
         # The WebSocket remains responsive while the device opens. Reserve STT only after PCM arrives.
         chunk_bytes = self.s.voice_input_chunk_ms * 32
-        limit = self.s.stt_max_seconds * 32000
+        limit = self.max_input_seconds * 32000
         loop = asyncio.get_running_loop()
         reason = 'duration_limit'
         try:
@@ -352,7 +479,7 @@ class FastVoiceSession:
                 while len(self.capture_pending) >= chunk_bytes:
                     self.accept_pcm(input_id, bytes(self.capture_pending[:chunk_bytes]), source='dell')
                     del self.capture_pending[:chunk_bytes]
-                deadline = loop.time() + self.s.stt_max_seconds
+                deadline = loop.time() + self.max_input_seconds
                 while self.audio_size < limit:
                     size = min(chunk_bytes, limit - self.audio_size) - len(self.capture_pending)
                     if not size:
@@ -398,16 +525,21 @@ class FastVoiceSession:
             self.reflex=SpeechOnset(self.s.handsfree_onset_dbfs)
         # Reserve the maximum duration before an open-ended microphone RPC.
         # Actual transmitted duration is separately retained in diagnostics, never refunded.
-        self.records.prepare_audio(key,SimpleNamespace(duration=self.s.stt_max_seconds),self.s,'cloud_speech_grpc',self.s.voice_stt_model)
+        self.records.prepare_audio(key,SimpleNamespace(duration=self.max_input_seconds),self.s,'cloud_speech_grpc',self.s.voice_stt_model)
         if not self.mock and not self.records.dispatch(key,self.s):
             self.phase='failed';await self.send({'kind':'error','code':self.records.info(key)['code']});return
         if self.mock:self.records.state(key,'simulated')
-        if self.s.early_reaction_enabled:
-            self.early=self.make_reactions(key,input_id)
-            self.early.japanese_voice = language == 'ja-JP' and not self.mock
-            self.early.warm_final_connection()
+        if not self.s.voice_cohost_preview:
+            self._start_reactions(key, language)
         self.task=asyncio.create_task(self.audio_run(key,language))
         await self.send({'kind':'listening','input_id':input_id})
+
+    def _start_reactions(self, key, language):
+        if self.s.early_reaction_enabled:
+            self.early=self.make_reactions(key,self.input_id)
+            self.early.japanese_voice = language == 'ja-JP' and not self.mock
+            self.early.warm_final_connection()
+
     async def finish_capture(self, input_id, reason):
         key = self.key
         await self.end_audio(input_id, reason=reason)
@@ -434,7 +566,7 @@ class FastVoiceSession:
             while len(data) > 3200:
                 self.accept_pcm(input_id, data[:3200], source='windows')
                 data = data[3200:]
-        limit = self.s.stt_max_seconds * 32000
+        limit = self.max_input_seconds * 32000
         if self.endpoint and 0 < len(data) <= 6400 and len(data) % 2 == 0:
             data = data[:limit-self.audio_size]
         self.accept_pcm(input_id, data, source='windows')
@@ -446,7 +578,7 @@ class FastVoiceSession:
     def accept_pcm(self,input_id,data,*,source):
         if source!=self.input_source:raise EdgeError('MIC_SOURCE_MISMATCH')
         if input_id!=self.input_id or self.phase!='listening' or self.audio_end:raise EdgeError('STALE_MIC_AUDIO')
-        if not data or len(data)%2 or len(data)>6400 or self.audio_size+len(data)>self.s.stt_max_seconds*32000:raise EdgeError('INPUT_AUDIO_LIMIT')
+        if not data or len(data)%2 or len(data)>6400 or self.audio_size+len(data)>self.max_input_seconds*32000:raise EdgeError('INPUT_AUDIO_LIMIT')
         samples=array('h');samples.frombytes(data)
         if __import__('sys').byteorder!='little':samples.byteswap()
         power=sum(x*x for x in samples)
@@ -472,6 +604,14 @@ class FastVoiceSession:
         self.phase='transcribing'
         await self.stop_capture()
     async def audio_run(self,key,language):
+        with self.store.voice_input_connection():
+            # 判定タスクにもこの入力専用の接続を継承させる。各書き込みの
+            # コミット、送信前の使用枠確認と失効確認は従来どおり独立して行う。
+            if self.s.voice_cohost_preview and self.input_current(key):
+                self._start_reactions(key, language)
+            await self._recognize_and_respond(key, language)
+
+    async def _recognize_and_respond(self,key,language):
         begin=time.monotonic();input_id=self.input_id;early=self.early
         def lookup(text):
             if not self.s.memory_enabled:
@@ -486,58 +626,210 @@ class FastVoiceSession:
                 and getattr(self.clients.generate,'ray_public_output',False)):
             from ravora.fast_draft import FastDraft
             draft=FastDraft(self,key,lead)
-        energy=self.endpoint or SpeechEndpoint(800,japanese=True)
+            if self.s.voice_parallel_delivery:
+                from ravora.voice_delivery import ParallelDelivery
+                lead.delivery = ParallelDelivery(self, key)
+        def prepare_draft(text,estimate):
+            nonlocal draft
+            if lead.attempts>1:draft=draft.renew()
+            return draft.prepare(text,estimate)
+        local_overlap = bool(self.s.voice_local_overlap and draft and self.local_speech(language) is not None)
+        manual_preview = bool(local_overlap and self.s.voice_cohost_preview and self.end_mode == 'manual')
+        # 手動時は入力側に endpoint を取り付けない。無音はSTTの区切りにだけ使う。
+        energy = self.endpoint or SpeechEndpoint(800, japanese=True, adaptive=manual_preview)
+        detector = energy if self.endpoint or manual_preview else None
         sent=0
         stopped_at=None
         reflex=self.reflex
         self.reflex=None
         def consider(update=False):
-            if not draft or not self.input_current(key) or sent<5000:return
+            if not lead or not self.input_current(key):return
+            if energy.pause:
+                lead.checkpoint(energy.pause, sent, early.offer_pause)
+            if not draft:return
+            if lead.metrics.get('draft_result') == 'voice_resumed' and not draft.discarded:
+                draft.discard()
             after=0 if stopped_at is None else (time.monotonic()-stopped_at)*1000
             lead.offer(sent,sent-(energy.last_loud_ms or sent)+after,stopped_at is not None,
-                       early.delivery.get('partial'),draft.prepare,update=update)
+                       early.delivery.get('partial'),prepare_draft,update=update,pause=energy.pause)
+        # The file upload limit remains independent of the live streaming limit.
+        stream_limit = {'max_seconds': self.max_input_seconds} if self.max_input_seconds > 30 else {}
         billing_usage = {}
         onset_settings = {'handsfree_onset_dbfs':self.s.handsfree_onset_dbfs} if self.end_mode=='handsfree' else {}
         queue=self.queue
-        async def frames():
+        split=None
+        overlap = local_overlap and detector is not None
+
+        tail_check = None
+        if overlap and self.endpoint and self.s.voice_tail_check:
+            from ravora.voice_tail import TailCheck
+            tail_check = TailCheck(self, key, input_id, lead)
+
+        def prime():
+            # 入力キューを最後まで消費し、再発声がないときに限る。
+            if not overlap or stopped_at is None or (split and split.resumed):
+                return
+            latest = lead.latest
+            if latest and latest.get('segment_final'):
+                draft.prime_local(latest['text'], 'primary_final')
+            elif (latest and tail_check and not draft.audio_allowed.is_set()
+                  and tail_check.matches(latest['text'], energy.last_loud_ms)):
+                draft.prime_local(latest['text'], 'tail_agreement')
+            elif (manual_preview and not split and latest and len(latest['text']) >= 100
+                  and energy.last_loud_ms and sent - energy.last_loud_ms >= 200
+                  and 0 <= sent - lead.position <= 300 and lead.position >= energy.last_loud_ms
+                  and turn_cue(latest['text']) != 'wait' and asks_for_reply(latest['text'])):
+                # 停止操作の後、質問の語尾まで届いていればローカル音声だけ先行できる。
+                # STTの訂正や推定・文脈の相違があれば確定時の照合で捨てる。
+                draft.prime_local(latest['text'], 'stopped_question')
+
+        async def arrive(value):
             nonlocal sent,stopped_at,reflex
+            if value is None:
+                stopped_at=time.monotonic()
+                consider()
+                prime()
+                return
+            sent+=len(value)/32
+            if tail_check and not split:
+                tail_check.add(value)
+            if reflex and reflex.feed(value,visual=True) is not None:
+                reflex=None
+                if self.input_current(key) and not self.audio_end:
+                    await self.send({'kind':'listen_onset','input_id':input_id})
+            if lead and (draft or energy.pause):
+                if not self.endpoint:
+                    samples=array('h')
+                    samples.frombytes(value)
+                    energy.observe_samples(sent,samples,0)
+                if split and not split.resumed and (energy.last_loud_ms or 0)>split.mark:
+                    # 手動入力はこのフレームで初めて音量を観測する。直後の停止でも取りこぼさない。
+                    split.resumed=lead.metrics['stt_resumed']=True
+                    lead.resumed()
+                    lead.latest=None
+                    split.decided.set()
+                consider()
+                if tail_check and not split and not self.audio_end:
+                    tail_check.consider(sent, energy, lead.latest, prime)
+        def can_finish_early():
+            # 再発声分を送れない場合は閉じない。手動では長い依頼の末尾だけを対象にする。
+            if not draft or not detector or self.audio_end:
+                return False
+            if manual_preview and (sent < 8000 or len(energy.interim) < 100):
+                return False
+            settled = lead.binding and energy.can_finish_segment(sent,lead.binding[0])
+            behind = not manual_preview and not settled and energy.recognizer_behind(sent)
+            if not (settled or behind) or not self.records.can_dispatch(
+                    self.max_input_seconds-int(sent/1000), self.s):
+                return False
+            if behind:
+                lead.metrics['stt_close_for_lag'] = True
+            return True
+        async def keep_listening():
+            try:
+                while True:
+                    value=await queue.get()
+                    await arrive(value)
+                    if value is None:
+                        await emit({'kind':'input_complete','input_seconds':sent/1000})
+                        return
+                    split.audio.put_nowait(value)
+            finally:
+                split.audio.put_nowait(None)
+                split.decided.set()
+        async def frames():
+            nonlocal split
             while True:
                 value=await queue.get()
-                if value is None:
-                    stopped_at=time.monotonic()
-                    consider()
-                    return
-                sent+=len(value)/32
-                if reflex and reflex.feed(value,visual=True) is not None:
-                    reflex=None
-                    if self.input_current(key) and not self.audio_end:
-                        await self.send({'kind':'listen_onset','input_id':input_id})
-                if draft:
-                    if not self.endpoint:
-                        samples=array('h')
-                        samples.frombytes(value)
-                        energy.observe_samples(sent,samples,0)
-                    consider()
+                await arrive(value)
+                if value is None:return
                 yield value
+                if can_finish_early():
+                    split=EarlyFinish(sent)
+                    energy.split_here()
+                    lead.metrics['stt_early_finish_ms']=round(sent)
+                    split.task=asyncio.create_task(keep_listening())
+                    return
         async def emit(value):
             if self.input_current(key):
+                if value.get('kind')=='input_complete' and split and not self.audio_end:return
                 if value.get('kind')=='stt_activity':
                     self.evaluate('event',{'kind':'stt_activity','type':value.get('type'),'offset_ms':value.get('offset_ms')})
-                    if self.endpoint and not self.audio_end:self.endpoint.activity(value)
+                    if detector and not self.audio_end:detector.activity(value)
                     return
                 if value.get('kind')=='stt_partial':
-                    if lead:
-                        lead.observe(value,sent)
-                        consider(True)
-                    if self.endpoint and not self.audio_end:self.endpoint.transcript(value,self.audio_size/32)
+                    # 先に閉じた区間の遅い結果を、その後の発声まで聞き取ったものとして扱わない。
+                    offset = value.pop('fixed_until_ms', None)
+                    if tail_check and not split:
+                        tail_check.observe(offset)
+                    first_part = split and not value.pop('tail',False)
+                    if first_part and split.resumed:
+                        return  # 遅着した前半の結果を、訂正後の仮案には使わない。
+                    limit=split.mark if first_part else float('inf')
+                    if detector and not self.audio_end:detector.transcript(value,min(limit,self.audio_size/32))
                     if early is not None:early.offer(value)
+                    if lead:
+                        lead.observe(value,min(limit,sent))
+                        consider(True)
+                        if tail_check and not split and not self.audio_end:
+                            tail_check.consider(sent, energy, value, prime)
+                        prime()
                 await self.send({**value,'input_id':input_id,'stt_elapsed_ms':(time.monotonic()-begin)*1000})
+        async def transcribe_rest(prefix):
+            """再発声後の認識。時刻と文面は発話全体のものに直してから渡す。"""
+            async def emit_rest(value):
+                kind=value.get('kind')
+                if kind=='input_complete':return
+                if kind=='stt_activity':value={**value,'offset_ms':value['offset_ms']+split.mark}
+                if kind=='stt_partial':
+                    if value['text'].strip():
+                        energy.quiet_speech.words = True
+                    value={**value,'text':prefix+' '+value['text'],'final_chars':len(prefix)+1+value.get('final_chars',0),'tail':True}
+                await emit(value)
+            seconds=self.max_input_seconds-int(split.mark/1000)
+            rest,_=self.records.create(hashlib.sha256((input_id+':rest').encode()).hexdigest()[:32],'audio',b'')
+            self.records.prepare_audio(rest,SimpleNamespace(duration=seconds),self.s,'cloud_speech_grpc',self.s.voice_stt_model)
+            if not self.records.dispatch(rest,self.s):raise EdgeError(self.records.info(rest)['code'] or 'STT_SESSION_LIMIT')
+            billing={};started=time.monotonic();state,code='completed',None
+            try:
+                value,_=await self.clients.transcribe_frames(split.frames(),emit_rest,model=self.s.voice_stt_model,
+                    timeout=self.s.stt_timeout,language=language,billing_usage=billing,**stream_limit)
+                return value
+            except BaseException as exc:
+                code=error_code(exc)
+                if code=='STT_NO_FINAL_TRANSCRIPT':
+                    # 咳や物音だけなら、先に確定した文面をそのまま使う。
+                    state='empty'
+                    tail = energy.quiet_speech
+                    if tail.words or tail.speech_ms >= 100:
+                        # Do not answer the pre-correction request when the rest is unresolved.
+                        raise
+                    # 追加区間が無発話と確認できてから、確定済みの前半だけで新しく作り直す。
+                    # 破棄済みの音声や判定を復活させない。
+                    lead.observe(dict(text=prefix, final_chars=len(prefix), segment_final=True), sent)
+                    consider(True)
+                    return ''
+                state='outcome_unknown' if 'CONNECTION' in code or 'DEADLINE' in code else 'failed'
+                raise
+            finally:
+                self.records.usage(rest,{'local_diagnostics':{**billing,'part_of':key,'offset_ms':split.mark}},(time.monotonic()-started)*1000)
+                self.records.state(rest,state,code,language=language)
         try:
             text,diagnostics=await self.clients.transcribe_frames(frames(),emit,model=self.s.voice_stt_model,
-                timeout=self.s.stt_timeout,language=language,billing_usage=billing_usage)
-            if (self.input_source=='dell' or self.endpoint) and not self.audio_end:raise EdgeError('STT_ENDED_BEFORE_INPUT')
+                timeout=self.s.stt_timeout,language=language,billing_usage=billing_usage,**stream_limit)
+            if split:
+                if manual_preview:
+                    draft.prime_segment(text, split)
+                await split.decided.wait()
+                if split.resumed:
+                    text=' '.join(part for part in (text,await transcribe_rest(text)) if part)
+                    if len(text)>1000:raise EdgeError('STT_TRANSCRIPT_TOO_LONG')
+                await split.task
+                diagnostics.update(early_finish_ms=split.mark,resumed_after_finish=split.resumed)
+            if (self.input_source=='dell' or detector) and not self.audio_end:raise EdgeError('STT_ENDED_BEFORE_INPUT')
+            if detector:diagnostics.update(detector.diagnostics)
             diagnostics.update(**billing_usage,**onset_settings,input_source=self.input_source,end_mode=self.end_mode,end_reason=self.end_reason,
-                actual_audio_seconds=self.audio_size/32000,pcm_sha256=self.hash.hexdigest(),reserved_audio_seconds=self.s.stt_max_seconds)
+                actual_audio_seconds=self.audio_size/32000,pcm_sha256=self.hash.hexdigest(),reserved_audio_seconds=self.max_input_seconds)
             self.records.usage(key,{'local_diagnostics':diagnostics},(time.monotonic()-begin)*1000)
             self.evaluate('update',transcript=clean(text,1000),stt_complete_server_ms=time.monotonic()*1000,stt_pcm_sha256=self.hash.hexdigest())
             with self.store.connect() as db:db.execute('UPDATE developer_inputs SET payload_sha256=? WHERE id=?',(self.hash.hexdigest(),key))
@@ -562,11 +854,15 @@ class FastVoiceSession:
                 early=None
             self.records.usage(key,{'local_diagnostics':{**billing_usage,**onset_settings,'input_source':self.input_source,'end_mode':self.end_mode,
                 'end_reason':self.end_reason,'actual_audio_seconds':self.audio_size/32000,
-                'reserved_audio_seconds':self.s.stt_max_seconds}},(time.monotonic()-begin)*1000)
+                'reserved_audio_seconds':self.max_input_seconds}},(time.monotonic()-begin)*1000)
             if self.key==key and self.phase=='failed' and not self.cancelled.is_set() and not self.closed:
                 await self.stop_capture();await self.send({'kind':'reaction_reset','input_id':input_id})
                 await self.send({'kind':'error','code':code,'input_id':input_id})
         finally:
+            if split and not split.task.done():
+                split.task.cancel()
+                await asyncio.gather(split.task,return_exceptions=True)
+            if tail_check:await tail_check.close()
             if lead:await lead.close()
             if draft:await draft.close()
             if early is not None and not self.input_current(key):await early.close()
@@ -596,6 +892,7 @@ class FastVoiceSession:
         failure=None
         host_reply = None
         adopted = None
+        delivery_job = lead.delivery if lead else None
         metrics={'profile':'fast_streaming','first_text_ms':None,'first_pcm_ms':None,'characters':0,'pcm_packets':0,'provider_requests':0}
         try:
             comment=Comment('ray-initiative' if self.initiative else 'developer-mock' if self.mock else 'developer',
@@ -617,7 +914,11 @@ class FastVoiceSession:
             developer_speaker=self.store.start(turn,self.s.mode+':'+viewer,text,developer_id=self.s.developer_id)
             if self.early is None:self.early=self.make_reactions(key,input_id)
             self.early.bind(turn)
-            await self.send({'kind':'turn','input_id':input_id,'token':token,'text':'' if self.initiative else text})
+            sample_rate = self.output_rate(language)
+            packet_bytes = sample_rate * 2 // 10  # 100 ms
+            metrics['sample_rate'] = sample_rate
+            await self.send({'kind':'turn','input_id':input_id,'token':token,'sample_rate':sample_rate,
+                             'text':'' if self.initiative else text})
             route = DialogueRoute()
             if self.character:
                 route_history = await asyncio.to_thread(self.store.history,self.s.mode+':'+viewer,4,turn_id=turn)
@@ -642,13 +943,13 @@ class FastVoiceSession:
             elapsed=lambda:(time.monotonic()-begin)*1000
             async def emit(value):
                 if self.current(token):await self.send({**value,'token':token,'input_id':input_id,'server_elapsed_ms':elapsed()})
-            def prepare(provider,operation,model):
-                call=self.store.prepare_call(turn,provider,operation,{'profile':'fast_streaming'},model=model,mode=self.s.mode)
+            def prepare(provider,operation,model,*,local=False):
+                call=self.store.prepare_call(turn,provider,operation,{'profile':'fast_streaming'},model=model,mode='local' if local else self.s.mode)
                 if not self.current(token) or not self.source_current(turn):
                     self.store.call_state(call,'cancelled_before_send');raise EdgeError('TURN_CANCELLED')
                 if provider=='gemini' and not self.mock and self.s.monthly_reply_llm_usd:return call
                 self.store.call_state(call,'dispatched' if not self.mock else 'simulated',attempted=not self.mock)
-                if not self.mock:metrics['provider_requests']+=1
+                if not self.mock and not local:metrics['provider_requests']+=1
                 return call
             def failed(call,exc):
                 code=error_code(exc);unknown='CONNECTION' in code or 'DEADLINE' in code or code=='TURN_CANCELLED'
@@ -671,7 +972,13 @@ class FastVoiceSession:
                         metrics['semantic_wait_ms']=round((time.monotonic()-wait_started)*1000,3)
                     arrived=self.early.semantic_ready_at
                     semantic_decision=self.early.semantic if arrived is not None and arrived<=decision_deadline else None
-                    call=prepare('gemini','stream_generate',self.s.gemini_model)
+                    # 仮案の照合だけなら、同じ応答用にもう一度 API 呼出を登録しない。
+                    # 記憶・文脈の参照を記録する前、または実際の再生成前には必ず作る。
+                    if self.s.voice_cohost_preview and draft and lead.draft:
+                        if not self.current(token) or not self.source_current(turn):
+                            raise EdgeError('TURN_CANCELLED')
+                    else:
+                        call=prepare('gemini','stream_generate',self.s.gemini_model)
                     notes,strategy=self.store.conversation_memories(viewer,text,self.s,judgment=semantic_decision) if rag else ([], 'dialogue_gate')
                     notes = self.store.prior_viewer_notes(notes,viewer,self.s.mode,turn)
                     if lead:
@@ -683,6 +990,8 @@ class FastVoiceSession:
                     metrics['memory_strategy']=strategy
                     if semantic_enabled:
                         self.store.record_semantic_retrieval(turn,text,candidates,semantic_decision,used=semantic_decision is not None)
+                    if notes and not call:
+                        call=prepare('gemini','stream_generate',self.s.gemini_model)
                     self.store.record_retrievals(turn,notes,context_prepared=True,strategy=strategy,call_id=call)
                     metrics['memory_ids']=[x['memory_id'] for x in notes]
                     def read_context():
@@ -720,6 +1029,8 @@ class FastVoiceSession:
                         context = []
                     else:
                         history = history + opening
+                    if context and not call:
+                        call=prepare('gemini','stream_generate',self.s.gemini_model)
                     self.store.record_context_retrievals(turn,context,call_id=call,prepared=True)
                     metrics['context_tiers']=[e['tier'] for e in context];metrics['context_items']=len(context)
                     lookup=time.monotonic()
@@ -728,7 +1039,8 @@ class FastVoiceSession:
                         background['viewer_details_supplied'] = own_detail
                     metrics['relationship_lookup_ms']=round((time.monotonic()-lookup)*1000,3)
                     reaction=(self.early.value or {}).get('reaction') if semantic_decision else None
-                    prompt=self.prompts[language]+listener_instruction(strategy,reaction)+storage_direction(text,self.s.memory_ttl_days)
+                    prompt=self.reply_prompt(language, text, spoken=developer_speaker and self.early.japanese_voice)
+                    prompt+=listener_instruction(strategy,reaction)+storage_direction(text,self.s.memory_ttl_days)
                     if developer_speaker:prompt+=DEVELOPER_SPEAKER
                     delivery = None
                     if developer_speaker and self.early.japanese_voice and self.key == key:
@@ -747,7 +1059,11 @@ class FastVoiceSession:
                     if (structured and developer_speaker and self.early.japanese_voice
                             and isinstance(self.clients, EdgeClients)):
                         from ravora.host_reply import HostReply
-                        host_reply = HostReply(delivery, self.s.max_reply_chars, focus=draft is not None, source=text)
+                        native = getattr(self.local_speech(language), 'native_acting', False) is True
+                        if delivery_job:
+                            delivery_job.offer(text, final=True)
+                        host_reply = HostReply(delivery, self.s.max_reply_chars, kanon=native,
+                                               focus=draft is not None, source=text)
                     elif delivery:
                         prompt += delivery.instruction()
                     decoder=PublicDecoder(structured=structured,buffer=SentenceBuffer(self.s.sentence_chars),plan=plan,limit=self.s.max_reply_chars) if plan else None
@@ -768,6 +1084,8 @@ class FastVoiceSession:
                         timing_args['host_reply'] = True
                         if host_reply.focus:
                             timing_args['focus_host_tail'] = True
+                            if self.s.voice_hedge_ms != 1300:
+                                timing_args['voice_hedge_ms'] = self.s.voice_hedge_ms
                     if ground:
                         timing_args['grounding'] = ground
                         metrics['conversation_grounding'] = ground.mode
@@ -787,12 +1105,12 @@ class FastVoiceSession:
                     if (pending and draft and not (notes or context or background or candidates)
                             and (draft.options is None or draft.options == options)):
                         if draft.options == options:
-                            draft.audio_allowed.set()
+                            draft.authorize()
                         candidate = await pending
                         if candidate and candidate.options == options:
-                            candidate.audio_allowed.set()
+                            candidate.authorize()
                             adopted = candidate
-                            self.store.call_state(call,'cancelled_before_send')
+                            if call:self.store.call_state(call,'cancelled_before_send')
                             call=None
                     if draft and lead.draft:
                         lead.metrics['adopted'] = bool(adopted)
@@ -801,6 +1119,8 @@ class FastVoiceSession:
                     if adopted:
                         stream = adopted.replay()
                     else:
+                        if not call:
+                            call=prepare('gemini','stream_generate',self.s.gemini_model)
                         generation_started=True
                         stream = self.clients.generate(text,**timing_args,developer_speaker=developer_speaker,model=self.s.gemini_model,prompt=prompt,history=history,memories=notes,context=context,relationship=background,language=language)
                     async for delta in stream:
@@ -841,6 +1161,8 @@ class FastVoiceSession:
                             if host_reply:
                                 metrics['host_delivery_selected'] = host_reply.decision
                                 metrics['host_delivery_model'] = host_reply.model_choice
+                                if host_reply.kanon:
+                                    metrics['voice_acting'] = host_reply.acting
                                 metrics['host_capability_corrected'] = host_reply.corrected
                         metrics['character_state_updates']=self.character.metrics()['state_updates']
                     if call:self.store.call_state(call,'accepted')
@@ -855,7 +1177,9 @@ class FastVoiceSession:
                     if call and generation_started:
                         self.store.call_usage(call,usage if isinstance(self.clients,EdgeClients) else getattr(self.clients,'llm_usage',{}))
                     await put(None)
-            deferred_reserve=bool(lead and lead.draft)
+            local_voice=self.local_speech(language)
+            # ローカル合成は文字数枠を使わない。Google へ切り替える時に確保する。
+            deferred_reserve=bool(lead and lead.draft or local_voice)
             reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars) if not self.mock and not deferred_reserve else None
             tasks=[asyncio.create_task(generate())]
             call=None
@@ -878,6 +1202,20 @@ class FastVoiceSession:
                         if first_delta is None:raise EdgeError(errors[0] if errors else 'EMPTY_GENERATED_REPLY')
                     if adopted:
                         audio_stream=adopted.audio(first_delta)
+                    elif local_voice:
+                        call=prepare('tts','synthesize_parts',local_voice.voice,local=True)
+                        metrics['tts_route']=getattr(local_voice, 'route', 'kanon')
+                        def fallback(remaining,exc):
+                            nonlocal call,reservation
+                            code=error_code(exc)
+                            self.store.call_state(call,'failed',code=code);call=None
+                            metrics.update(tts_route='google_after_local',tts_fallback=code)
+                            reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars)
+                            call=prepare('tts','streaming_synthesize',streaming_voice(self.s.voice_tts_voice,language))
+                            return self.clients.synthesize_stream(remaining,language=language)
+                        if host_reply and host_reply.kanon:
+                            local_voice = local_voice.with_acting(lambda: host_reply.acting)
+                        audio_stream=local_voice.stream(texts(),fallback)
                     else:
                         if deferred_reserve and not self.mock:
                             reservation=self.store.reserve(self.s.max_reply_chars,self.s.monthly_tts_chars)
@@ -891,12 +1229,21 @@ class FastVoiceSession:
                                 if errors or reply != [host_reply.preview.speech]:
                                     raise EdgeError(errors[0] if errors else 'PUBLIC_OUTPUT_PREVIEW_MISMATCH')
                             if not self.current(token) or not self.source_current(turn):raise EdgeError('TURN_CANCELLED')
-                            if len(pcm)%2 or len(audio)+len(pcm)>30*48000:raise EdgeError('PCM_LIMIT_OR_ALIGNMENT')
-                            if metrics['first_pcm_ms'] is None:metrics['first_pcm_ms']=elapsed()
+                            if len(pcm)%2 or len(audio)+len(pcm)>30*2*sample_rate:raise EdgeError('PCM_LIMIT_OR_ALIGNMENT')
+                            if metrics['first_pcm_ms'] is None:
+                                metrics['first_pcm_ms']=elapsed()
+                                if host_reply and delivery_job:
+                                    # 最初の送出時点で判定を固定。遅着時に演技や履歴を上書きしない。
+                                    choice = delivery_job.ready(text)
+                                    metrics['host_delivery_fallback'] = host_reply.decision
+                                    metrics['host_delivery_parallel'] = choice
+                                    if choice:
+                                        host_reply.decision = choice
+                                        metrics['host_delivery_selected'] = choice
                             audio.extend(pcm)
-                            for index in range(0,len(pcm),4800):
+                            for index in range(0,len(pcm),packet_bytes):
                                 if not self.current(token):raise EdgeError('TURN_CANCELLED')
-                                await self.send_pcm(token,pcm[index:index+4800]);metrics['pcm_packets']+=1
+                                await self.send_pcm(token,pcm[index:index+packet_bytes]);metrics['pcm_packets']+=1
                     await asyncio.gather(*tasks)
                 if errors:raise EdgeError(errors[0])
                 if not audio or not reply:raise EdgeError('EMPTY_GENERATED_REPLY')
@@ -906,9 +1253,9 @@ class FastVoiceSession:
                 if call:failed(call,exc)
                 raise
             if not self.source_current(turn):raise EdgeError('COMMENT_NO_LONGER_AVAILABLE')
-            path=self.output/(turn+'-0.wav');path.write_bytes(pcm_wave(audio,24000));self.expected_frames=len(audio)//2
+            path=self.output/(turn+'-0.wav');path.write_bytes(pcm_wave(audio,sample_rate));self.expected_frames=len(audio)//2
             metrics['first_audio_ready_ms']=elapsed()
-            self.store.record_utterance(turn,0,''.join(reply),path,self.expected_frames/24000)
+            self.store.record_utterance(turn,0,''.join(reply),path,self.expected_frames/sample_rate)
             # The worklet can drain a short reply while its phonemes are still being estimated.
             await emit({'kind': 'audio_end', 'frames': self.expected_frames})
             if self.phone_aligner is not None and language=='en-US':
@@ -925,9 +1272,13 @@ class FastVoiceSession:
             metrics.update(jev_requests=self.early.sequence,
                 early_reaction_requests=self.early.phase_requests['partial'],final_reaction_requests=self.early.phase_requests['final'],
                 early_reactions_emitted=self.early.phase_emitted['partial'])
+            if adopted and adopted.tts_route:metrics.update(adopted.tts_route)
             if draft:
-                lead.metrics['draft_requests'] = draft.requests
-                metrics['provider_requests'] += draft.requests
+                lead.metrics['draft_requests'] = draft.total_requests
+                metrics['provider_requests'] += draft.total_requests
+            if delivery_job:
+                metrics['classification_requests'] = delivery_job.requests
+                metrics['provider_requests'] += delivery_job.requests
             if not self.mock:metrics['provider_requests']+=self.early.sequence
             metrics.update(total_ms=elapsed(),pcm_frames=self.expected_frames)
             if self.character:
@@ -1014,6 +1365,7 @@ class FastVoiceSession:
         self.prepare(input_id,'text',text.encode())
         self.followup=thread
         self.initiative=True;self.phase='responding'
-        await self.send({'kind':'initiative','input_id':input_id,'topic':thread.topic})
+        await self.send({'kind':'initiative','input_id':input_id,'topic':thread.topic,
+                         'sample_rate':self.output_rate(self.conversation_language)})
         self.task=asyncio.create_task(self.respond(text,self.conversation_language))
         return True

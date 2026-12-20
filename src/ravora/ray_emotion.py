@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 
+from ravora.jev_models import LTS, SCHEDULED_MODELS
 from ravora.providers import ProviderError, Transport
 
 LOG = logging.getLogger(__name__)
@@ -91,7 +92,7 @@ def prepared_scores(store, slot):
 def judge(store, settings, turn, index, state, cancelled, transport=None):
     """Keep every send inside the scheduled auxiliary ledger. Never forward raw provider content."""
     if cancelled() or not (store.scheduled_budget and settings.api_enabled and settings.mode == 'cloud'
-                           and settings.jev_key and settings.jev_model == 'jev-1.14.0'):
+                           and settings.jev_key and settings.jev_model in SCHEDULED_MODELS):
         return None
     key = store.prepare_call(turn, 'jev', 'chunk_expression',
                              dict(chunk=index, section=state['section'], characters=len(state['current'])),
@@ -115,6 +116,8 @@ def judge(store, settings, turn, index, state, cancelled, transport=None):
         usage = answer.get('usage') or {}
         store.call_usage(key, dict(input_tokens=usage.get('input_tokens'), output_tokens=usage.get('output_tokens'),
                                    total_tokens=usage.get('total_tokens'), response_model=answer.get('model')))
+        if settings.jev_model == LTS and answer.get('model') != LTS:
+            raise ProviderError('JEV_MODEL_MISMATCH')
         scores = validate({k: v.get('noul') for k, v in answer['answers'].items()
                            if isinstance(v, dict) and v.get('type') == 'noul'})
         if cancelled():
@@ -216,8 +219,8 @@ def attach(stack, pipeline, slot, config, *, transport=None):
     controller = pipeline.bridge.controller
     s = controller.s
     if (getattr(slot, 'arm', None) != 'ja-19' or not controller.store.scheduled_budget
-            or config.get('program_avatar', {}).get('renderer') != 'ray-v2'
-            or s.mode != 'cloud' or not s.api_enabled or not s.jev_key or s.jev_model != 'jev-1.14.0'):
+            or config.get('program_avatar', {}).get('renderer') not in ('ray-v2', 'ray-v3')
+            or s.mode != 'cloud' or not s.api_enabled or not s.jev_key or s.jev_model not in SCHEDULED_MODELS):
         return
     engine = ChunkEmotions(controller.store, s, slot.start, transport=transport)
     stack.callback(engine.close)

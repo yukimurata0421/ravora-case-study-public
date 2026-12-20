@@ -235,6 +235,7 @@ class Scene:
             jst = timezone(timedelta(hours=9))
             hours = '–'.join(datetime.fromtimestamp(t, jst).strftime('%H:%M') for t in (slot.start, slot.end))
         self.overlay = Overlay(directory, live=live, animated=animated, hours=hours)
+        self.video = None
         self.avatar = self.clip = self.portrait = None
         self.tick = 0
         self.last=self.frame=self.image=None
@@ -249,13 +250,18 @@ class Scene:
         return buffer.getvalue()
 
     def render(self, stage):
-        portrait = self.avatar.render(self.tick, stage, self.clip) if self.avatar else None
+        if self.video is not None and self.video.begin_frame():
+            self.last = None
+        shot = {'shot': self.overlay.direct(stage)} if getattr(self.overlay, 'room', False) else {}
+        portrait = self.avatar.render(self.tick, stage, self.clip, **shot) if self.avatar else None
         self.tick += 1
         if portrait is not None:
             self.portrait = portrait
-        if stage != self.last or portrait is not None or stage.thinking or stage.host_speaking or self.overlay.clock_changed():
-            image = self.overlay.compose(stage, self.portrait, tick=self.tick)
-            frame=av.VideoFrame.from_image(image).reformat(format='yuv420p',dst_colorspace='ITU709')
+        if stage != self.last or portrait is not None or stage.thinking or stage.host_speaking or self.overlay.clock_changed() or getattr(self.overlay, 'animating', False):
+            options = {'video': self.video} if self.video is not None else {}
+            image = self.overlay.compose(stage, self.portrait, tick=self.tick, **options)
+            frame = (image if isinstance(image, av.VideoFrame) else
+                     av.VideoFrame.from_image(image).reformat(format='yuv420p',dst_colorspace='ITU709'))
             with self.lock:
                 self.last,self.image,self.frame=stage,image,frame
                 self.revision+=1
@@ -271,6 +277,8 @@ class Scene:
         if cached is not None:
             return revision, cached
         buffer=io.BytesIO()
+        if isinstance(image, av.VideoFrame):
+            image = image.to_image(src_colorspace='ITU709')
         image.save(buffer,format='JPEG',quality=86,subsampling=0)
         data=buffer.getvalue()
         with self.lock:

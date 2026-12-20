@@ -58,6 +58,23 @@ class EarlyReactionTests(unittest.IsolatedAsyncioTestCase):
             columns=[row[1] for row in db.execute('PRAGMA table_info(early_reaction_calls)')]
             self.assertNotIn('text',columns)
 
+    async def test_japanese_pause_only_submits_confirmed_prefix_once(self):
+        self.early.japanese_voice=True
+        prefix='今日初めて自分でパンを焼いてみたんだ。'
+        msg=dict(text=prefix+' 本当にうまく', final_chars=len(prefix), stability=.01)
+        self.early.offer(msg)
+        self.early.offer_pause(dict(msg,final_chars=0))
+        await asyncio.sleep(.03)
+        self.assertEqual(self.calls, [])
+        self.early.offer_pause(msg)
+        await until(lambda:self.events)
+        self.early.offer_pause(msg)
+        self.early.offer(dict(text=prefix+' 実は失敗した。', stability=.92))
+        await asyncio.sleep(.03)
+        self.assertEqual(self.calls, [prefix])
+        self.assertTrue(self.events[0]['provisional'])
+        self.assertEqual(len(self.rows()), 1)
+
     async def test_low_stability_is_ignored_and_missing_stability_uses_debounce(self):
         self.offer(stability=.2);await asyncio.sleep(.12);self.assertFalse(self.calls)
         self.offer('That sounds really exciting',None);await asyncio.sleep(.05);self.assertFalse(self.calls)

@@ -473,7 +473,8 @@ class GeminiText:
             if self.relationship:
                 prompt += RELATIONSHIP_RULES
             if english_voice_fact:
-                prompt += '\nPublic voice fact: Ray uses Kokoro-82M for her English voice and AivisSpeech Kanon for Japanese. If the viewer corrects a voice-model guess, acknowledge it directly.'
+                from ravora.ray_self_disclosure import VOICE_EN
+                prompt += f'\nPublic voice fact: Ray uses Kokoro-82M for her English voice and {VOICE_EN} for Japanese. If the viewer corrects a voice-model guess, acknowledge it directly.'
             if reply_language and not speech_repair_language:
                 target = {'en': 'US English using Latin letters', 'ja': 'natural Japanese'}[reply_language]
                 prompt += (f'\nFor this reply the studio selected {target}. Write all of public_output.speech '
@@ -579,7 +580,8 @@ class GeminiText:
             if self.relationship:
                 dynamic.append(RELATIONSHIP_RULES.strip())
             if english_voice_fact:
-                dynamic.append('Public voice fact: Ray uses Kokoro-82M for her English voice and AivisSpeech Kanon for Japanese. If the viewer corrects a voice-model guess, acknowledge it directly.')
+                from ravora.ray_self_disclosure import VOICE_EN
+                dynamic.append(f'Public voice fact: Ray uses Kokoro-82M for her English voice and {VOICE_EN} for Japanese. If the viewer corrects a voice-model guess, acknowledge it directly.')
             if reply_language and not speech_repair_language:
                 target = {'en': 'US English using Latin letters', 'ja': 'natural Japanese'}[reply_language]
                 dynamic.append(
@@ -839,6 +841,9 @@ class JevReaction:
         for name in ('input_tokens','output_tokens','total_tokens'):
             value=answer.get('usage',{}).get(name)
             if type(value) is int and value>=0:self.usage[name]=value
+        from ravora.jev_models import LTS
+        if self.s.jev_model == LTS and answer.get('model') != LTS:
+            raise ProviderError('JEV_MODEL_MISMATCH')
         scores={}
         for name in reaction_questions:
             item=answer.get('answers',{}).get(name,{})
@@ -862,7 +867,8 @@ class JevReaction:
                 'reaction_subject':'ray','continuity_reactions':continuity}
         if host_delivery and result['model'] == self.s.jev_model:
             from ravora.host_delivery import parse_estimate
-            estimate = parse_estimate(answer.get('answers'), comment, partial=host_delivery == 'partial')
+            estimate = parse_estimate(answer.get('answers'), comment, partial=host_delivery == 'partial',
+                                      model=self.s.jev_model)
             if estimate:
                 result['_host_delivery'] = estimate
         if viewer_memories:

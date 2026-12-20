@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Session-scoped Japanese voice drafts, listening cues and guarded co-host replies.",
+  "source_state": "Ray v3 room and avatar, Japanese streaming recognition, guarded voice drafts and local speech synthesis.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,22 +16,21 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-18T08:31:46+09:00",
+  "updated_at_jst": "2026-12-20T20:26:36+09:00",
   "files": [
     {
       "path": ".env.example",
-      "kind": "adapted",
-      "source": ".env.example",
-      "source_sha256": "e0a68c023e9ebde293139b1b88eb3e93956ce92f1fa8eef80ba02338f5476dad",
-      "sha256": "27c2e9ff72271ecf7d0824ec56be2b08a82f2a8f0051e0a98ec24f331fe4ad74",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "0ea0a802c8401ac8c0e85406fb3fd0141a672c5205fd158420ab0a884cce5909",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": ".gitattributes",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "51db2349c1abbd3634bd3463e13763575e376d189449615ab07ae15b47815900",
-      "note": "Public documentation, dependency metadata or preserved validation record."
+      "sha256": "f4005189cd139d4cc79e6a7e270d3415f26fbee1a0508a8ff49353585d9b2dff",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": ".github/workflows/ci.yml",
@@ -51,22 +50,22 @@
       "path": "NOTICE.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b19e104513347fc138646edb77c74e760be4e2ed023acc353b251d95b7e2ebc5",
-      "note": "Public documentation, dependency metadata or preserved validation record."
+      "sha256": "5f417a892ea8f8d47c5d6fc19e3042b2e6b21076c7e4f548a80808681993d943",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "acecf8c4f2d269a933aef75eb3e38bf1f6dc68ab36254e87640709f9283a1727",
-      "note": "Portable studio documentation and fictional reading prompts."
+      "sha256": "4f3e0f558fa209585ccb5d5c56122a0d487802ee1fa78c4205c1157b526b7858",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "avatar/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "7e93b60fb583503e2cba59766561fdb0ce2aa71e794d7c97a9e31690b50fc4d9",
-      "note": "Reproduce the public avatar tools and Japanese program without private inputs."
+      "sha256": "8302bc6fc6ef24089fbcc28add743b88ae5715fdcb9489b147cdcf6b7bd1cd23",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "avatar/package-lock.json",
@@ -78,11 +77,10 @@
     },
     {
       "path": "avatar/package.json",
-      "kind": "adapted",
-      "source": "ray-avatar-v2/web/package.json",
-      "source_sha256": "cbd564c758eb30760c1aa09b749d8a3dc3f5cd74e811aea7a1a06bb9461313a1",
-      "sha256": "fe7bc5d500f8c4368f601fbaeeb28f815c02cb27fe4cba83aa2a0dfe33a33652",
-      "note": "Ray v2 rig, browser build or verified layer assets."
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "f6eeb5c11db85534edcc2760ac136f8e0cd1d1e561cfef0299f26112aa524ca9",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "avatar/scripts/build_demo_audio.py",
@@ -165,6 +163,165 @@
       "note": "Ray v2 rig, browser build or verified layer assets."
     },
     {
+      "path": "avatar/v3/src/bodyLighting.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/bodyLighting.ts",
+      "source_sha256": "d7d12cc682b575332658e37b4bf845e8d6def869961eca6011eff97006519273",
+      "sha256": "d7d12cc682b575332658e37b4bf845e8d6def869961eca6011eff97006519273",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/lipGloss.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/lipGloss.ts",
+      "source_sha256": "de6cdd896c9209a55a958dc8b5572864ed7d1731bd5c5442d83a586c4d30fcd1",
+      "sha256": "de6cdd896c9209a55a958dc8b5572864ed7d1731bd5c5442d83a586c4d30fcd1",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/audioActing.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/audioActing.ts",
+      "source_sha256": "7124085b1bb80ff51fa267f6c06d23d017263b837ad1b4ddc463d5fe0994b4a7",
+      "sha256": "7124085b1bb80ff51fa267f6c06d23d017263b837ad1b4ddc463d5fe0994b4a7",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/bioNoise.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/bioNoise.ts",
+      "source_sha256": "6b572d8502767ee1789dbefc566936f8b132891708a5d50c58b9913e235476b3",
+      "sha256": "6b572d8502767ee1789dbefc566936f8b132891708a5d50c58b9913e235476b3",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/bodyLightingMath.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/bodyLightingMath.ts",
+      "source_sha256": "d955c73837d8d2365f3a8661faa0a3e7a78224ed71f71745df6ca96b7e902120",
+      "sha256": "d955c73837d8d2365f3a8661faa0a3e7a78224ed71f71745df6ca96b7e902120",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/hardClamp.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/hardClamp.ts",
+      "source_sha256": "2756841e5851a27a6993c57cacf458c67ee29812963b5aa87f79f59e081a61d9",
+      "sha256": "2756841e5851a27a6993c57cacf458c67ee29812963b5aa87f79f59e081a61d9",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/lipLighting.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/lipLighting.ts",
+      "source_sha256": "965c8c9f451e2a3b0cd827405d2963d2abdbe41afd17b87efb17860c6bcd9fc8",
+      "sha256": "965c8c9f451e2a3b0cd827405d2963d2abdbe41afd17b87efb17860c6bcd9fc8",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/pipeline.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/pipeline.ts",
+      "source_sha256": "cc5dd3f8bafeccf4b5fa82eb81c58d97c76d0dc044dffd43ac4115b7c71ef8b5",
+      "sha256": "cc5dd3f8bafeccf4b5fa82eb81c58d97c76d0dc044dffd43ac4115b7c71ef8b5",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/prng.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/prng.ts",
+      "source_sha256": "1126713f602cba3a22da6937508299d023b4831dfcf2a73a78c212708c4d8ff5",
+      "sha256": "1126713f602cba3a22da6937508299d023b4831dfcf2a73a78c212708c4d8ff5",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/profile.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/profile.ts",
+      "source_sha256": "0bf5726251b312654dd71d1695e9a480052a608c3c50361f4c26910e67e54ab8",
+      "sha256": "0bf5726251b312654dd71d1695e9a480052a608c3c50361f4c26910e67e54ab8",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/stateResolver.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/stateResolver.ts",
+      "source_sha256": "44020c76635f644f39d8fc16dec778fc68a34f4ffbb2c628a42cf62f61f223b1",
+      "sha256": "44020c76635f644f39d8fc16dec778fc68a34f4ffbb2c628a42cf62f61f223b1",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/temporalSolver.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/temporalSolver.ts",
+      "source_sha256": "2e4c468453a5a96f9d86315e07b1a7a579dc486aeaf73b7e927cdbb3a88058e2",
+      "sha256": "2e4c468453a5a96f9d86315e07b1a7a579dc486aeaf73b7e927cdbb3a88058e2",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/motion/types.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/motion/types.ts",
+      "source_sha256": "b43e10f9568bb5c530c984967098ecf0dd8ec7a47c09be39bc34c540855a07fb",
+      "sha256": "b43e10f9568bb5c530c984967098ecf0dd8ec7a47c09be39bc34c540855a07fb",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/physics.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/physics.ts",
+      "source_sha256": "3b087d06495bb654524a4e6f03e2d125d1b308c19560ed5cafe1956834d24b3e",
+      "sha256": "3b087d06495bb654524a4e6f03e2d125d1b308c19560ed5cafe1956834d24b3e",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/presets.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/presets.ts",
+      "source_sha256": "ac340084e765255c098841a073100ad007204f21ebda3e14b4dea376f92c6822",
+      "sha256": "ac340084e765255c098841a073100ad007204f21ebda3e14b4dea376f92c6822",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/program.ts",
+      "kind": "adapted",
+      "source": "renderer/live/ray-v3.ts",
+      "source_sha256": "496ee6128ccdef052e11ca6f4dc4cf321de0025c9d73f9693cfdc19b18e16964",
+      "sha256": "5399455992a672cc21084144415877d2d194b922c0314bebfc7b57aa28ba5eef",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/rig.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/rig.ts",
+      "source_sha256": "257210c4d3d8f3893e5c2162fd90f1be0a062252cc7f22db7c1497bdd9822966",
+      "sha256": "257210c4d3d8f3893e5c2162fd90f1be0a062252cc7f22db7c1497bdd9822966",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/src/types.ts",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/src/types.ts",
+      "source_sha256": "7c121b098d6a0befa8a6ac11864e6ee8c8853c3934090d38dcaacfc524482b56",
+      "sha256": "7c121b098d6a0befa8a6ac11864e6ee8c8853c3934090d38dcaacfc524482b56",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/tsconfig.json",
+      "kind": "copied",
+      "source": "ray_avatar_v3/web/tsconfig.json",
+      "source_sha256": "016848eef5a3b4002d507380bcb0fe01b9e1eb69eee083086ccea45339c79f0b",
+      "sha256": "016848eef5a3b4002d507380bcb0fe01b9e1eb69eee083086ccea45339c79f0b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "avatar/v3/vite.config.mjs",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "2ce7285555c71c3180f58f27531cc8ba324b10f32fe7d3f9d195145e6a4af20e",
+      "note": "Portable package, configuration, public documentation or validation support."
+    },
+    {
       "path": "avatar/vite.config.mjs",
       "kind": "generated",
       "source": "case-study",
@@ -219,8 +376,8 @@
       "path": "docs/conversation-controls.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "4f49d909231491dbef2e82c9c8de45979de0d15e7dff6dfee3b94803c3363a32",
-      "note": "Portable studio documentation and fictional reading prompts."
+      "sha256": "61e5609f7a40d4782f52b8d1a1a08ec2896cf5654438c5f6f5b3b5dd085addca",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "docs/early-reactions.md",
@@ -382,6 +539,13 @@
       "note": "Finished render of the scripted dinner conversation."
     },
     {
+      "path": "docs/media/ray-v3-room.png",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "5ea73011fd04d9b4b033561883b57294897479b837804562032b207a0740cec1",
+      "note": "Offline software WebGL preview with a fictional story and subtitle."
+    },
+    {
       "path": "docs/media/voice-audition.m4a",
       "sha256": "9962ff44efc4088e50bd9a356dc3b53924fb738f482f71e9439ff139c6af9215",
       "source": "evidence/chirp3-speaker-audition-20261120T124629Z/voices-in-order.wav",
@@ -434,8 +598,8 @@
       "path": "docs/studio-operations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "7060edd0fdb54d945a1a37cdb753ad85710b5313a60def6830c6b029ce467c2c",
-      "note": "Portable studio documentation and fictional reading prompts."
+      "sha256": "95051433c684741481fd0cf7ba14ccf5c56ca5376e5668d5fe3f45366c8043dc",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "docs/twitch-live-operations-20261124.md",
@@ -528,6 +692,13 @@
       "source": "case-study",
       "sha256": "1e2f189f6663ac4152364ea9af9f9fc1ed49f1e7fa02d4299fead02a9a6ba25a",
       "note": "Opt-in example user unit with one private runtime directory per destination."
+    },
+    {
+      "path": "examples/ray-v3.toml",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "a4dd1d0e82de5d14929650b7355f0c498d86ba820bec6b7b5057edad734080f9",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "examples/relationship-report.json",
@@ -654,8 +825,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "49daedfa7994905403c2274e8cac4cc5733a02765072ecece66343683af989c0",
-      "note": "Portable studio documentation and fictional reading prompts."
+      "sha256": "49975476d78bb4509a3adf647774e4cb22c584ef9878862f5081b141da77ce35",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -920,6 +1091,13 @@
       "note": "Previous public validation record."
     },
     {
+      "path": "publication/history/2026-12-18-voice-drafts-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "52e9456788edbb42d8f8e9f018f03b1e2e89e3d4fc048cccee80bc2f5bb60fea",
+      "note": "Previous public validation record."
+    },
+    {
       "path": "publication/measurement-summary.json",
       "source": "demos/concept02-v13-early-expression/report.json",
       "source_sha256": "f59c0cd41ec8af9f09fd05cb5e4ebb2d1250988c5aa7dadce3c4b5fa05a764bf",
@@ -938,8 +1116,8 @@
       "path": "pyproject.toml",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b416ff40e29698747f32d02a4ea3154af83470a3f8120bdda14dd4d8a446e098",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "sha256": "c13bd4d65f9eb3ca2cc7b6baa96554d4ac728a3b07222bbf759db31d3f3b8344",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "scripts/Start-RayLive.ps1",
@@ -1018,6 +1196,14 @@
       "note": "Studio runtime or synthetic regression port from the development snapshot."
     },
     {
+      "path": "scripts/evaluate_jev_delivery.py",
+      "kind": "copied",
+      "source": "scripts/evaluate_jev_delivery.py",
+      "source_sha256": "78893b3ade82cc171eccf22221706a124e011f01f5ac61db16d39283f61cb1ef",
+      "sha256": "78893b3ade82cc171eccf22221706a124e011f01f5ac61db16d39283f61cb1ef",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
       "path": "scripts/evaluate_voice.py",
       "kind": "generated",
       "source": "case-study",
@@ -1031,6 +1217,14 @@
       "sha256": "8b50202ab4b915fd03f86ce13a5e297790f8be6d01a30fe9fb087114a5a833c2",
       "source_sha256": "8b50202ab4b915fd03f86ce13a5e297790f8be6d01a30fe9fb087114a5a833c2",
       "note": "Portable renderer or frame preparation code. Artwork is supplied separately."
+    },
+    {
+      "path": "scripts/irodori_service.py",
+      "kind": "adapted",
+      "source": "scripts/irodori_service.py",
+      "source_sha256": "9c741191997cb40760e4340c88eec8213a4640c8a267864dda76fee911c5038f",
+      "sha256": "753bece96cbe5cc789cbf03aad9574564b5d42ba2a8ff577fea1b00a68d99906",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
     },
     {
       "path": "scripts/kokoro_socket.py",
@@ -1067,9 +1261,9 @@
       "path": "scripts/prepare_japanese_news.py",
       "kind": "adapted",
       "source": "scripts/prepare_japanese_news.py",
-      "source_sha256": "489008e2018a6b81fb11b6c21ec633d11298bab7ae9ff5268ff0bd373e5d755e",
-      "sha256": "13823abf954aa89c0467d61d9a9370ea05f4b3f5b5376a87e2aa2ef37c3b1870",
-      "note": "Connect Japanese news and audience participation to the public studio without host controls."
+      "source_sha256": "294e2d5f9b4cbf87a996ac575e578e2338e99309fcfb9ed6525d475ccf64b58e",
+      "sha256": "bb7a435b46a57fdb95fc6d818e153ec4678ebc17ed5b91e87997f077d885cc8b",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "scripts/profile_review.py",
@@ -1181,8 +1375,8 @@
       "path": "scripts/validate_public.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "2139cc3f834044ab31819e819641936841ddcb6eb3a9ebf371e1ab7243b9d889",
-      "note": "Check the pinned font, public files, hashes, path defaults and documentation links."
+      "sha256": "b8181e5125ad3098bf6e95c6cb2b3e92589eb9f385856874f54c825ffce4805e",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "scripts/youtube_live.py",
@@ -1282,9 +1476,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "8554f3bc9729dfb90524954a0d5d241d1153c6a4c2988668e8bb3aa727ec8d57",
-      "sha256": "159e3b41aaa08d7329658a01191eb9355338e05fe35d8670785b5238cc39bf3f",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "9813b2f6b2dd14d16d9c5c8261cc11861ee5eccd0bed06c4c5ed89b0eb4a3e4a",
+      "sha256": "194652582eb5450a1332334f0235e90f2662d49f46c735e70e6af460e161a252",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -1336,10 +1530,11 @@
     },
     {
       "path": "src/ravora/desk_artwork.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/desk_artwork.py",
-      "source_sha256": "f8de26118727746c7fb1fa3d545899bece263990d06fcd03d35ebc40198c13e5",
-      "sha256": "f8de26118727746c7fb1fa3d545899bece263990d06fcd03d35ebc40198c13e5"
+      "source_sha256": "39b9b9bcd61c12f89cbf3a31cf5fe8a3aaaf6cf1dde144193757d1ad70467c71",
+      "sha256": "02b1d82a5c3c5a9be6627584f187685532c447d2e932604477bb59e1a60ddfde",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/desk_bank.py",
@@ -1427,17 +1622,17 @@
       "path": "src/ravora/early_reaction.py",
       "kind": "copied",
       "source": "src/ravora/early_reaction.py",
-      "source_sha256": "a7d6c0a956b8fb6b739e5de61f04d8755b82f145eacb8eaf005976cdd1d09bf3",
-      "sha256": "a7d6c0a956b8fb6b739e5de61f04d8755b82f145eacb8eaf005976cdd1d09bf3",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "71551314413d745a50724854c1aa017a09bf9329002a1c6441dc1b020abe1002",
+      "sha256": "71551314413d745a50724854c1aa017a09bf9329002a1c6441dc1b020abe1002",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/edge_grpc.py",
       "kind": "adapted",
       "source": "src/ravora/edge_grpc.py",
-      "source_sha256": "ae4dca907df6ccdc7d65a68b7727d97c0153829dee729fe6c506dc51143d96d9",
-      "sha256": "9bcd5f8713f6b0a058aa64afd8465fc0ba50de3a1b9e88e52066d7c2e9a1e216",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "90f66b25a436675e3f08b69872025dcc47846fb74736dbd2aad94ce2bdefef53",
+      "sha256": "14a5af7e92284c30a439641ef14236acae39e8f867d55b025fc03b6dbce7e1fe",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/english_trend_features.py",
@@ -1451,25 +1646,25 @@
       "path": "src/ravora/fast_draft.py",
       "kind": "copied",
       "source": "src/ravora/fast_draft.py",
-      "source_sha256": "a82b9bc251f88f840a56d5dea98c560181c68941315382fc8d2969f75e87470c",
-      "sha256": "a82b9bc251f88f840a56d5dea98c560181c68941315382fc8d2969f75e87470c",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "3492dfbce0ae9ccb6e323b8281eeda350267e46a609fa490aa9d206a01ca3c37",
+      "sha256": "3492dfbce0ae9ccb6e323b8281eeda350267e46a609fa490aa9d206a01ca3c37",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/fast_voice.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
-      "source_sha256": "4c634d5d9df5a18e0ec26ea0e0f85c0fbc0ceb7293dfe9c55ab4484cb2821fdb",
-      "sha256": "8b035df7982031b9e004503e83324808d6dbe55652207054c3cbedaf4632f9cd",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "05d0c4575ce9cdcc1c58afbd956b24a78ded7c8486528c77fbab2f631479b7ca",
+      "sha256": "3aa5554c514336b8f13a512beee0db2b70200c10f5ff3676943394f2fe0063f6",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/fast_voice_server.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice_server.py",
-      "source_sha256": "52ac20828139afd388a46bbd503662617adb5a0d1ba3feab432d0460d2b66e2f",
-      "sha256": "92159d61adcc74b76bb0c410da7c8c3636617effc702acf440f91f4052890850",
-      "note": "Arm shutdown handling before reporting the local console ready."
+      "source_sha256": "f23927ae688b7846ae5f42ba13b7bd4503300429a7247a8da89b0311c50f8ee4",
+      "sha256": "0b33e75a19a7f5c2e64909dac47749f84a72ccdcf061d36c68cc069ec373156c",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/fixture_evidence.py",
@@ -1488,6 +1683,14 @@
       "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
+      "path": "src/ravora/gpu_compositor.py",
+      "kind": "adapted",
+      "source": "src/ravora/gpu_compositor.py",
+      "source_sha256": "d2432c069ee5d06a37de24f8bd245debfcfbcda735e971e8dc2da75dec99557b",
+      "sha256": "4c97a115cd28be7d8a5a2d5bb07451f90337d88a49d8335e57de23625215d8e5",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
       "path": "src/ravora/host_acoustics.py",
       "kind": "copied",
       "source": "src/ravora/host_acoustics.py",
@@ -1499,25 +1702,25 @@
       "path": "src/ravora/host_delivery.py",
       "kind": "copied",
       "source": "src/ravora/host_delivery.py",
-      "source_sha256": "b8e0924d01e14365efee38607d70e9e8fcdb400e5e7ded269152767828b65d78",
-      "sha256": "b8e0924d01e14365efee38607d70e9e8fcdb400e5e7ded269152767828b65d78",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "2f0cece5bac39bb54bb1d634e3c5d68ee0288ffc53bb3fdf7c9871e6b4599b2a",
+      "sha256": "2f0cece5bac39bb54bb1d634e3c5d68ee0288ffc53bb3fdf7c9871e6b4599b2a",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/host_pipeline.py",
       "kind": "copied",
       "source": "src/ravora/host_pipeline.py",
-      "source_sha256": "f336bd5c392b089f7eb414540979ee8e56c3d6946207672f5ee0cbb79a6f2c41",
-      "sha256": "f336bd5c392b089f7eb414540979ee8e56c3d6946207672f5ee0cbb79a6f2c41",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "8c00ecf2eface0bf1ad04ed2daf7b5d882d0f58b4d9a55768ffe966f5c06cfda",
+      "sha256": "8c00ecf2eface0bf1ad04ed2daf7b5d882d0f58b4d9a55768ffe966f5c06cfda",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/host_reply.py",
       "kind": "copied",
       "source": "src/ravora/host_reply.py",
-      "source_sha256": "8600be019a0d945768e3e6161f527d518e9e2b2c797ad3e5e2fddbfe6e3c58bc",
-      "sha256": "8600be019a0d945768e3e6161f527d518e9e2b2c797ad3e5e2fddbfe6e3c58bc",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "aeb0b12d683bb66eb7c64f96c04b8d48854d3992ddd77e2f3e67f41844bb399c",
+      "sha256": "aeb0b12d683bb66eb7c64f96c04b8d48854d3992ddd77e2f3e67f41844bb399c",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/host_ser.py",
@@ -1531,9 +1734,9 @@
       "path": "src/ravora/host_text.py",
       "kind": "copied",
       "source": "src/ravora/host_text.py",
-      "source_sha256": "2122406899367d23d723f6c0976f957030434c8d83b6e38c5f99a6e5e40273f9",
-      "sha256": "2122406899367d23d723f6c0976f957030434c8d83b6e38c5f99a6e5e40273f9",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "7b3acb88c7eb2e4e4eefd5752693f373c8db2197fc2d3609558da575436206fe",
+      "sha256": "7b3acb88c7eb2e4e4eefd5752693f373c8db2197fc2d3609558da575436206fe",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/input_pipeline.py",
@@ -1545,11 +1748,83 @@
     },
     {
       "path": "src/ravora/input_records.py",
-      "sha256": "06d7a98f6f8e016f95ababf81186f218e969eff6f3d4442b5b9da93837854162",
-      "source": "src/ravora/developer.py",
-      "source_sha256": "61159a1dad4ee69b435812a0224e64154be9007d83281b258fd6a2998a5ec75e",
       "kind": "adapted",
-      "note": "Adapted to the portable archive without host tooling or original media."
+      "source": "src/ravora/developer.py",
+      "source_sha256": "a44df4e04b36d7c52deb9fcb4a12f0f56ca5b2fcb411d3ce361011f4b066c754",
+      "sha256": "cd1bc3e274913cac2cb9e5e787fb72e3ee5fba11ebd68d48e0525ce0727482f0",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
+      "path": "src/ravora/irodori_audio.py",
+      "kind": "copied",
+      "source": "src/ravora/irodori_audio.py",
+      "source_sha256": "d9da28b01c6b22580001e9945f6eb29d343c04fa5c3d0ae42b981c536400110c",
+      "sha256": "d9da28b01c6b22580001e9945f6eb29d343c04fa5c3d0ae42b981c536400110c",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_codec.py",
+      "kind": "copied",
+      "source": "src/ravora/irodori_codec.py",
+      "source_sha256": "e60d817a4713c0bc93054bd6ce2844a17d3b697b26a74935838acaee76234272",
+      "sha256": "e60d817a4713c0bc93054bd6ce2844a17d3b697b26a74935838acaee76234272",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_cuda.py",
+      "kind": "adapted",
+      "source": "src/ravora/irodori_cuda.py",
+      "source_sha256": "bfe11079dbd8cc83e67227ef14ecf7cd52f2f4f571a5c8195999d94430e32ae2",
+      "sha256": "b9425ac394b8a8a06229bb615d053a34f92a39a11d925b3ad1987f1a70463cc1",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_decode.py",
+      "kind": "copied",
+      "source": "src/ravora/irodori_decode.py",
+      "source_sha256": "6628806720443536330b1fdcf07a57659b3309b9dcf2ad9a62fb87b70bfddd21",
+      "sha256": "6628806720443536330b1fdcf07a57659b3309b9dcf2ad9a62fb87b70bfddd21",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_protocol.py",
+      "kind": "adapted",
+      "source": "src/ravora/irodori_protocol.py",
+      "source_sha256": "fd14d1625ec410adb63ba6ceba55b7ff61a187a992785037a82f5cb25b57bccf",
+      "sha256": "d93abdbb6e6690cf0a16aaaaa1382561252efa97cbb37b6af7c1b670b3c41674",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_speech.py",
+      "kind": "adapted",
+      "source": "src/ravora/irodori_speech.py",
+      "source_sha256": "a69fb8484f2a3a7ad61d8f6d77c56937d321da583ed94dffd8e755f147fa52d9",
+      "sha256": "0f93ad358f1fdb6063cb960827525c63937d9b299f2ff6362de5abaa6a950abd",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_voice.py",
+      "kind": "copied",
+      "source": "src/ravora/irodori_voice.py",
+      "source_sha256": "9829dfdc07e97858d420feed8f51ed275a2964946be54c6ab4eded5bc7b5a59a",
+      "sha256": "9829dfdc07e97858d420feed8f51ed275a2964946be54c6ab4eded5bc7b5a59a",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_weights.py",
+      "kind": "copied",
+      "source": "src/ravora/irodori_weights.py",
+      "source_sha256": "53221dcb1bb4aa7fea695a02e139009cb7e37bbffaedc2b0da69fb6858732d42",
+      "sha256": "53221dcb1bb4aa7fea695a02e139009cb7e37bbffaedc2b0da69fb6858732d42",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "src/ravora/irodori_worker.py",
+      "kind": "adapted",
+      "source": "src/ravora/irodori_worker.py",
+      "source_sha256": "1a674e13585c7ac4ac51926cfce28e1448ebdb0418e9c1949683b06e393cf1d7",
+      "sha256": "83f889869edf7eccec3aef8c7a3ee3880a11fc3159338192e13aaa3582f8f9f6",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
     },
     {
       "path": "src/ravora/japanese_announcements.py",
@@ -1734,6 +2009,14 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
+      "path": "src/ravora/jev_models.py",
+      "kind": "copied",
+      "source": "src/ravora/jev_models.py",
+      "source_sha256": "3fbc34bb018720241507b1d91cc2c6899ba4646c6f382d89f041f5202c2576de",
+      "sha256": "3fbc34bb018720241507b1d91cc2c6899ba4646c6f382d89f041f5202c2576de",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
       "path": "src/ravora/kokoro_profile.py",
       "kind": "copied",
       "source": "src/ravora/kokoro_profile.py",
@@ -1753,9 +2036,9 @@
       "path": "src/ravora/live_avatar.py",
       "kind": "adapted",
       "source": "src/ravora/live_avatar.py",
-      "source_sha256": "dc2a5216f642ae825222df21dbde483ad1946a4721e67bfccda76da501ccf778",
-      "sha256": "c093dd9348ca5fbcdec459c09e7dc2b1d62668f38c739aa2d8ca53ddea7e5e8e",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "32e9186efeb8f8191131f7385ba0920af92452fba237159707c971e586e3cb4b",
+      "sha256": "e5e215bc18f96669d6f545344556fd2ffd2749ce30d67e307f1801c76f5a39c1",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/live_bgm.py",
@@ -1793,9 +2076,9 @@
       "path": "src/ravora/live_media.py",
       "kind": "adapted",
       "source": "src/ravora/live_media.py",
-      "source_sha256": "cb7150dd54cafa92f76db88b3da781ac6771fb664acacd94c7e926c0589f42c0",
-      "sha256": "4141ffac6a1fb77ebdc06b4371f8ef0968c787898209f7e7b85d80d9d3c2e460",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "06cc194f386d0b17cf3915318febf13b9eaf6694582dee4d6345ddf669590831",
+      "sha256": "8a2606a2b4fbfbc217155e093b82f1f2ad0750206979e877a571e5be61ce51fb",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/live_metrics.py",
@@ -1817,9 +2100,9 @@
       "path": "src/ravora/live_overlay.py",
       "kind": "adapted",
       "source": "src/ravora/live_overlay.py",
-      "source_sha256": "b06f28331d4bf832fa2197aeaf8ea7d0cfba06a820dfb647d6b9a91d0855645a",
-      "sha256": "cd0b1f41904f9d55ac4d2df6bd7feb90a612d75c0f6578085a42f4f7f1545e62",
-      "note": "Japanese board invitations, reviewed speech, closing or news commentary adapted to the public player."
+      "source_sha256": "71854a70f22cb191db6dba8df2f7cb3ee93eec3cb0d6ecb620b39e8f1b9dd208",
+      "sha256": "eaf022cffdf7f373520d16b35c44479d4b62eacb102bf53a6294bd14cb712b5a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/live_program.py",
@@ -1855,11 +2138,11 @@
     },
     {
       "path": "src/ravora/live_voice.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/live_voice.py",
-      "source_sha256": "1ec02bb71e752c44b6f1a4bcd2cb87744ac81344a6889f70d9e37606396fae33",
-      "sha256": "1ec02bb71e752c44b6f1a4bcd2cb87744ac81344a6889f70d9e37606396fae33",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "738addd57087685676c4a7f641ad603611429c6f2bbbc55f3b7f80f36f5a0964",
+      "sha256": "d08baae215990ef487213d624c1aa0913954b6a4a0e64b3d362c7cfb6cf9618e",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/local_stt.py",
@@ -1868,6 +2151,14 @@
       "source_sha256": "b44d2e1c176fa93043769207a3f34d0170a8c2fa01864f98d0555ce8a73b6c8b",
       "sha256": "5c5162741d9936f24ffe0781863bedf3f59dd898dd9417e00a7cec39a248a2f9",
       "note": "Japanese co-host dialogue, local speech processing and performance controls."
+    },
+    {
+      "path": "src/ravora/local_voice.py",
+      "kind": "adapted",
+      "source": "src/ravora/local_voice.py",
+      "source_sha256": "844f4c0bae1ef7c8b7d21d87ec9c3d8765f9ec9fa27fee143164e7f174a4fe12",
+      "sha256": "75686f2efe187f4dd99be80dbe227af2f4f290949de869bfee1d424ddbaaac46",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/marked_speech.py",
@@ -2284,6 +2575,14 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
+      "path": "src/ravora/overlay_theme.py",
+      "kind": "adapted",
+      "source": "src/ravora/overlay_theme.py",
+      "source_sha256": "de2860d2bf8ab85eb2705cd9278d14dea221b95e7d0d8e286bce024f5bc1d235",
+      "sha256": "2e6338df842f321dfab1bbcaef32c9fdb396671239188c47a0f5a7ca34882ae7",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
       "path": "src/ravora/persona.py",
       "kind": "copied",
       "source": "src/ravora/persona.py",
@@ -2359,9 +2658,9 @@
       "path": "src/ravora/providers.py",
       "kind": "adapted",
       "source": "src/ravora/providers.py",
-      "source_sha256": "e4e6af04e833e9f6d5f43e8bd1ebf6ac2c78a78aad3fb0b7bd84ea6cb127be50",
-      "sha256": "8a42fee9f04f8c8ba984238d680b3531c138f7bc957abc2752eb28fd10fda9db",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "cf1aa08264c06726c82a49f504b18485526c4fa32d7f5b9b2ea6b8a5df555d3b",
+      "sha256": "c6af8e179af92dc0e3a39aa8170129f2370270df758e514abbb47d89d7ddecb7",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/public_output.py",
@@ -2391,9 +2690,9 @@
       "path": "src/ravora/ray_character.py",
       "kind": "copied",
       "source": "src/ravora/ray_character.py",
-      "source_sha256": "a991fd8c62f1ecd56f8fed991de75294cef05c3f9354da89e1671475585c4635",
-      "sha256": "a991fd8c62f1ecd56f8fed991de75294cef05c3f9354da89e1671475585c4635",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "6325d523b5ac33dd9922390df10abab0d30f9fc983f5dc64b61ecc28ae8e3d87",
+      "sha256": "6325d523b5ac33dd9922390df10abab0d30f9fc983f5dc64b61ecc28ae8e3d87",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/ray_cloud_billing.py",
@@ -2415,9 +2714,9 @@
       "path": "src/ravora/ray_emotion.py",
       "kind": "adapted",
       "source": "src/ravora/ray_emotion.py",
-      "source_sha256": "b7d096a2652ad21d0356c05d3fb240e7d7a6a0a1c9ac5bef8a68593e7c524368",
-      "sha256": "5cf40e2150784635e380c18876fc20caea884443b53c5219984246c50001e481",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "491bcdbc548703dae09aec2e748f895773cab85e047513d510afb05d22ed0acf",
+      "sha256": "6b9c07f9082735c91f80ace4bb4e09ac62271a33175272f90ea0c35235039e08",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/ray_memory.py",
@@ -2447,8 +2746,8 @@
       "path": "src/ravora/ray_preview.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "9ddb0978ceead3c885703fbdd012c7b06346c05dd48fc9b612c4d3ccfc7b2684",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "sha256": "808be09970b1d60c16b5d14fe20809be301f415b8c532660783896cbddefac52",
+      "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "src/ravora/ray_public.py",
@@ -2478,9 +2777,9 @@
       "path": "src/ravora/ray_self_disclosure.py",
       "kind": "adapted",
       "source": "src/ravora/ray_self_disclosure.py",
-      "source_sha256": "ff79ee093994bdeddbb25ed53f9729a2204fca49b7741a2a654e31cbfd8491b8",
-      "sha256": "af8b8f564ea0c8dbc77df10caade4b39353f92a8eed193ff24dae0359e14c496",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "4c68f1f49a7f412aae80e2607ffbedaacf0c28a5c068ab2bdf93598b7b5d2bb4",
+      "sha256": "1afb1a0d02e11dc775afb9a0300e556bde72ed646e812cbbdd08b0ac7cc68414",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/ray_v2.py",
@@ -2497,6 +2796,14 @@
       "source_sha256": "a7083bfd64f99690c0e6cdc404717278fe2d441424313029691a4295d1af5eb6",
       "sha256": "6c04006c5ab335eefefe682846322818391a672aab83eab72dc2c832f747cf7f",
       "note": "Japanese co-host dialogue, local speech processing and performance controls."
+    },
+    {
+      "path": "src/ravora/ray_v3.py",
+      "kind": "adapted",
+      "source": "src/ravora/ray_v3.py",
+      "source_sha256": "2e8fc6860eff079571f5d2a92e6be4a3c6de3c741bac14414386d25fd1e2a326",
+      "sha256": "b82d9cac5329263a0f34fd5c2a1a0f215d92e43bf7f62fdb9eb60ab78f85ddc8",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/relationship_demo.py",
@@ -2519,6 +2826,14 @@
       "source_sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
       "sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/room_overlay.py",
+      "kind": "adapted",
+      "source": "src/ravora/room_overlay.py",
+      "source_sha256": "097c50d1ded5c683cc36035450803b2ed10f206a02065eebcc51e9febb5a7a6a",
+      "sha256": "1c2752ebc995cb491f0ae9057c23a2e73bed0dc1330608444f0de54e111f9da8",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/safety.py",
@@ -2556,17 +2871,17 @@
       "path": "src/ravora/settings.py",
       "kind": "adapted",
       "source": "src/ravora/settings.py",
-      "source_sha256": "a3c774b9990bb9780c291ee9cac6391991299a409ad8978c04fa058e955166c3",
-      "sha256": "332001df5aa3006d71c2c5a1ecae6f160179e9741b25822e94a403250882178e",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "ff77f253b769a0de77193e967299ff51ea3c0b50d564a706fdfa6cda3d1f1207",
+      "sha256": "71bf30df4097a0bad51bfc3bd5155691b520d8937261186b646492e6030a0322",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/slot_gpu.py",
       "kind": "copied",
       "source": "src/ravora/slot_gpu.py",
-      "source_sha256": "75a96f09d121eeb543c207d0a9441a3bfb00435776afd94cd62b37e35f8632ff",
-      "sha256": "75a96f09d121eeb543c207d0a9441a3bfb00435776afd94cd62b37e35f8632ff",
-      "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+      "source_sha256": "d32613b80a82f0b368dd8747fb9ab20892d2b8d99f13628ac2c8db6e1afae8fd",
+      "sha256": "d32613b80a82f0b368dd8747fb9ab20892d2b8d99f13628ac2c8db6e1afae8fd",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/speech.py",
@@ -2588,9 +2903,9 @@
       "path": "src/ravora/spoken_language.py",
       "kind": "adapted",
       "source": "src/ravora/spoken_language.py",
-      "source_sha256": "5d36ecbef56e73830fe9125e6679e4c75a9a302b1b6ec50fecab915d37585e9c",
-      "sha256": "3e8ca4a148c668314cad9cbe832a3d30f3a56591fb9130f931704067a0871d6b",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "746534943086b53a7ded177bb75f4703ffe90251e14b6d7dcaed5d876924f597",
+      "sha256": "5b2a0e8dc8996cb4e2fa4de257d860b601986a6cf0936a5a8b3daab5f5ad75c3",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/spoken_taste.py",
@@ -2851,8 +3166,9 @@
       "path": "src/ravora/twitch_voice.py",
       "kind": "copied",
       "source": "src/ravora/twitch_voice.py",
-      "source_sha256": "0b97a55a765d0febcae7891507a529c5f499d66cf9e3cb79ce5fa4400346e360",
-      "sha256": "0b97a55a765d0febcae7891507a529c5f499d66cf9e3cb79ce5fa4400346e360"
+      "source_sha256": "d114fc8257958f646e95a7998c09778074163150564317a5ec3fb22ba769fc24",
+      "sha256": "d114fc8257958f646e95a7998c09778074163150564317a5ec3fb22ba769fc24",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/twitch_welcome.py",
@@ -2861,6 +3177,14 @@
       "source_sha256": "6041e7246f36c27d8b5b305f1afc8c50648983dc28d5386a2d8c21682304ba9c",
       "sha256": "d82fd3f9cb4d5fe7d16baaae9a7bb4ee13e99ad69420bb6f10570e35be0899e4",
       "note": "Once-per-show bilingual welcome for the verified broadcaster and live stream."
+    },
+    {
+      "path": "src/ravora/video_reload.py",
+      "kind": "adapted",
+      "source": "src/ravora/video_reload.py",
+      "source_sha256": "71ec0105d0421ad6151bc7a69fa64bb40dd6c8254f2b42af0ef9fffc6afe6cf2",
+      "sha256": "9ddc82316fa80141e04a5238112f09ec7b3c8be7b2a030355c76a56c4256090c",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "src/ravora/viewer_dialogue.py",
@@ -2895,12 +3219,36 @@
       "sha256": "d6bb6519d4b9a59c8294ccde41e2af0edfafec788e9bf8a2399fb39e00aef4a5"
     },
     {
+      "path": "src/ravora/voice_activity.py",
+      "kind": "copied",
+      "source": "src/ravora/voice_activity.py",
+      "source_sha256": "e5fab747ff81f3d281ef12efcdda5762b8f44366e51b2a2d986118b7bd2c1aae",
+      "sha256": "e5fab747ff81f3d281ef12efcdda5762b8f44366e51b2a2d986118b7bd2c1aae",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
+      "path": "src/ravora/voice_delivery.py",
+      "kind": "copied",
+      "source": "src/ravora/voice_delivery.py",
+      "source_sha256": "515bac9eff1a93fd6c3c12eac426e426687df3dd6e2569a7c4933c3822ff71df",
+      "sha256": "515bac9eff1a93fd6c3c12eac426e426687df3dd6e2569a7c4933c3822ff71df",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
       "path": "src/ravora/voice_evaluation.py",
       "kind": "adapted",
       "source": "src/ravora/voice_evaluation.py",
       "source_sha256": "615555d5e6d80ee5353208e08bfbf30a21563a60edac3c4b19183f387ff7ca3a",
       "sha256": "4608a19d86ca7ef0d8b25a8f8fbbde7c73f9164acdc32c0056df78c13b617ba6",
       "note": "Portable conversation studio, playback, observation or configuration."
+    },
+    {
+      "path": "src/ravora/voice_tail.py",
+      "kind": "copied",
+      "source": "src/ravora/voice_tail.py",
+      "source_sha256": "19d7d2fb2a286309a03f5cf50725a40decce6a3885f1513196a9269ce294eb75",
+      "sha256": "19d7d2fb2a286309a03f5cf50725a40decce6a3885f1513196a9269ce294eb75",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/web/articulation.mjs",
@@ -2930,9 +3278,9 @@
       "path": "src/ravora/web/developer/fast-app.js",
       "kind": "adapted",
       "source": "renderer/developer/fast-app.js",
-      "source_sha256": "a916c19f5b3a063db6d80757931bd52db00498ff8873671f85520e2be9c8c835",
-      "sha256": "bedc82bfaacd2aecd97c2b5337246e60d0ee440612c013ee0b893fc3d2785363",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "6a6bd6e783b830ade5848461182c35469a72c27b6b77f7abf4c2f0c6d95cf01f",
+      "sha256": "f52c118058bca1b2e25330085785512dd8dcfdb6e390bf41a2ac03f5cbb7bf99",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/web/developer/fast-index.html",
@@ -3010,9 +3358,9 @@
       "path": "src/ravora/web/developer/talk-avatar.js",
       "kind": "adapted",
       "source": "renderer/developer/talk-avatar.js",
-      "source_sha256": "7fac0d185bc4720e4666e810e40abb234d3a6e660d34c3513035a56b10eb47e4",
-      "sha256": "88b1019c405581b550abc81bc286b4727f08a6547e7ed71a70ab98efbe4c706f",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "c4e2a76210b2635a9d50884363563a872bbf9b0413d305ab6e11c625d303895b",
+      "sha256": "c2ab3265dfe5705b7e09147e1994d789693fedcd727e50541839cb6c89361d8d",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/web/expressions.mjs",
@@ -3331,6 +3679,556 @@
       "note": "Ray v2 expression controls and reproducible browser bundle using the existing public layers."
     },
     {
+      "path": "src/ravora/web/live/ray-v3/FONTS-OFL.txt",
+      "kind": "adapted",
+      "source": "renderer/live/ray-v3/FONTS-OFL.txt",
+      "source_sha256": "07acf42a33f78f0526b03c0d60132e0b29046252073e4d939ce18ca204b16e12",
+      "sha256": "9e40fdcb7458c76b3d8ec71930aa9d69c0afb12d845b199dbc7c1711b322399a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/body_hires/arm_L_lightmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/body_hires/arm_L_lightmap.png",
+      "source_sha256": "a91101b5057eb97a2612503c2883937a1454459dd4fe31a31734738cb47a7f9a",
+      "sha256": "a91101b5057eb97a2612503c2883937a1454459dd4fe31a31734738cb47a7f9a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/body_hires/arm_R_lightmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/body_hires/arm_R_lightmap.png",
+      "source_sha256": "d67aa7556eae882c82f40f7df3607f116123d6e9b34d7ea7e2738822a35ab0f2",
+      "sha256": "d67aa7556eae882c82f40f7df3607f116123d6e9b34d7ea7e2738822a35ab0f2",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/body_hires/body_outfit_lightmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/body_hires/body_outfit_lightmap.png",
+      "source_sha256": "a9ec6c5821f42223010403fb2d00ab2000bc2d8650788d1ea3a5af524b0a031b",
+      "sha256": "a9ec6c5821f42223010403fb2d00ab2000bc2d8650788d1ea3a5af524b0a031b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/fonts/KleeOne-SemiBold.ttf",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/fonts/KleeOne-SemiBold.ttf",
+      "source_sha256": "b031ec426c23ca1143ef1f7d58bee7a79efe119ed654152f121c922202b303fd",
+      "sha256": "b031ec426c23ca1143ef1f7d58bee7a79efe119ed654152f121c922202b303fd",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/fonts/ShipporiMincho-Bold.ttf",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/fonts/ShipporiMincho-Bold.ttf",
+      "source_sha256": "63bc4eddc74793f671c3ab827c5175e773ffbe569d0bf50ee65375ea9e3bc286",
+      "sha256": "63bc4eddc74793f671c3ab827c5175e773ffbe569d0bf50ee65375ea9e3bc286",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/fonts/YuseiMagic-Regular.ttf",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/fonts/YuseiMagic-Regular.ttf",
+      "source_sha256": "82098615f39ed9da6a8ccc674b9006e49c70dd5b775a7a1697f6bedd22ce25a2",
+      "sha256": "82098615f39ed9da6a8ccc674b9006e49c70dd5b775a7a1697f6bedd22ce25a2",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/fonts/ZenMaruGothic-Bold.ttf",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/fonts/ZenMaruGothic-Bold.ttf",
+      "source_sha256": "fe24426b9c8b5523a0146a8235c8674eccf0493af354a53ec895c3596d9eb745",
+      "sha256": "fe24426b9c8b5523a0146a8235c8674eccf0493af354a53ec895c3596d9eb745",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/motion_profile.json",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/motion_profile.json",
+      "source_sha256": "dd9090453d1cfbd0d42928924e8bd185e2a746717fa864590f4272a25b0a9d41",
+      "sha256": "dd9090453d1cfbd0d42928924e8bd185e2a746717fa864590f4272a25b0a9d41",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_angry.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_angry.png",
+      "source_sha256": "623eff270360037cffa596488183a90b247db8ba4c54198bba062994fdf30acb",
+      "sha256": "623eff270360037cffa596488183a90b247db8ba4c54198bba062994fdf30acb",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_angry_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_angry_lipmap.png",
+      "source_sha256": "bcd3693286a3fe95e4b77dfff48b804c593e8a8ee2fc1a7b0e5d3b12c4267710",
+      "sha256": "bcd3693286a3fe95e4b77dfff48b804c593e8a8ee2fc1a7b0e5d3b12c4267710",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_closed.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_closed.png",
+      "source_sha256": "91634be37ad7d5369cdec5becb4fcf376476d871f40081f84839781c6cecfb60",
+      "sha256": "91634be37ad7d5369cdec5becb4fcf376476d871f40081f84839781c6cecfb60",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_closed_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_closed_lipmap.png",
+      "source_sha256": "e82a051da457eb42930b8ac8d2094ed825050f3ef9a1eaac9ea7cd274e0a2d4e",
+      "sha256": "e82a051da457eb42930b8ac8d2094ed825050f3ef9a1eaac9ea7cd274e0a2d4e",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_flat.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_flat.png",
+      "source_sha256": "38e91c0d631560062335c1bcd52c533ccc64f19c847275134dbea11b43c678e1",
+      "sha256": "38e91c0d631560062335c1bcd52c533ccc64f19c847275134dbea11b43c678e1",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_flat_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_flat_lipmap.png",
+      "source_sha256": "f4fdb39d6035fbac571833f459417756477e3b2f4053810b6c313804dcee375c",
+      "sha256": "f4fdb39d6035fbac571833f459417756477e3b2f4053810b6c313804dcee375c",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_open_o.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_open_o.png",
+      "source_sha256": "b3ce018258c5e04323b56f5a66a8ed9eae514b5b36ca29674239c75150b5082b",
+      "sha256": "b3ce018258c5e04323b56f5a66a8ed9eae514b5b36ca29674239c75150b5082b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_open_o_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_open_o_lipmap.png",
+      "source_sha256": "3e0cb7603d4a4499789078053ac79e759afb1e194673fc492dcd1c364ab0767f",
+      "sha256": "3e0cb7603d4a4499789078053ac79e759afb1e194673fc492dcd1c364ab0767f",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_open_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_open_smile.png",
+      "source_sha256": "85ea6ded452e16c0be15b5ffda05a94e06d06754d6aa99e0d6b276536b19d14e",
+      "sha256": "85ea6ded452e16c0be15b5ffda05a94e06d06754d6aa99e0d6b276536b19d14e",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_open_smile_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_open_smile_lipmap.png",
+      "source_sha256": "124eb6b42323e9205d6a5d96da63eccfa3805bb86b64f0751db8b19335b745c9",
+      "sha256": "124eb6b42323e9205d6a5d96da63eccfa3805bb86b64f0751db8b19335b745c9",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_smirk.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_smirk.png",
+      "source_sha256": "8974f09aee2eaba79bd1f579b3f35bb75d75e4e269e27ad03df3937dbb83f2b7",
+      "sha256": "8974f09aee2eaba79bd1f579b3f35bb75d75e4e269e27ad03df3937dbb83f2b7",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_smirk_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_smirk_lipmap.png",
+      "source_sha256": "b6fafefbd633cdc2b4cea9f78f765d4d52ea20a50b4e50ca2c7b53545fbfaf6d",
+      "sha256": "b6fafefbd633cdc2b4cea9f78f765d4d52ea20a50b4e50ca2c7b53545fbfaf6d",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_soft_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_soft_smile.png",
+      "source_sha256": "fc1fac24eb065b291f8b4cb2142b8b06a8878ce89ebb0ffa55249564da33b0ac",
+      "sha256": "fc1fac24eb065b291f8b4cb2142b8b06a8878ce89ebb0ffa55249564da33b0ac",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_soft_smile_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_soft_smile_lipmap.png",
+      "source_sha256": "01ab5ca0be7919c8a254b256b638a50e1c8b1836d71f1483d32666e3bf4f9a4d",
+      "sha256": "01ab5ca0be7919c8a254b256b638a50e1c8b1836d71f1483d32666e3bf4f9a4d",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_talk_a.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_talk_a.png",
+      "source_sha256": "7fd2be887be997e4cb0fab4c395201136fe0c0f4c004132c8d12474fb7f18890",
+      "sha256": "7fd2be887be997e4cb0fab4c395201136fe0c0f4c004132c8d12474fb7f18890",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_talk_a_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_talk_a_lipmap.png",
+      "source_sha256": "d310d6642fcbbfffa6901b38a77a1fd4cc2d86ced53a5ba9d5ede76bb9cc3eab",
+      "sha256": "d310d6642fcbbfffa6901b38a77a1fd4cc2d86ced53a5ba9d5ede76bb9cc3eab",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_wavy.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_wavy.png",
+      "source_sha256": "3915d5ff94f2b3106d747867bf0fa0bee9744f0f70790ed8658783465cfdec53",
+      "sha256": "3915d5ff94f2b3106d747867bf0fa0bee9744f0f70790ed8658783465cfdec53",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/mouth_hires/mouth_wavy_lipmap.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/mouth_hires/mouth_wavy_lipmap.png",
+      "source_sha256": "bafafa2d461f5e0ca251387cc3f369ec064017d0754ae59da29d467a3718e1b2",
+      "sha256": "bafafa2d461f5e0ca251387cc3f369ec064017d0754ae59da29d467a3718e1b2",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/01_hair_back.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/01_hair_back.png",
+      "source_sha256": "7420bea6bb5111e7d672de368453e5d2bdb684ba7bcafebde87d499fc3ca585b",
+      "sha256": "7420bea6bb5111e7d672de368453e5d2bdb684ba7bcafebde87d499fc3ca585b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/02_body_outfit.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/02_body_outfit.png",
+      "source_sha256": "9a67af39669d1bacf7c6d295fa483c6af744592df12c9a9d451c96cd7ca6d696",
+      "sha256": "9a67af39669d1bacf7c6d295fa483c6af744592df12c9a9d451c96cd7ca6d696",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/03_earring_left.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/03_earring_left.png",
+      "source_sha256": "5deb00a0b732adff0a129b61ff35fe9ed07d91d357d8b04f9f2aef2a2f955392",
+      "sha256": "5deb00a0b732adff0a129b61ff35fe9ed07d91d357d8b04f9f2aef2a2f955392",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/04_face_base.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/04_face_base.png",
+      "source_sha256": "478c4c44a4675521632db181f2555f4aefedffce965f865a1e898b87120d321d",
+      "sha256": "478c4c44a4675521632db181f2555f4aefedffce965f865a1e898b87120d321d",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/05_cheek_blush.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/05_cheek_blush.png",
+      "source_sha256": "d2130d0221e8e5979db6568bf6f359a446d765dc12fe0866d2a8074536053a3c",
+      "sha256": "d2130d0221e8e5979db6568bf6f359a446d765dc12fe0866d2a8074536053a3c",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/06_eye_sclera_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/06_eye_sclera_L.png",
+      "source_sha256": "df9abc68b19dbf4d2ce9ff7c7b285a3e9bdd6494345c928723a769e8ba8bff69",
+      "sha256": "df9abc68b19dbf4d2ce9ff7c7b285a3e9bdd6494345c928723a769e8ba8bff69",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/07_eye_sclera_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/07_eye_sclera_R.png",
+      "source_sha256": "54a058a1883cd1a7904029ca4f2a2cf77d83d7dad09ae4d45df193eecd901c0e",
+      "sha256": "54a058a1883cd1a7904029ca4f2a2cf77d83d7dad09ae4d45df193eecd901c0e",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/08_eye_iris_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/08_eye_iris_L.png",
+      "source_sha256": "69b882a028c4cd76bd0a2e8feed4dcb3ade81d4068c759418a6f919a604f9fc8",
+      "sha256": "69b882a028c4cd76bd0a2e8feed4dcb3ade81d4068c759418a6f919a604f9fc8",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/09_eye_iris_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/09_eye_iris_R.png",
+      "source_sha256": "10f9aaa9f389c1f406e5b645a2cd1f5f9c487c4f8fda340f3bb3d805fe0e2e1f",
+      "sha256": "10f9aaa9f389c1f406e5b645a2cd1f5f9c487c4f8fda340f3bb3d805fe0e2e1f",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/10_eye_lid_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/10_eye_lid_L.png",
+      "source_sha256": "43b2715062738ac3402ea8460f40f0a1b72d7ff9bde86f5c91bacabf523310b7",
+      "sha256": "43b2715062738ac3402ea8460f40f0a1b72d7ff9bde86f5c91bacabf523310b7",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/11_eye_lid_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/11_eye_lid_R.png",
+      "source_sha256": "825ba7af51c5648ef1b838ec5cfb942f0d437ba7ba6e2bfb59bb403cdf0e400f",
+      "sha256": "825ba7af51c5648ef1b838ec5cfb942f0d437ba7ba6e2bfb59bb403cdf0e400f",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/12_mouth_closed.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/12_mouth_closed.png",
+      "source_sha256": "932497ffd5a4b9059ca31ef219d3cd465e3f7c3353adaf13d06b9669db7e2f7a",
+      "sha256": "932497ffd5a4b9059ca31ef219d3cd465e3f7c3353adaf13d06b9669db7e2f7a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/13_mouth_open_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/13_mouth_open_smile.png",
+      "source_sha256": "0a6d46c78b532ef8be79a0608fee6f7bae33bde9f204b019a1d04470ca6aa51c",
+      "sha256": "0a6d46c78b532ef8be79a0608fee6f7bae33bde9f204b019a1d04470ca6aa51c",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/14_mouth_open_o.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/14_mouth_open_o.png",
+      "source_sha256": "64665648e6794e70d1d631bf926247f81a77c2524c9a294ee4673d149d04ddc9",
+      "sha256": "64665648e6794e70d1d631bf926247f81a77c2524c9a294ee4673d149d04ddc9",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/15_brow_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/15_brow_L.png",
+      "source_sha256": "1c9238a13ec27343f52910900fb8abbc2bc5354e4c185064f56118c8351316bb",
+      "sha256": "1c9238a13ec27343f52910900fb8abbc2bc5354e4c185064f56118c8351316bb",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/16_brow_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/16_brow_R.png",
+      "source_sha256": "2c4d5c8a356977fb569d417f9cc87621aca1fcc249616d99ac169025b81e663a",
+      "sha256": "2c4d5c8a356977fb569d417f9cc87621aca1fcc249616d99ac169025b81e663a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/17_hair_side_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/17_hair_side_L.png",
+      "source_sha256": "e2091b6f0520b9e91080d6d45ea72f5ff4fab587fd8e709966c7437c9ff13b9c",
+      "sha256": "e2091b6f0520b9e91080d6d45ea72f5ff4fab587fd8e709966c7437c9ff13b9c",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/18_hair_side_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/18_hair_side_R.png",
+      "source_sha256": "45a0e0b03654cab82963a0e583fa11c3d60220aaa0cd2ce9e5c25b18d47237ec",
+      "sha256": "45a0e0b03654cab82963a0e583fa11c3d60220aaa0cd2ce9e5c25b18d47237ec",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/19_hair_front.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/19_hair_front.png",
+      "source_sha256": "66353c3df63628753401b88a57dc816accc8265c71fe06c0e045c82ac536a1e6",
+      "sha256": "66353c3df63628753401b88a57dc816accc8265c71fe06c0e045c82ac536a1e6",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/20_eye_smile_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/20_eye_smile_L.png",
+      "source_sha256": "27cec530cac421d394d985676533c84545dc8ec90fdf58754ee1e573c2696e3b",
+      "sha256": "27cec530cac421d394d985676533c84545dc8ec90fdf58754ee1e573c2696e3b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/21_eye_smile_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/21_eye_smile_R.png",
+      "source_sha256": "766795bea06a0b4ccaaaf5c1f3411d9abe5e382e7d703f4fa2b6c9cf92aa191b",
+      "sha256": "766795bea06a0b4ccaaaf5c1f3411d9abe5e382e7d703f4fa2b6c9cf92aa191b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/22_mouth_soft_smile.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/22_mouth_soft_smile.png",
+      "source_sha256": "fea2cd8544f48db0c18128ebf03b775485bced0c4ad8f600c764e22cbb070ce1",
+      "sha256": "fea2cd8544f48db0c18128ebf03b775485bced0c4ad8f600c764e22cbb070ce1",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/23_mouth_talk_a.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/23_mouth_talk_a.png",
+      "source_sha256": "d2f20ff2531e7ca5d9351d8d6c243ac0bca46f6c71d8a4315296fcc7425bb6b5",
+      "sha256": "d2f20ff2531e7ca5d9351d8d6c243ac0bca46f6c71d8a4315296fcc7425bb6b5",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/24_eye_hl_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/24_eye_hl_L.png",
+      "source_sha256": "ec1c4efd8878ba57fb879386c7fb18037aeb02ebe062f63b9fed5a1d7f7bfff4",
+      "sha256": "ec1c4efd8878ba57fb879386c7fb18037aeb02ebe062f63b9fed5a1d7f7bfff4",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/25_eye_hl_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/25_eye_hl_R.png",
+      "source_sha256": "d3a947099ab7dd1c6d5ff8957c11b6ae51059882f610482bcea5e8859df492b7",
+      "sha256": "d3a947099ab7dd1c6d5ff8957c11b6ae51059882f610482bcea5e8859df492b7",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/26_arm_L.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/26_arm_L.png",
+      "source_sha256": "f676f4902185d43deff07e51b6264c6ec72b03219c8ed73a95077b8e926fad57",
+      "sha256": "f676f4902185d43deff07e51b6264c6ec72b03219c8ed73a95077b8e926fad57",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts/27_arm_R.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts/27_arm_R.png",
+      "source_sha256": "2646349e7cd7fb9d92746dc740c7bb7281f487ac0c2b3795ee3051e1c815340b",
+      "sha256": "2646349e7cd7fb9d92746dc740c7bb7281f487ac0c2b3795ee3051e1c815340b",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/parts_meta.json",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/parts_meta.json",
+      "source_sha256": "4a87394267b419e685d73babc159bcfa4dec41d2f2376b4d58217fb7787f430f",
+      "sha256": "4a87394267b419e685d73babc159bcfa4dec41d2f2376b4d58217fb7787f430f",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/bg_close.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/bg_close.png",
+      "source_sha256": "8dda3b24fcdcf5ce0373f65561cf781572004d29b4a58cdb3a4a059b0bc6ee11",
+      "sha256": "8dda3b24fcdcf5ce0373f65561cf781572004d29b4a58cdb3a4a059b0bc6ee11",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/bg_judge.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/bg_judge.png",
+      "source_sha256": "4d1cdcd5c7ad1c4a37f963b002b16e545dd147b7f1a00cd8ef8d973cb0aed3c9",
+      "sha256": "4d1cdcd5c7ad1c4a37f963b002b16e545dd147b7f1a00cd8ef8d973cb0aed3c9",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/bg_note.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/bg_note.png",
+      "source_sha256": "988572adc615d3be7b5afacf36883422bd5b3d06fa3048824269ecaef018368e",
+      "sha256": "988572adc615d3be7b5afacf36883422bd5b3d06fa3048824269ecaef018368e",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/bg_tier.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/bg_tier.png",
+      "source_sha256": "ed8f59787a027ee693867a67bfac0bce3b0cb1e9ab551703e7b499db088d8d20",
+      "sha256": "ed8f59787a027ee693867a67bfac0bce3b0cb1e9ab551703e7b499db088d8d20",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_close.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_close.png",
+      "source_sha256": "f8919cad5602ec33308e20986bd05d0ba973b438e4261bb4f714cbe2149bafd6",
+      "sha256": "f8919cad5602ec33308e20986bd05d0ba973b438e4261bb4f714cbe2149bafd6",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_close_glow.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_close_glow.png",
+      "source_sha256": "a83ddc08558b866d617a95b2d236510310f5de2a5b3401d28a1c5f64f995db9a",
+      "sha256": "a83ddc08558b866d617a95b2d236510310f5de2a5b3401d28a1c5f64f995db9a",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_comment.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_comment.png",
+      "source_sha256": "f30b581d27a5c86f2f9775e107d4f92bdbc4acb1bae06f07063b5dd63d5e9387",
+      "sha256": "f30b581d27a5c86f2f9775e107d4f92bdbc4acb1bae06f07063b5dd63d5e9387",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_comment_glow.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_comment_glow.png",
+      "source_sha256": "0ff585018e033486819012dd25341743291d89f6fdb21b58aa9928a51a9a6eb9",
+      "sha256": "0ff585018e033486819012dd25341743291d89f6fdb21b58aa9928a51a9a6eb9",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_news.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_news.png",
+      "source_sha256": "f98f5b76ace3fd32552ca30407dba8bc22aeae73118ef7938ed4885a398e81ad",
+      "sha256": "f98f5b76ace3fd32552ca30407dba8bc22aeae73118ef7938ed4885a398e81ad",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_news_glow.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_news_glow.png",
+      "source_sha256": "d5484fc59be11e9f30a6fc76501abfa465fe0203fd4077f30c85d9601c73a806",
+      "sha256": "d5484fc59be11e9f30a6fc76501abfa465fe0203fd4077f30c85d9601c73a806",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_tier.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_tier.png",
+      "source_sha256": "dc94afd97990adf11ebef7dfd68d7b586c167bbdf724fd8acf0e158725b1c1df",
+      "sha256": "dc94afd97990adf11ebef7dfd68d7b586c167bbdf724fd8acf0e158725b1c1df",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/assets/room/fg_tier_glow.png",
+      "kind": "copied",
+      "source": "renderer/live/ray-v3/assets/room/fg_tier_glow.png",
+      "source_sha256": "f5a9f20e9f814926da61f55137d2e88618746f816a5f5ef9ab16f4533f85d181",
+      "sha256": "f5a9f20e9f814926da61f55137d2e88618746f816a5f5ef9ab16f4533f85d181",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/manifest.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "9c325054a5d75e3ece8c17dc2cb6b05d52852a69429da97cd96e155ccea91a00",
+      "note": "Digests of the packaged room and rebuilt browser renderer."
+    },
+    {
+      "path": "src/ravora/web/live/ray-v3/ray-v3.js",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "c5da6db622a815f2fe7297ba380f86e8dfbe90f9b5e3c85e701a46f8363a1033",
+      "note": "Built from avatar/v3 using the shared lockfile."
+    },
+    {
       "path": "src/ravora/web/mouth-plan.mjs",
       "sha256": "4cddb639ac9b116c608bc8db6f07ab36f64da5a7aaea95b67a61141aedf10dba",
       "source": "renderer/pngtuber-core.js",
@@ -3462,9 +4360,9 @@
       "path": "src/ravora/youtube_live.py",
       "kind": "adapted",
       "source": "scripts/youtube_live.py",
-      "source_sha256": "7abfe6ee5ce33a2381e28f71d7d13e94a7b001ede2989a6138791032ecbdedd2",
-      "sha256": "53ff0bdd2f0a3ddafbac49ff1b299737d1f9946418c3f72d86abaf0e910362c4",
-      "note": "Connect Japanese news and audience participation to the public studio without host controls."
+      "source_sha256": "38cd843cca7e0482fd617262a36cf987da1fe76c815ee01287d269248fc6f504",
+      "sha256": "e0a2893edc6b27abe3c63534601f425e614e526aba89d7c220eeeb73c99ea8bd",
+      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
       "path": "src/ravora/youtube_proto/__init__.py",
@@ -3599,6 +4497,14 @@
       "note": "Offline regression using fictional dialogue and synthetic microphone input."
     },
     {
+      "path": "tests/test_cohost_preview.py",
+      "kind": "copied",
+      "source": "tests/test_cohost_preview.py",
+      "source_sha256": "e48b4480188d027ac023eb7ba8f745c88f0722d0e4d51be34bf03a8417031ec0",
+      "sha256": "e48b4480188d027ac023eb7ba8f745c88f0722d0e4d51be34bf03a8417031ec0",
+      "note": "Offline voice and conversation checks."
+    },
+    {
       "path": "tests/test_cohost_recorder.py",
       "kind": "adapted",
       "source": "tests/test_cohost_recorder.py",
@@ -3703,11 +4609,11 @@
     },
     {
       "path": "tests/test_early_reaction.py",
-      "sha256": "69a85c3542898edc3a2bdeecff945613b6979f879c9138452cbbc429cbcee5c0",
-      "source": "tests/test_early_reaction.py",
-      "source_sha256": "4b5058a060e7c44b89f77a61473a21aecfd0bff72c28a2f23c4cdcf89f79744c",
       "kind": "adapted",
-      "note": "Source port with packaged paths and synthetic fixtures."
+      "source": "tests/test_early_reaction.py",
+      "source_sha256": "056cfe1a3ac893fb88a67fb61bec3d83e7d9b6a9eb93d1c08f0c7e69d8ed1164",
+      "sha256": "581fd8a4915e74c2772cbcb5a2edb5a9615245f32eb03edf3400a20242a58092",
+      "note": "Offline voice and conversation checks."
     },
     {
       "path": "tests/test_edge_grpc.py",
@@ -3753,17 +4659,17 @@
       "path": "tests/test_host_delivery.py",
       "kind": "copied",
       "source": "tests/test_host_delivery.py",
-      "source_sha256": "a74db2b6a0a4605ef32c7142d3e81a03a03d964787994c926212dbf16e0378c0",
-      "sha256": "a74db2b6a0a4605ef32c7142d3e81a03a03d964787994c926212dbf16e0378c0",
-      "note": "Offline regression using fictional dialogue and synthetic microphone input."
+      "source_sha256": "7afcb474f005066fe1520f6a821e952ad011aac62ae2d21c732ea21a22eeb98d",
+      "sha256": "7afcb474f005066fe1520f6a821e952ad011aac62ae2d21c732ea21a22eeb98d",
+      "note": "Offline voice and conversation checks."
     },
     {
       "path": "tests/test_host_pipeline.py",
       "kind": "adapted",
       "source": "tests/test_host_pipeline.py",
-      "source_sha256": "813435be1b0f5c75a8d1126c7452e97a0d4eb1f5e8e6124ef970eb874ca0c404",
-      "sha256": "9e7108d1ef3cbfd4bc4d1f3289c2d4eb7e1025c978399557d1af0620932bba30",
-      "note": "Offline regression using fictional dialogue and synthetic microphone input."
+      "source_sha256": "fb7dd8f664813697120155060d1d9e0208532f7243d902a5250fb7c880e546c6",
+      "sha256": "db871686eabd7f0536ef546f6d2634fdae58a5a7442205c31384a76476570a8f",
+      "note": "Offline voice and conversation checks."
     },
     {
       "path": "tests/test_host_ser.py",
@@ -3772,6 +4678,38 @@
       "source_sha256": "5ef435f65ac739f90901f4192e967cd07cfd72890c722d51555bcb713a4d4189",
       "sha256": "f99a7bfeb602c9978132062117314277d57034ea6815779ed367a07d97a7fa9c",
       "note": "Offline regression using fictional dialogue and synthetic microphone input."
+    },
+    {
+      "path": "tests/test_irodori_audio.py",
+      "kind": "copied",
+      "source": "tests/test_irodori_audio.py",
+      "source_sha256": "3002817187fe609c297e16f2a0edc780e82e839ed3f5342ef10051454fe22191",
+      "sha256": "3002817187fe609c297e16f2a0edc780e82e839ed3f5342ef10051454fe22191",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "tests/test_irodori_production.py",
+      "kind": "adapted",
+      "source": "tests/test_irodori_production.py",
+      "source_sha256": "b41e40d2c60a2f979de9475f78474c86af315091814835312667c096b3fdc566",
+      "sha256": "02f6c0cd47f6f4922578c43fefb93b4ee7a2df664c40ac99f23dd2d7d9eaf62a",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "tests/test_irodori_stream.py",
+      "kind": "copied",
+      "source": "tests/test_irodori_stream.py",
+      "source_sha256": "9540d80660d4b95c9411906b0d090a1ed00c4f64f755fb008c1914beb7281516",
+      "sha256": "9540d80660d4b95c9411906b0d090a1ed00c4f64f755fb008c1914beb7281516",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
+    },
+    {
+      "path": "tests/test_irodori_voice.py",
+      "kind": "copied",
+      "source": "tests/test_irodori_voice.py",
+      "source_sha256": "07f041830b9cd92d7cdc3b37fa5e2e6d9237e9734dd109741011a55c6f695d91",
+      "sha256": "07f041830b9cd92d7cdc3b37fa5e2e6d9237e9734dd109741011a55c6f695d91",
+      "note": "Optional local Japanese voice worker and playback integration. Weights and reference latent excluded."
     },
     {
       "path": "tests/test_japanese_announcements.py",
@@ -3885,6 +4823,14 @@
       "note": "Offline regression coverage for the portable studio."
     },
     {
+      "path": "tests/test_jev_delivery.py",
+      "kind": "copied",
+      "source": "tests/test_jev_delivery.py",
+      "source_sha256": "373f927757842018aed9548f3c27156dc4ef39b40de48dfa887d5f23b3b72191",
+      "sha256": "373f927757842018aed9548f3c27156dc4ef39b40de48dfa887d5f23b3b72191",
+      "note": "Offline voice and conversation checks."
+    },
+    {
       "path": "tests/test_live_bgm.py",
       "kind": "copied",
       "source": "tests/test_live_bgm.py",
@@ -3915,6 +4861,14 @@
       "sha256": "024d17cec212256b677f885825d0ad806061ab9941d2af70e5ec2804a696558b",
       "source_sha256": "20e3c18e82bbdd41ce3bc2a70fc91beb248063e55c9417f47a24a234c7db974a",
       "note": "Studio runtime or synthetic regression port from the development snapshot."
+    },
+    {
+      "path": "tests/test_local_voice.py",
+      "kind": "adapted",
+      "source": "tests/test_local_voice.py",
+      "source_sha256": "114977bdc095f1ffa03c05c5583d4ec55770254ab2729745ccf868ea8fc62d78",
+      "sha256": "3836cbaf909f5487cefaaa743c7edef815c9db2899038c8fe37390e0dd584285",
+      "note": "Offline voice and conversation checks."
     },
     {
       "path": "tests/test_media_timing.py",
@@ -4073,6 +5027,14 @@
       "source_sha256": "b19655b44f50ff9689cb0807e2a974477835a6b8b48c0c8b1451ad906f240921",
       "sha256": "46867932876f342cc34d16efd42dae01aa78e26a1a7985a12bb17999a3c3135b",
       "note": "Adapted to the public package, its asset bindings or its synthetic test fixtures."
+    },
+    {
+      "path": "tests/test_room_overlay.py",
+      "kind": "adapted",
+      "source": "tests/test_room_overlay.py",
+      "source_sha256": "52e3d14ba7c53798bfd2f275f9b78f19e3d83b146d726ab33999a0a86076c7e1",
+      "sha256": "393fd9d97d2b50e1a7edf88cdb9e2f03e383bbbb8c1e43e5686c6467bfb54cfe",
+      "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
       "path": "tests/test_scheduled_budget.py",
@@ -4343,6 +5305,45 @@
       "note": "Portable evaluation port with package-local assets, English review controls, and synthetic validation.",
       "sha256": "ea980dd16732a18f4d68ce60c372bc04c0254dfd9e35ac5187d3f56f734e7838",
       "source_sha256": "3895b649e86e9e68139e37f48d91324037fbbe9ba8a50b14fdb159ea6ceb468e"
+    },
+    {
+      "path": "tests/test_voice_hedge.py",
+      "kind": "adapted",
+      "source": "tests/test_voice_hedge.py",
+      "source_sha256": "dd6355524bcdb15377b1a13ea5035f75cafe16f2b78384f88a7bd5dfd7921667",
+      "sha256": "5e6a2b33a1fe19886b1d54f3904dbf0546f3e2316d8c832af63a8d1856e7f377",
+      "note": "Offline voice and conversation checks."
+    },
+    {
+      "path": "tests/test_voice_parallel.py",
+      "kind": "copied",
+      "source": "tests/test_voice_parallel.py",
+      "source_sha256": "251245cd1905c677be6afbb29ee62db0acc18e39c7116bfb8f75d7ffb401ea54",
+      "sha256": "251245cd1905c677be6afbb29ee62db0acc18e39c7116bfb8f75d7ffb401ea54",
+      "note": "Offline voice and conversation checks."
+    },
+    {
+      "path": "tests/test_voice_playback.py",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "6e5f1840802525db344b348b9b3710d2c619fae9ef39f15541c8e113ebcd9bc4",
+      "note": "Synthetic 48 kHz playback and fallback tests."
+    },
+    {
+      "path": "tests/test_voice_refinement.py",
+      "kind": "copied",
+      "source": "tests/test_voice_refinement.py",
+      "source_sha256": "492ea9ff22464844e0bc4a5f4368c08a45618c1e74dac4a43a72f99e77efedec",
+      "sha256": "492ea9ff22464844e0bc4a5f4368c08a45618c1e74dac4a43a72f99e77efedec",
+      "note": "Offline voice and conversation checks."
+    },
+    {
+      "path": "tests/test_voice_turn.py",
+      "kind": "copied",
+      "source": "tests/test_voice_turn.py",
+      "source_sha256": "d88dc5a92d3dbd0f075e7eee6cbf807cbce11701d0ccf47c189f65ad134a0c79",
+      "sha256": "d88dc5a92d3dbd0f075e7eee6cbf807cbce11701d0ccf47c189f65ad134a0c79",
+      "note": "Offline voice and conversation checks."
     },
     {
       "path": "tests/test_world_topics.py",

@@ -3,6 +3,8 @@ from dataclasses import dataclass, field
 import re
 import unicodedata
 
+from ravora.jev_models import LTS
+
 
 LABELS = dict(plain='平常', happy='喜び', annoyed='軽い不満', irony='皮肉', surprise='驚き', fear='不安')
 CHOICES = dict(
@@ -67,6 +69,12 @@ class Estimate:
         # 途中の弱い判定だけで、残りの長い発話の調子を固定しない。
         if self.partial and self.score < .70 and len(self.prefix)*3 < len(final)*2:
             return False
+        # In a long reply introductory praise may set up a complaint or irony.
+        # Do not fix the speaker's delivery from a short opening. Let the full
+        # text decide, without assigning the opposite label here.
+        if (self.partial and self.label in ('plain', 'happy') and len(final) >= 100
+                and len(self.prefix)*2 < len(final)):
+            return False
         tail = final[len(self.prefix):]
         return not re.search(r'訂正|言い直す|というのは嘘|今のは(?:なし|冗談)|やっぱり違|本当は|冗談(?:は|を)やめ', tail)
 
@@ -78,7 +86,7 @@ class Estimate:
                 'レイ自身の気持ちや演技は別に選ぶ。訂正や拒否を最優先する。')
 
 
-def parse_estimate(answers, text, *, partial=False):
+def parse_estimate(answers, text, *, partial=False, model=None):
     """不正な補助回答でレイの表情や意味記憶の回答を無効化しない。"""
     obj = answers.get('delivery') if isinstance(answers, dict) else None
     if not isinstance(obj, dict) or obj.get('type') != 'choice':
@@ -98,7 +106,11 @@ def parse_estimate(answers, text, *, partial=False):
     contrast = check.get('noul') if isinstance(check, dict) and check.get('type') == 'noul' else None
     if not probability(contrast):
         contrast = None
-    label = best if score >= .60 else ''
+    # 1.16 の途中認識は「平常」への早合点を抑え、全文でのみ採用範囲を広げる。
+    floor = .60
+    if model == LTS:
+        floor = .70 if partial else .55
+    label = best if score >= floor else ''
     # Contradiction warrants a second look at the completed transcript, not an automatic relabel.
     if contrast is not None and ((best == 'irony' and contrast < .4)
                                  or (best != 'irony' and contrast >= .75 and score < .85)):

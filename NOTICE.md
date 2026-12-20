@@ -8,10 +8,12 @@ author's [airband_ai VAD filter](https://github.com/yukimurata0421/airband_ai/bl
 The [upstream readme](https://github.com/yukimurata0421/airband_ai/blob/3cbfacca54554f4ae2229a23dcafbbb59e1be41a/readme.md)
 declares an MIT license.
 
-The Ray v2 character artwork and motion code are included for inspection and
+The Ray v2 and v3 character artwork and motion code are included for inspection and
 local reproduction. The repository grants no separate redistribution license
 for the character. See the [browser bundle notices](src/ravora/web/live/ray-v2/THIRD_PARTY.txt)
-for PixiJS and its dependencies. Plus Jakarta Sans is included under the
+for PixiJS and its dependencies shared by both bundles. The four v3 room fonts
+carry their own [copyright and license notices](src/ravora/web/live/ray-v3/FONTS-OFL.txt).
+Plus Jakarta Sans is included under the
 [SIL Open Font License](src/ravora/web/live/fonts/OFL.txt).
 
 The snapshot excludes model weights, private recordings, conversation databases,

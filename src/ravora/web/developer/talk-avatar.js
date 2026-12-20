@@ -153,7 +153,7 @@ export async function startAvatar(canvas, reaction, hasArtwork, {programClock=fa
   }
   return {
     frame(seconds, elapsed){draw(seconds*1000, elapsed);return surface?.canvas||canvas;},
-    reset(){mouth=createPcmMouth(24000);clock=null;gesture='none';attentionAt=-Infinity;},
+    reset(sampleRate=24000){mouth=createPcmMouth(sampleRate);clock=null;gesture='none';attentionAt=-Infinity;},
     attend(now=performance.now()){if(!clock)attentionAt=now;},
     relax(){gesture='none';attentionAt=-Infinity;},
     motion(name,now=performance.now()){if(['none','look_away','nod'].includes(name)){gesture=name;gestureAt=now;}},

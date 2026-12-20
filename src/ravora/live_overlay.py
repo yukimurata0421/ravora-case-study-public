@@ -212,6 +212,30 @@ def _step(topic):
     return 0
 
 
+def _board_mode(stage):
+    if stage.desk_card and not (_host_active(stage) or _intro(stage)):
+        return 'desk:' + str(stage.desk_card.kind)
+    if stage.display_topic and not (_host_active(stage) or _intro(stage)):
+        return 'news'
+    if _host_active(stage):
+        return 'host'
+    if _intro(stage):
+        return 'intro'
+    if stage.bookend:
+        return 'bookend:' + str(stage.bookend)
+    return 'chat'
+
+
+def _scale_alpha(img, alpha):
+    if alpha >= 0.999:
+        return img
+    if alpha <= 0.001:
+        return Image.new('RGBA', img.size, (0, 0, 0, 0))
+    r, g, b, a = img.split()
+    a = a.point(lambda p: round(p * alpha))
+    return Image.merge('RGBA', (r, g, b, a))
+
+
 class Overlay:
     def __init__(self, directory=None, *, live=False, animated=False, hours=''):
         self.hours = hours

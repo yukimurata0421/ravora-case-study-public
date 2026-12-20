@@ -97,6 +97,13 @@ class FastVoiceServer:
                     project=self.settings.cloud_project,language=self.settings.voice_input_language,
                     voice=self.settings.voice_tts_voice,speaking_rate=self.settings.speaking_rate,
                     stream_pitch=self.settings.pitch)
+                if self.settings.voice_ja_tts == 'irodori':
+                    from ravora.irodori_worker import StudioWorker
+                    from ravora.local_voice import IrodoriStream
+                    self.clients.local_voice = IrodoriStream(StudioWorker.for_console())
+                if self.settings.voice_ja_tts=='kanon':
+                    from ravora.local_voice import KanonStream
+                    self.clients.local_voice=KanonStream(self.settings)
         try:
             await self.clients.open()
             self.http=await asyncio.start_server(self.handle_http,'127.0.0.1',self.port,limit=8192)

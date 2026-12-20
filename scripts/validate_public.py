@@ -10,6 +10,10 @@ from urllib.parse import unquote,urlsplit
 
 ROOT=Path(__file__).resolve().parents[1]
 CONTROL={'publication/source-map.json','publication/validation.json'}
+ROOM_FONTS = {
+    f'src/ravora/web/live/ray-v3/assets/fonts/{font}.ttf'
+    for font in ('KleeOne-SemiBold', 'ShipporiMincho-Bold', 'YuseiMagic-Regular', 'ZenMaruGothic-Bold')
+}
 PUBLIC_MOVIES = {
     'docs/media/ray-upper-lip-conversation.mp4',
     'docs/media/ray-mouth-before-after-comparison.mp4',
@@ -58,7 +62,7 @@ def main():
         if (path.suffix.lower() in private_extensions or path.name in ('.env','settings.json')
                 or relative.startswith(('state/', '.runtime/'))):
             raise ValueError('PRIVATE_ARTIFACT_IN_PAYLOAD')
-        if relative == 'src/ravora/web/live/fonts/PlusJakartaSans.ttf':
+        if relative in ROOM_FONTS or relative == 'src/ravora/web/live/fonts/PlusJakartaSans.ttf':
             if path.read_bytes()[:4] != b'\x00\x01\x00\x00':
                 raise ValueError('INVALID_PUBLIC_FONT')
             continue

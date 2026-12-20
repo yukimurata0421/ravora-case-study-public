@@ -1,5 +1,7 @@
 """Sentence-at-a-time speech controller, bounded queues, and local SQLite memory."""
 from concurrent import futures
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from dataclasses import replace
 from functools import partial
@@ -101,7 +103,52 @@ def reply_cost(usage):
     return (3*tokens[0]+9)//10 + (5*(tokens[1]+thought)+1)//2
 
 
+class _VoiceConnection:
+    """Only synchronous DB operations on this turn's event-loop thread share a handle."""
+
+    def __init__(self, store, db):
+        self.store = store
+        self.db = db
+        self.thread = threading.get_ident()
+        self.busy = False
+
+    @contextmanager
+    def transaction(self):
+        # Re-check on entry: a child task may outlive the turn or nest a read.
+        if self.busy or self.db is None or self.thread != threading.get_ident():
+            with super(MemoryStore, self.store).connect() as other:
+                yield other
+            return
+        self.busy = True
+        try:
+            with self.db as db:  # SQLite commits or rolls back each original block.
+                yield db
+        finally:
+            self.busy = False
+
+
+_voice_connection = ContextVar('voice_connection', default=None)
+
+
 class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryRepository):
+    @contextmanager
+    def voice_input_connection(self):
+        """Keep WAL and schema open during recognition. Never hold a transaction across awaits."""
+        with super().connect() as db:
+            scope = _VoiceConnection(self, db)
+            token = _voice_connection.set(scope)
+            try:
+                yield
+            finally:
+                scope.db = None
+                _voice_connection.reset(token)
+
+    def connect(self):
+        scope = _voice_connection.get()
+        if scope is not None and scope.store is self:
+            return scope.transaction()
+        return super().connect()
+
     scheduled_budget = False
 
     window = None
@@ -156,27 +203,32 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         if developer_session is not None:
             if turn_id is not None or owner.partition(':')[0] != 'developer' or not developer_session:
                 raise ValueError('INVALID_DEVELOPER_HISTORY_SCOPE')
-            where+=''' AND EXISTS(SELECT 1 FROM source_events prior
-                WHERE prior.id=t.source_event_id AND prior.stream_id=? AND prior.viewer_key=?)'''
+            where+=''' AND t.source_event_id IN (SELECT prior.id FROM source_events prior
+                WHERE prior.stream_id=? AND prior.viewer_key=?)'''
             args.extend((developer_session,owner))
         if turn_id is not None:
             # Bind to the persisted source, including the owner and stream. A reconnect starts
             # a new conversation; explicitly relevant older reports go through retrieval.
-            where+=''' AND EXISTS(SELECT 1 FROM source_events prior JOIN source_events current
+            where+=''' AND t.source_event_id IN (SELECT prior.id FROM source_events prior JOIN source_events current
                 ON current.stream_id=prior.stream_id AND current.viewer_key=prior.viewer_key
                 JOIN conversation_turns active ON active.source_event_id=current.id
-                WHERE prior.id=t.source_event_id AND active.turn_id=? AND active.viewer=t.viewer
+                WHERE active.turn_id=? AND active.viewer=?
                 AND (prior.received_at,prior.rowid)<(current.received_at,current.rowid)
                 AND NOT EXISTS(SELECT 1 FROM relationship_events r WHERE r.source_event_id=prior.id
                     AND r.played_at>current.received_at)
                 AND prior.is_deleted=0 AND prior.raw_purged_at IS NULL AND prior.expires_at>?)'''
-            args.extend((turn_id,time.time()))
+            args.extend((turn_id,viewer,time.time()))
         if take:
             where += ''' AND EXISTS(SELECT 1 FROM studio_take_inputs member
                 WHERE member.receipt=t.source_event_id AND member.session=? AND member.number=?)'''
             args.extend(take)
+        # 開発者は別セッションにも同じ ID で登場する。先に今回の発話元を絞り、
+        # 全セッションの過去ターンに対する JSON 展開と権限照合を避ける。
+        lookup = 'conversation_turns t'
+        if (turn_id is not None or developer_session) and owner.partition(':')[0] in DEVELOPER_PLATFORMS:
+            lookup += ' INDEXED BY conversation_source'
         with self.connect() as db:
-            rows=db.execute('SELECT t.comment,t.reply FROM conversation_turns t WHERE '+where+
+            rows=db.execute('SELECT t.comment,t.reply FROM '+lookup+' WHERE '+where+
                             ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id or developer_session else count)).fetchall()
         if turn_id is not None or developer_session:
             viewer_chat = owner.partition(':')[0] in VIEWER_PLATFORMS
@@ -478,6 +530,14 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
             db.execute('''UPDATE api_usage SET input_tokens=COALESCE(?,input_tokens),output_tokens=COALESCE(?,output_tokens),
                 total_tokens=COALESCE(?,total_tokens),thought_tokens=COALESCE(?,thought_tokens),
                 cached_input_tokens=COALESCE(?,cached_input_tokens),response_model=COALESCE(?,response_model) WHERE id=?''',(*values,model,key))
+
+            attempts, winner, delay = (usage.get(k) for k in ('rpc_attempts','rpc_winner','hedge_ms'))
+            if (type(attempts) is int and 1 <= attempts <= 3 and type(delay) is int and 600 <= delay <= 1300
+                    and (winner is None or type(winner) is int and 0 <= winner < attempts)):
+                # トークン数は採用した応答分。取消した並行要求の請求は不明のまま分ける。
+                db.execute("""UPDATE provider_calls SET summary=json_set(summary,
+                    '$.voice_rpc_attempts',?, '$.voice_rpc_winner',?, '$.voice_hedge_ms',?)
+                    WHERE id=? AND provider='gemini' AND attempted=1""",(attempts,winner,delay,key))
 
     def reply_cache_savings(self,session=None):
         """Input-only estimate for measured Flash-Lite replies in one developer connection."""
@@ -955,7 +1015,8 @@ class SpeechController:
                                'in a single short sentence. End that sentence before any optional aside or question.').strip())
             if (taste and plan and session_mode and voices and self.program_pcm and not initiative
                     and isinstance(self.text,GeminiText) and self.s.language.startswith('ja')
-                    and getattr(voices['ja'],'local',False) and voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal'):
+                    and getattr(voices['ja'],'local',False) and (voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal'
+                         or getattr(voices['ja'], 'studio_02', False))):
                 lead = spoken_taste.predictable_lead(comment,taste)
                 if lead:
                     generation_decision['known_lead'] = lead

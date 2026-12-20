@@ -1,11 +1,12 @@
 """日本語の開発者音声。入力ごとに作り、未確定の情報は次の会話に渡さない。"""
 import asyncio
+from collections import deque
 from dataclasses import dataclass, field
 import re
 import time
 
 from ravora.host_delivery import compact, request_spelling, select
-from ravora.host_reply import HostReply
+from ravora.host_reply import HostReply, feedback_ending
 from ravora.ray_character import PublicDecoder
 
 
@@ -20,7 +21,7 @@ _CLOSED = re.compile(r'(?:した|だった|ました|です|ません|[いだる
 # STTが疑問符を句点にした場合でも、疑問詞と結びを一緒に判定する。
 _QUESTION = re.compile(
     r'(?:どこまで|(?:どっち|どちら|何|なに|どう|どの|どんな|どこ|どれ)[^。？！!?]{0,24}'
-    r'(?:良かった|よかった|面白かった|楽しかった|[たな]らいい|ばいい|いいと思う|選ぶ|後でいいよ|でしょうか|ですか)|'
+    r'(?:良かった|よかった|面白かった|楽しかった|[たな]らいい|ばいい|いいと思う|選ぶ|後でいいよ|でしょうか|ですか|になりますか)|'
     r'のは(?:どっち|どれ|どちら)|どこで(?:使う|試す|やる|会う)|'
     r'[てで]くれない[？?]|[一二三123]つ[^。？！!?]{0,8}[てで]くれない|[てで]くれますか|[てで]ほしい|[てで]欲しい|'
     r'(?:し|作れ|でき)たりしない[？?]|[とど]いて|しなくていいからね|'
@@ -30,6 +31,65 @@ _QUESTION = re.compile(
 
 def asks_for_reply(text):
     return bool(_QUESTION.search(re.sub(r'\s+', '', text[-64:])))
+
+
+# 呼びかけと、考え中・言い直しを分ける。疑問符だけで話者を交代しない。
+_WAIT = re.compile(r'待って(?:ね|よ|ください|くれる|ほしい|もらっていい)?$|(?:えー*っ?と|あのー|うーん|やっぱり|いや|じゃなくて|というか|訂正)$')
+_ADVICE = re.compile(r'(?:[ただ]方が|[ただ]ほうが|[てで]も)(?:いい|良い)(?:かな|ですか)$')
+_ASK = re.compile(
+    r'(?:[一二三123]つ|ひとつ|ふたつ|一言|だけ|候補|案|名前|言葉|理由|例|説明|お祝い|要約|紹介|提案)'
+    r'[^。？！!?]{0,16}(?:して|出して|挙げて|付けて|つけて|言って|聞いて|書いて|褒めて|まとめて|答えて|直して|教えて|選んで)$|'
+    r'(?:どこ|何|なに|どっち|どれ|どちら|いつ|誰|どう|いくつ|いくら|どのくらい)'
+    r'[^。？！!?]{0,20}(?:する|しようか|かかる|かかってる|になる|にしよう|必要|です|でしょう|たい|がいい)$|'
+    r'(?:どこ|どっち|どちら)(?:に|へ)(?:ある|いる|行く|向かう)(?:の|んですか)?$|'
+    r'(?:何分|何円|何個|何人|何時|何回|いくら|いくつ|どれくらい|どのくらい)(?:なの|になるの|かな)?$')
+
+
+_OPEN_TAIL = re.compile(r'(?:どこまで|聞いて|聞かせて)[。！!]*$')
+
+
+def turn_cue(tail):
+    """無音中の暫定的な判断。再発話・STTの訂正があれば現時点の末尾で再評価する。"""
+    text = re.sub(r'\s+', '', tail[-80:]).rstrip('。？！!?…')
+    if _WAIT.search(text) or text.endswith(('なくてもいいかな', '待ってもいいかな')):
+        return 'wait'
+    if feedback_ending(text):
+        return 'feedback'
+    if _ADVICE.search(text) or _ASK.search(text):
+        return 'request'
+    return ''
+
+
+class PhrasePause:
+    """単一の発話内で無音を検出する。文字列の確定や音声の切断は行わない。"""
+    def __init__(self, minimum_ms=200):
+        self.minimum_ms = minimum_ms
+        self.voice = deque()
+        self.active = False
+        self.count = self.resumed = 0
+        self.first_ms = None
+        self.before_burst = None
+        self.burst_start = None
+
+    def feed(self, end_ms, voiced, duration_ms):
+        if voiced:
+            if self.active:
+                self.before_burst = self.voice[-1][0]
+                self.burst_start = end_ms - duration_ms
+                self.resumed += 1
+                self.active = False
+            if self.before_burst is not None and end_ms - self.burst_start >= 80:
+                self.before_burst = self.burst_start = None
+            self.voice.append((end_ms, duration_ms))
+            while self.voice[0][0] <= end_ms - 200:
+                self.voice.popleft()
+        elif (self.voice and not self.active and end_ms - self.voice[-1][0] >= self.minimum_ms
+              and sum(duration for _, duration in self.voice) >= 60):
+            # 直前の200msに60ms以上の声。単発の打音では区切らない。
+            self.active = True
+            self.count += 1
+            if self.first_ms is None:
+                self.first_ms = end_ms
 
 
 @dataclass
@@ -68,8 +128,12 @@ class StreamingTranscript:
 
 class VoiceLead:
     """入力限定の先読み。記憶本文を保存せず、確定時には通常の権限・関連性検査を通す。"""
-    def __init__(self, lookup):
+    def __init__(self, lookup, *, quiet_ms=300, max_drafts=2):
         self.lookup = lookup
+        self.quiet_ms = quiet_ms
+        self.max_drafts = max_drafts
+        self.attempts = 0
+        self.retired = []
         self.background = None
         self.prefix = ''
         self.metrics = {}
@@ -78,13 +142,20 @@ class VoiceLead:
         self.binding = None
         self.latest = None
         self.position = 0
+        self.draft_pause = None
+        self.delivery = None
+        self.checked = None
 
     def observe(self, message, position):
         if self.closed:
             return
         self.latest = message
         self.position = position
-        if self.background or position < 5000:
+        if position >= 5000:
+            self._prefetch(message, position)
+
+    def _prefetch(self, message, position):
+        if self.background:
             return
         text = message['text']
         if not (message.get('segment_final') or (message.get('stability') or 0) >= .8):
@@ -94,6 +165,25 @@ class VoiceLead:
         self.prefix = text
         self.metrics['lookup_position_ms'] = position
         self.background = asyncio.create_task(self._lookup(text))
+
+    def checkpoint(self, pause, position, reaction):
+        """一区切りにつき新しい認識だけを照会し、発話再開前の仮案を失効させる。"""
+        if self.closed or not pause:
+            return
+        if pause.count:
+            self.metrics.update(phrase_pauses=pause.count, phrase_resumes=pause.resumed,
+                                first_phrase_ms=pause.first_ms)
+        if self.draft_pause is not None and pause.resumed >= self.draft_pause and self.binding:
+            self.binding = None
+            self.metrics['draft_result'] = 'voice_resumed'
+        if not pause.active or not self.latest or self.position > position:
+            return
+        stamp = (pause.count, self.position, self.latest.get('final_chars'), self.latest['text'])
+        if self.checked == stamp:
+            return
+        self.checked = stamp
+        self._prefetch(self.latest, position)
+        reaction(self.latest)
 
     async def _lookup(self, text):
         start = time.monotonic()
@@ -112,33 +202,95 @@ class VoiceLead:
             return None
         return self.background.result()
 
-    def offer(self, position, quiet_ms, stopped, delivery, prepare, *, update=False):
-        """終話付近に最大一案。短い無音だけで発話を閉じたり再生したりしない。"""
+    def resumed(self):
+        """認識を先に閉じた後の再発声。同じ文面でも、それまでの仮案は使わない。"""
+        if self.binding:
+            self.binding = None
+            self.metrics['draft_result'] = 'voice_resumed'
+
+    def replaceable(self, text):
+        """仮案がない、または発話再開・文面変更で採用できない場合だけ、残り回数内で作れる。"""
+        if not self.draft:
+            return True
+        return self.attempts < self.max_drafts and (
+            not self.binding or request_spelling(self.binding[0]) != request_spelling(text))
+
+    def offer(self, position, quiet_ms, stopped, delivery, prepare, *, update=False, pause=None):
+        """有効な仮案は常に一つ。短い無音だけで発話を閉じたり再生したりしない。"""
         msg = self.latest
-        if self.closed or self.draft or not msg or position < 5000:
+        paused = pause is not None and pause.active
+        if self.closed or not msg:
             return
         text = ' '.join(msg['text'].split())
-        if len(compact(text)) < 12 or position-self.position > 1800:
+        if not self.replaceable(text):
+            return
+        # 長い口述の途中の相づちで2回目の枠を使い切らない。
+        if (self.attempts and len(text) >= 100 and not stopped and
+                (not paused or quiet_ms < 200 or self.position < position - quiet_ms
+                 or _OPEN_TAIL.search(text))):
+            return
+        # A short, settled question can finish before the normal five-second
+        # prefetch window. Keep the same final text, delivery and cancellation gates.
+        short = position < 5000
+        if short and (position < 1200 or not paused or quiet_ms < 350
+                      or not (msg.get('segment_final') or (msg.get('stability') or 0) >= .8)
+                      or not (turn_cue(text) == 'request' or asks_for_reply(text)
+                              or _DIRECT.search(text) or _REQUEST.search(text))
+                      or turn_cue(text) == 'wait'):
+            return
+        if len(compact(text)) < (5 if short else 12) or position-self.position > 1800:
             return
         complete = msg.get('segment_final')
         request = _REQUEST.search(text)
         age = position - self.position
-        direct = _DIRECT.search(text) or asks_for_reply(text)
+        cue = turn_cue(text) if pause and pause.count else ''
+        if cue == 'wait':
+            return
+        direct = _DIRECT.search(text) or asks_for_reply(text) or cue == 'request'
         if not stopped:
-            if quiet_ms < 360 or self.position < position-quiet_ms:
-                return
-            # 更新中の語尾、または発話再開前の古い依頼で一案を消費しない。
             stable = complete or (msg.get('stability') or 0) >= .8
-            if not ((request and stable) or ((direct or request) and quiet_ms >= 400 and
-                                            (70 <= age <= 400 or (update and age == 0 and quiet_ms >= 500)))
+            # 長い説明の「どこまで」「聞いて」は依頼の途中でも現れる。
+            # 明確な呼びかけだけ、最初の区切りで仮案を作れる。音声の確定は別。
+            long_turn = position >= 8000 and len(text) >= 40
+            if long_turn and not direct and cue != 'feedback' and re.search(r'いいよ[。！!]?$', text):
+                return
+            if long_turn and not complete and _OPEN_TAIL.search(text) and quiet_ms < self.quiet_ms+200:
+                return
+            # 語末の弱い音が部分認識より一拍遅れることがある。文面の一致は確定時に必須。
+            complete_tail = direct or request or cue == 'feedback'
+            slack = 100 if long_turn and complete_tail else 0
+            # 口述の終わりで語尾まで認識済みなら、最初の区切りで生成だけを始める。
+            # 新しい部分認識で末尾が揺れただけでは、二つ目の枠は消費しない。
+            ready = (long_turn and len(text) >= 100 and paused and complete_tail
+                     and self.attempts == 0 and self.quiet_ms == 300
+                     and self.position >= position-quiet_ms and quiet_ms >= 200
+                     and (update or 70 <= age <= 300)
+                     and not _OPEN_TAIL.search(text))
+            if (not ready and quiet_ms < self.quiet_ms-40) or self.position < position-quiet_ms-slack:
+                return
+            aged = 70 <= age <= (650 if long_turn else 400) and quiet_ms >= self.quiet_ms
+            closing = update and age == 0 and quiet_ms >= self.quiet_ms + (0 if paused and (direct or not long_turn) else 100)
+            if (long_turn and paused and complete_tail and not _OPEN_TAIL.search(text)
+                    and quiet_ms >= 260 and update and age == 0):
+                closing = True
+            if not (ready or (request and stable) or (complete_tail and (aged or closing))
                     or (stable and age >= 100 and direct)):
                 return
+            if ready:
+                self.metrics['first_pause_draft'] = True
         elif not (complete or (age <= 380 and (direct or _CLOSED.search(text)))
                   or (update and quiet_ms >= 270 and (msg.get('stability') or 0) >= .8)):
             return
         estimate = select(text, delivery)
+        if self.draft:
+            # 条件がそろってから差し替える。認識の一時的な揺れだけで有効な案を捨てない。
+            self.retired.append(self.draft)
+            self.metrics.pop('draft_result', None)
+        self.attempts += 1
         self.binding = (text, estimate)
-        self.metrics.update(draft_position_ms=position, draft_final_segment=bool(complete),
+        self.draft_pause = pause.count if paused and not stopped else None
+        self.metrics.update(draft_attempts=self.attempts,
+                            draft_position_ms=position, draft_final_segment=bool(complete),
                             draft_before_stop=not stopped, draft_quiet_ms=round(quiet_ms))
         self.draft = asyncio.create_task(prepare(text, estimate))
 
@@ -158,25 +310,29 @@ class VoiceLead:
 
     async def close(self):
         self.closed = True
-        tasks = [task for task in (self.background, self.draft) if task]
+        if self.delivery:
+            await self.delivery.close()
+        tasks = [task for task in (self.background, self.draft, *self.retired) if task]
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         self.prefix = ''
-        self.latest = self.binding = self.background = self.draft = None
+        self.retired = []
+        self.checked = self.latest = self.binding = self.background = self.draft = None
 
 
 class PrivateSpeech:
     """プレビューは合成専用。受信完了後に同一本文・演技・出力形式を再検査する。"""
-    def __init__(self, estimate, limit, *, kanon=False, source=''):
+    def __init__(self, estimate, limit, *, kanon=False, source='', local_preview=False):
+        self.local_preview = local_preview
         self.reply = HostReply(estimate, limit, kanon=kanon, focus=True, source=source)
         self.decoder = PublicDecoder(structured=True, expand_wire=self.reply.expand, limit=limit)
         self.final = None
 
     def feed(self, delta):
         self.decoder.feed(delta)
-        if self.reply.kanon:
-            return self.reply.kanon_text(self.decoder.raw)
+        if self.reply.kanon or self.local_preview:
+            return self.reply.closed_speech(self.decoder.raw)
         preview = self.reply.preview_output(self.decoder.raw)
         return preview.speech if preview else None
 

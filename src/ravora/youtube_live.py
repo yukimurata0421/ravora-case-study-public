@@ -34,10 +34,11 @@ ROOT = Path.cwd()
 def program_profiles(settings, config, *, twitch):
     from ravora.live_voice import live_reply_profiles
     profiles = live_reply_profiles(settings,twitch=twitch)
-    if config.get('program_avatar',{}).get('renderer') == 'ray-v2':
+    if config.get('program_avatar',{}).get('renderer') in ('ray-v2', 'ray-v3'):
         from ravora.aivis_voice import KanonSpeech
+        from ravora.irodori_speech import IrodoriSpeech
         voice = profiles['ja'][2]
-        if isinstance(voice,KanonSpeech):
+        if isinstance(voice, (KanonSpeech, IrodoriSpeech)):
             voice.enable_ray_v2()
     return profiles
 
@@ -232,7 +233,7 @@ def run(args, *, scheduled=None, operator_stop=None):
         if args.host_language is None and language == 'auto' and (args.dell_mic or s.mode == 'cloud'):
             language = default_locale[:2]
         gpu_slot = (twitch and getattr(scheduled, 'arm', None) == 'ja-19'
-                    and config.get('program_avatar', {}).get('renderer') == 'ray-v2')
+                    and config.get('program_avatar', {}).get('renderer') in ('ray-v2', 'ray-v3'))
         providers = profiles = None
         if s.mode == 'cloud':
             from ravora.live_voice import live_reply_profiles
@@ -327,6 +328,13 @@ def run(args, *, scheduled=None, operator_stop=None):
             if gpu_slot:
                 from ravora.slot_gpu import check_avatar
                 print('JA_SLOT_GPU', check_avatar(scene.avatar), video_encoder, flush=True)
+                if scene.avatar.renderer == 'ray-v3' and twitch_config.get('ja_gpu_compositor') is True:
+                    from ravora.gpu_compositor import Compositor
+                    from ravora.video_reload import Video
+                    scene.video = Video()
+                    stack.callback(scene.video.close)
+                    scene.video.request(Compositor, 'ray-v3')
+                    scene.avatar.gpu_decode = True
             print('Conversation avatar:', scene.avatar.renderer, flush=True)
             if server.avatar_manifest:
                 print('Avatar model:', server.avatar_manifest['name'], flush=True)

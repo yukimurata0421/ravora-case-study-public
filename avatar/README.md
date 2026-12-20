@@ -1,4 +1,44 @@
-# Ray v2
+# Ray avatars
+
+## Ray v3 room
+
+The [program](v3/src/program.ts) controls the camera, the two boards and the
+[rig](v3/src/rig.ts). The rig uses the audio envelope and vowel shape to deform
+a single visible mouth. The [room overlay](../src/ravora/room_overlay.py)
+places the headline, viewer message and caption using the camera position for
+the same frame. The [packaged files](../src/ravora/web/live/ray-v3/manifest.json)
+include the room, 27 base layers, high-resolution replacements, motion profile
+and four fonts. The preview reads them locally.
+
+Use the [offline commands](../README.md#render-this-preview-offline) for a still.
+To use v3 in the studio, replace the entire `[program_avatar]` section of a
+copy of [the example](../examples/studio-nvenc.toml) with
+[the v3 section](../examples/ray-v3.toml). Keep the original section to switch
+back to v2. The scheduled Japanese GPU checks still apply. The optional
+`[twitch_live]` setting `ja_gpu_compositor = true` needs NVIDIA OpenCL and
+hardware video decoding in that slot.
+
+To rebuild the browser file, run these commands from the repository root.
+
+```bash
+cd avatar
+npm ci
+npm run build:v3
+cmp v3/dist/ray-v3.js ../src/ravora/web/live/ray-v3/ray-v3.js
+```
+
+When changing an asset, update its SHA-256 in the manifest, then pin the digest
+of the manifest in both the v3 example and [the preview](../src/ravora/ray_preview.py).
+After reinstalling the package, run the browser tests from the repository root.
+
+```bash
+RAY_TEST_BROWSER=1 python3 -m unittest discover -s tests -p 'test_room_overlay.py'
+```
+
+The browser tests use software WebGL. They cover zoom, board transitions and
+discarding stale video on encoder failure when the browser supports H.264.
+
+## Ray v2
 
 The [offline preview](../README.md#render-this-preview-offline) uses the compiled
 renderer in the Python package. No JavaScript build is needed for that command.

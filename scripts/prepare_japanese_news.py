@@ -8,6 +8,7 @@ Model calls use the scheduled monthly reply budget. Each finished call is settle
 cost; the ledger caps each slot at JA_NEWS_PREP_MICROUSD, after which the pass stops where it is.
 """
 import argparse
+import os
 from dataclasses import replace
 from datetime import datetime, time as daytime
 import fcntl
@@ -392,11 +393,15 @@ def news_writer(store, settings, model, slot):
     return ask_for
 
 
-def duration_key(slot, text):
+def duration_key(slot, text, engine=None):
     from hashlib import sha256
     from ravora.ray_v2_voice import INTONATION, PITCH_RATIO, RATE, SEMITONES
     from ravora.aivis_voice import KANON_STYLE
-    profile = (slot, KANON_STYLE, RATE, SEMITONES, PITCH_RATIO, INTONATION, text)
+    if (engine or os.environ.get('RAVORA_TWITCH_JA_TTS')) == 'irodori':
+        from ravora.irodori_protocol import VOICE
+        profile = (slot, VOICE, 48000, text)
+    else:
+        profile = (slot, KANON_STYLE, RATE, SEMITONES, PITCH_RATIO, INTONATION, text)
     return 'ja-duration-' + sha256(json.dumps(profile, ensure_ascii=False).encode()).hexdigest()
 
 
@@ -416,9 +421,13 @@ def measure_voice(store, settings, bank, slot, deadline):
     from ravora.aivis_voice import KanonSpeech
     from ravora.ray_emotion import news_chunks
 
-    if settings.twitch_ja_tts != 'aivis':
+    if settings.twitch_ja_tts == 'irodori':
+        from ravora.irodori_speech import IrodoriSpeech
+        voice = IrodoriSpeech(settings)
+    elif settings.twitch_ja_tts == 'aivis':
+        voice = KanonSpeech(settings)
+    else:
         return dict(reason='voice_profile')
-    voice = KanonSpeech(settings)
     voice.enable_ray_v2()
     voice.tail_socket = None
     voice.gpu_required = 'ja'
@@ -431,7 +440,7 @@ def measure_voice(store, settings, bank, slot, deadline):
             if time.monotonic() >= deadline or time.time() >= slot - 240:
                 break
             text = data['current']
-            key = duration_key(slot, text)
+            key = duration_key(slot, text, settings.twitch_ja_tts)
             if key in known:
                 continue
             try:

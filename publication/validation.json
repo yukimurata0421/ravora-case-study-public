@@ -1,31 +1,59 @@
 {
-  "status": "PASS_JAPANESE_VOICE_DRAFTS",
-  "validated_at_jst": "2026-12-18T08:31:46+09:00",
-  "scope": "Local installed package and public source tools. Synthetic audio, scripted replies and silence. No inference requests or live microphone. These checks do not establish speech accuracy, delivery quality or a response-time guarantee.",
+  "status": "PASS_RAY_V3_AND_STREAMING_VOICE",
+  "validated_at_jst": "2026-12-20T20:27:30+09:00",
+  "scope": "Offline installed packages and local browser. Synthetic microphone, scripted recognition, reply and speech fixtures. No measured provider latency, voice quality, hardware rendering or viewer delivery.",
   "checks": {
     "python_version": "3.14.4",
     "installed_with_media": {
-      "discovered": 1421,
-      "passed": 1419,
-      "skipped": 2,
+      "discovered": 1553,
+      "passed": 1543,
+      "skipped": 10,
       "errors": 0,
       "failures": 0
     },
     "installed_without_media": {
-      "discovered": 1243,
-      "passed": 1049,
-      "skipped": 194,
+      "discovered": 1350,
+      "passed": 1148,
+      "skipped": 202,
       "errors": 0,
       "failures": 0
     },
-    "voice_and_persona_subset": {
-      "discovered": 156,
-      "passed": 155,
-      "skipped": 1,
+    "full_suite_scope": "Full runs preceded trailing whitespace cleanup and the final tests that control reaction arrival order. The final package differs only by trailing whitespace. Focused runs below include the late-reaction regression.",
+    "final_voice_and_room_subset": {
+      "discovered": 242,
+      "passed": 239,
+      "skipped": 3,
       "errors": 0,
       "failures": 0
     },
-    "external_socket_guard_rejections": 0,
+    "final_minimal_voice_subset": {
+      "discovered": 78,
+      "passed": 76,
+      "skipped": 2,
+      "errors": 0,
+      "failures": 0
+    },
+    "controlled_draft_repetitions": {
+      "discovered": 24,
+      "passed": 24,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
+    "software_browser": {
+      "discovered": 2,
+      "passed": 2,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
+    "audio_processing": {
+      "discovered": 6,
+      "passed": 6,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
     "browser_timing_tests": 14,
     "cli": [
       "replay",
@@ -34,26 +62,58 @@
       "character-interview",
       "media-timing"
     ],
-    "rehearsal": [
-      "speaker attribution",
-      "input corrections and cancellation",
-      "playback acknowledgement",
-      "uncertain delivery",
-      "facial continuity during a silent beat",
-      "grounding and persona consistency"
-    ],
+    "renderer": {
+      "verified_manifest_entries": 67,
+      "packaged_png_files": 60,
+      "local_fonts": 4,
+      "preview_size": [
+        1920,
+        1080
+      ],
+      "build": "Node 22.14.0, matching installed dependencies, type check and production build. Packaged script equals the rebuilt output.",
+      "scenes": [
+        "news",
+        "tier",
+        "judge",
+        "zoom",
+        "H.264 failure and JPEG fallback",
+        "mouth opening and return to idle under a synthetic vowel"
+      ]
+    },
+    "playout": {
+      "browser": "Headless Chromium with muted output, typed input and simulated capture in separate runs",
+      "sample_rates_hz": [
+        48000,
+        24000,
+        48000
+      ],
+      "acknowledged_frames_per_run": [
+        24000,
+        12000,
+        24000
+      ],
+      "underflow_frames": 0,
+      "late_expression": "A changed expression instruction discards the draft even when the words match."
+    },
+    "external_socket_guard_rejections_in_passing_runs": 0,
     "publication": {
-      "files": 565,
-      "hashes": 563,
+      "files": 691,
+      "hashes": 689,
       "unexpected_files": 0,
       "private_defaults": 0,
       "broken_local_links": 0,
       "secret_scan_findings": 0
     }
   },
+  "limits": [
+    "Real microphone and speech providers",
+    "Local inference weights and synthetic reference",
+    "Hardware encode, decode, GPU composition and optional alignment",
+    "Remote CI, live publishing and viewer playback"
+  ],
   "included_private_databases_or_recordings": false,
   "new_inference_api_calls": 0,
   "started_broadcast": false,
   "production_deployment": false,
-  "previous_validation": "publication/history/2026-12-17-cohost-validation.json"
+  "previous_validation": "publication/history/2026-12-18-voice-drafts-validation.json"
 }

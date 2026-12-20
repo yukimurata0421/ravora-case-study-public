@@ -65,6 +65,14 @@ class InputRecords:
             db.execute("UPDATE developer_inputs SET input_state='dispatched',request_attempted=1,updated_at=? WHERE id=?",(time.time(),key))
         return True
 
+    def can_dispatch(self,seconds,settings,*,requests=1):
+        """追加の認識区間を送れる余地があるか。予約はせず、送信時に dispatch が再検査する。"""
+        month=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m')
+        with self.store.connect() as db:
+            count=db.execute('SELECT COUNT(*) FROM developer_inputs WHERE session=? AND request_attempted=1',(self.session,)).fetchone()[0]
+            used=db.execute('SELECT COALESCE(SUM(duration_seconds),0) FROM developer_inputs WHERE month=? AND request_attempted=1',(month,)).fetchone()[0]
+        return count+requests<=settings.stt_session_requests and used+seconds<=settings.stt_monthly_audio_seconds
+
     def usage(self,key,usage,elapsed):
         fields=('input_tokens','output_tokens','thought_tokens','total_tokens')
         values=[usage.get(f) if type(usage.get(f)) is int and usage[f]>=0 else None for f in fields]

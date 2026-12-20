@@ -57,6 +57,21 @@ class DeliveryTests(unittest.TestCase):
         self.assertIsNone(parse_estimate({'delivery':{}}, TEXT))
         self.assertIsNone(estimate(score=float('nan')))
 
+    def test_lts_uses_separate_floors_for_interim_and_confirmed_text(self):
+        def label(score, partial, model='jev-1.16.0', contrast=.02):
+            scores = {k:(score if k == 'plain' else (1-score)/5) for k in LABELS}
+            answers = dict(delivery=dict(type='choice', choice='plain', probabilities=scores),
+                           host_contrast=dict(type='noul', noul=contrast))
+            return parse_estimate(answers, TEXT, partial=partial, model=model).label
+        self.assertFalse(label(.68, True))
+        self.assertEqual(label(.70, True), 'plain')
+        self.assertFalse(label(.54, False))
+        self.assertEqual(label(.55, False), 'plain')
+        self.assertFalse(label(.55, False, contrast=.9))
+        for model in (None, 'jev-1.14.0', 'unknown'):
+            self.assertEqual(label(.68, True, model), 'plain')
+            self.assertFalse(label(.55, False, model))
+
     def test_interim_stability(self):
         self.assertTrue(stable_interim(dict(text=TEXT, stability=.8)))
         self.assertFalse(stable_interim(dict(text=TEXT, stability=.5)))

@@ -26,7 +26,10 @@ class PreviewHandler(LiveHandler):
         raise RequestError('METHOD_NOT_ALLOWED', 405)
 
 
-def preview():
+V3_SHA256 = '9c325054a5d75e3ece8c17dc2cb6b05d52852a69429da97cd96e155ccea91a00'
+
+
+def preview(*, room=False):
     topic = OnAirTopic('週末の夜行列車、どこまで行きたい？', 'サンプル記事', '', '', '', '',
                        'discussion', 1, 0, '', '', section='view', desk_note='移動中に眠れたら、朝の時間が増えるね')
     stage = Stage('Ray', '私なら、朝いちばんに港の市場で朝ごはんを食べたいな。',
@@ -37,13 +40,14 @@ def preview():
         stack.callback(server.server_close)
         server.scene = Scene(animated=True)
         bind_program_avatar(server, Path.cwd(), {'program_avatar': {
-            'renderer': 'ray-v2', 'bundle_sha256': BUNDLE_SHA256}})
+            'renderer': 'ray-v3' if room else 'ray-v2',
+            'bundle_sha256': V3_SHA256 if room else BUNDLE_SHA256}})
         thread = Thread(target=server.serve_forever)
         thread.start()
         stack.callback(thread.join)
         stack.callback(server.shutdown)
         root = stack.enter_context(TemporaryDirectory())
-        avatar = ProgramAvatar(server.server_port, Path(root))
+        avatar = ProgramAvatar(server.server_port, Path(root), software=room)
         stack.callback(avatar.close)
         print(avatar.evaluate('window.programAvatar.then(a=>a.gpu)'))
         for frame in range(1, 20, 3):
@@ -54,10 +58,11 @@ def preview():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('output', type=Path, help='New PNG file')
+    parser.add_argument('--room', action='store_true', help='Render the Ray v3 room using software WebGL')
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Choose a new output path.')
-    image = preview()
+    image = preview(room=args.room)
     with args.output.open('xb') as output:
         image.save(output, format='PNG')
 

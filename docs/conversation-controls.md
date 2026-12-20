@@ -83,19 +83,52 @@ and cancels the others. Speech synthesis starts when validated reply text is ava
 
 ### Optional Japanese voice drafts
 
-The cloud developer console can prepare one private reply from a partial
-Japanese transcript. Set `RAVORA_VOICE_SPECULATIVE=true` to opt in. The
-default is off. The fast streaming route requires character and early reaction
-support and a positive monthly reply budget. After at least five seconds of
-input, a pause or a stop can trigger a draft. The provider may receive text
-that the speaker later changes. A discarded request can still incur a charge.
+In the [streaming console](../src/ravora/fast_voice_server.py), partial recognition
+can update the listening expression. The [turn controller](../src/ravora/fast_voice.py)
+checks the final transcript, speaker, delivery and current context before
+releasing speech. If the speaker resumes or corrects the request, the controller
+can retire the first draft and prepare one replacement. A stopped turn cannot
+release old packets. Conversation history requires a single acknowledgement
+for the current turn and the exact number of played frames.
 
-[Draft preparation](../src/ravora/fast_draft.py) uses history from the current
-developer session. A correction, a resumed utterance or changed context
-can invalidate the result. Speech synthesis waits for final input checks.
-Playback acknowledgement still controls what becomes conversation history.
-Listening cues can move the eyes or brows before playback. Lip movement
-follows audio. The response time depends on the input, services and hardware.
+The [draft planner](../src/ravora/host_pipeline.py) considers pauses, stability
+and the end of the request. A clear short question can qualify before five
+seconds. Longer input can use separate recognition segments. The [draft](../src/ravora/fast_draft.py)
+uses the current developer session. A provider may receive words the speaker
+subsequently changes. Discarded requests can still incur charges.
+
+These [settings](../.env.example) apply when an operator integrates
+`FastVoiceServer` with authorized clients. The public `ravora-case-study serve`
+command always uses scripted responses and tones.
+
+| Setting | Effect |
+| --- | --- |
+| `RAVORA_VOICE_SPECULATIVE=true` | Enable Japanese drafts with character responses, streaming recognition and a positive `RAVORA_MONTHLY_REPLY_LLM_USD`. |
+| `RAVORA_VOICE_LOCAL_OVERLAP=true` | Allow private local synthesis while an eligible draft awaits confirmation. |
+| `RAVORA_VOICE_COHOST_PREVIEW=true` | Enable preview during manual input. Requires both switches above. |
+| `RAVORA_VOICE_PARALLEL_DELIVERY=true` | Request a separate delivery judgement during drafting. Requires speculative replies. |
+| `RAVORA_VOICE_TAIL_CHECK=true` | Allow an extra recognition request for up to two seconds of the ending during automatic detection. Requires local overlap. |
+| `RAVORA_VOICE_HEDGE_MS` | Delay for a competing request when eligible, from 600 to 1300 ms. The default is 1300. |
+| `RAVORA_VOICE_STREAM_MAX_SECONDS` | Optional streaming limit of 1 to 60 seconds. Above 30, set `RAVORA_STT_TIMEOUT_SECONDS` at least five seconds higher. |
+
+### Japanese voice output
+
+`RAVORA_VOICE_JA_TTS` selects `google` (default), `kanon` or `irodori` for
+the streaming console. The last choice uses 48 kHz mono PCM16. English and
+the other console routes use 24 kHz. If local synthesis fails before emitting a
+phrase, the fallback can send the remaining text to a paid speech service.
+The [audio adapter](../src/ravora/local_voice.py) resamples fallback audio
+to the active playback rate. A failure partway through a phrase stops playback
+to prevent repeating it. The browser uses the declared rate for playback and
+mouth movement. Try the [offline test](../tests/test_voice_playback.py) from
+the repository root after installing the package.
+
+```bash
+python3 -m unittest discover -s tests -p 'test_voice_playback.py'
+```
+
+The [studio worker instructions](studio-operations.md#optional-japanese-speech-worker)
+cover the local service and the separate Twitch setting.
 
 The studio microphone has a separate input route. Its optional local voice
 analysis supplies tentative delivery cues. A stop request takes priority over

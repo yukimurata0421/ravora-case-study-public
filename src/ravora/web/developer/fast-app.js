@@ -11,7 +11,7 @@ try{
 history.replaceState(null,'',location.pathname);
 window.addEventListener('hashchange',()=>{if(fragmentKey())location.reload();});
 let ws,cfg,busy=false,epoch=0,held=false,listening=false,mic=null,ctx,node,meter,current=null,inputId=null,startAt=0,inputEnd=null,assistant=null,timer=null,preparing=false,reactionSeq=0,reactionLocked=false;
-let avatar,avatarLoading,listeningFace='neutral';
+let avatar,avatarLoading,initiativeActive=false,listeningFace='neutral';
 let micMuted=false,mutePending=false,flushingMic=null;
 try{micMuted=sessionStorage.getItem('ray-mic-muted')==='true';}catch{}
 let armedNotice='Waiting for speech…';
@@ -41,7 +41,7 @@ function resetFace(){listeningFace='neutral';avatar?.relax?.();expression();}
 const handsfree=()=>$('end-mode').value==='handsfree';
 const autoEnd=()=>$('end-mode').value!=='manual';
 $('language').addEventListener('change',()=>{if(ws?.readyState===WebSocket.OPEN)send({kind:'language',language:$('language').value});});
-function controls(){const connected=Boolean(cfg&&ws?.readyState===WebSocket.OPEN),ready=connected&&!busy;$('talk').disabled=!connected||(busy&&!held);$('stop').disabled=!connected;$('send').disabled=!ready;$('language').disabled=!ready;$('input-source').disabled=!ready;$('end-mode').disabled=!ready;
+function controls(){if(!busy){releasePilot();initiativeActive=false;}const connected=Boolean(cfg&&ws?.readyState===WebSocket.OPEN),ready=connected&&!busy;$('talk').disabled=!connected||(busy&&!held&&!initiativeActive);$('stop').disabled=!connected;$('send').disabled=!ready;$('language').disabled=!ready;$('input-source').disabled=!ready;$('end-mode').disabled=!ready;
   if(handsfree())$('talk').disabled=!ready;
   $('talk').disabled ||= micMuted||mutePending;
   $('mic-mute').disabled=!connected||mutePending||(busy&&!cfg?.mic_mute_supported);
@@ -50,15 +50,41 @@ function controls(){const connected=Boolean(cfg&&ws?.readyState===WebSocket.OPEN
   $('stage-stop').disabled=!connected||!busy;
   $('talk').textContent=handsfree()?(busy?'Hands-free':'Start hands-free'):autoEnd()?(listening?'Send now':'Start speaking'):'Hold to talk';}
 function message(role,text){const item=document.createElement('div');item.className='message '+role;const label=document.createElement('small');label.textContent=role==='user'?'YOU':'RAVORA';const body=document.createElement('span');body.textContent=text;item.append(label,body);$('messages').append(item);item.scrollIntoView({block:'nearest'});return body;}
+// Long silent input can let the browser park the audio sink. Keep a -100 dBFS
+// pilot off the PCM, analyser, avatar and playback accounting paths.
+function holdOutput(context){
+  const tone=context.createOscillator();
+  const gain=context.createGain();
+  gain.gain.value=0.00001;
+  tone.connect(gain);
+  gain.connect(context.destination);
+  tone.start();
+  let active=true;
+  return ()=>{
+    if(!active)return;
+    active=false;
+    tone.stop();
+    tone.disconnect();
+    gain.disconnect();
+  };
+}
+let releaseOutput;
+function releasePilot(){
+  releaseOutput?.();
+  releaseOutput=null;
+}
 let outputReady;
-async function setupOutput(){
-  ctx=new AudioContext({sampleRate:24000,latencyHint:'interactive'});await Promise.all([ctx.audioWorklet.addModule('/pcm-playout.js'),ctx.audioWorklet.addModule('/latency-meter.js')]);
-  if(ctx.sampleRate!==24000)throw Error('24 kHz playback is unavailable.');
+function outputRate(){return cfg.sample_rates?.[$('language').value]??cfg.sample_rate??24000;}
+async function setupOutput(context,rate){
+  if(context.sampleRate!==rate)throw Error((rate/1000)+' kHz playback is unavailable.');
+  await Promise.all([context.audioWorklet.addModule('/pcm-playout.js'),context.audioWorklet.addModule('/latency-meter.js')]);
+  if(context!==ctx)return;
   node=new AudioWorkletNode(ctx,'ravora-pcm-playout',{numberOfInputs:0,outputChannelCount:[1]});
   meter=new AudioWorkletNode(ctx,'ravora-latency-meter',{outputChannelCount:[1]});node.connect(ctx.destination);node.connect(meter);meter.connect(ctx.destination);
   meter.port.onmessage=({data})=>{if(current?.token.turn_id===data.turn_id&&current.signalPerformanceMs===undefined){const now=performance.now();current.signalPerformanceMs=now;current.first_audio_signal_ms=now-startAt;current.from_input_end_ms=inputEnd===null?null:now-inputEnd;}};
   node.port.onmessage=({data})=>{
     if(data.kind==='error'){fail('Playback buffer limit reached.');return;}
+    if(data.kind==='started'&&current?.token.turn_id===data.turn_id)releasePilot();
     if(data.kind==='started'&&current?.token.turn_id===data.turn_id&&!current.ended&&!reactionLocked){
       current.speaking=true;current.playoutPerformanceMs=performance.now();showFace();avatar?.start(ctx,data.context_frame);
       if(current.action&&!current.anticipate)avatar?.motion?.(current.action.motion);
@@ -66,14 +92,25 @@ async function setupOutput(){
     if(data.kind==='ended'&&current?.token.turn_id===data.turn_id){avatar?.stop();Object.assign(current,{frames:data.frames,underflow_frames:data.underflow_frames,ended:true});reactionLocked=true;resetFace();ack();}
   };
 }
-async function output(){
-  if(!outputReady){
-    outputReady=setupOutput().catch(error=>{
-      ctx?.close();ctx=null;outputReady=null;throw error;
+async function output(rate=outputRate()){
+  if(rate!==24000&&rate!==48000)throw Error('Unsupported playback rate.');
+  if(!outputReady||ctx.sampleRate!==rate){
+    if(ctx){
+      releasePilot();
+      node?.disconnect();meter?.disconnect();node=meter=null;
+      ctx.close();ctx=null;outputReady=null;
+    }
+    const context=ctx=new AudioContext({sampleRate:rate,latencyHint:'interactive'});
+    outputReady=setupOutput(context,rate).catch(error=>{
+      if(ctx===context){context.close();ctx=null;outputReady=null;}
+      throw error;
     });
   }
+  const active=ctx;
   await outputReady;
-  await ctx.resume();
+  if(active!==ctx)return;
+  await active.resume();
+  if(busy && !current?.speaking)releaseOutput??=holdOutput(ctx);
 }
 function ack(){if(current?.ended&&current?.complete&&!current.ackSent){current.ackSent=true;evaluation.timing(current);send({kind:'played',token:current.token,frames:current.frames});}}
 function discard(){current=null;avatar?.stop();node?.port.postMessage({kind:'reset'});meter?.port.postMessage({});assistant=null;}
@@ -100,6 +137,7 @@ function startInput(source){
   status('Connecting the microphone…');
 }
 async function begin(waitNotice='Waiting for speech…'){
+  if(busy&&initiativeActive)await stop();
   if(busy||preparing||!cfg||micMuted||mutePending)return;held=true;preparing=true;busy=true;inputId=null;reactionSeq=0;reactionLocked=false;resetFace();controls();status('Preparing the microphone…');const version=++epoch;
   armedNotice=waitNotice;
   try{
@@ -151,7 +189,7 @@ window.addEventListener('keydown',event=>{
   if(event.code!=='Space'&&!(event.code==='Enter'&&event.target===$('talk')))return;
   if(event.target!==$('talk')&&(event.target.isContentEditable||event.target.closest?.('input,textarea,select,button,a,audio,video,summary,[role="textbox"]')))return;
   event.preventDefault();
-  if(!event.repeat&&!busy&&!holdKey){holdKey=event.code;begin();}
+  if(!event.repeat&&(!busy||initiativeActive)&&!holdKey){holdKey=event.code;begin();}
 });
 window.addEventListener('keyup',event=>{if(holdKey&&event.code===holdKey){holdKey=null;event.preventDefault();end();}});
 $('mic-mute').addEventListener('click',()=>{
@@ -179,7 +217,7 @@ $('form').addEventListener('submit',async event=>{
   event.preventDefault();const text=$('text').value.trim();if(!text||busy||!cfg)return;busy=true;inputId=null;reactionSeq=0;reactionLocked=false;resetFace();controls();epoch++;discard();
   try{await output();inputId=uuid();startAt=performance.now();inputEnd=startAt;send({kind:'text',input_id:inputId,text,language:$('language').value});$('text').value='';status('Waiting for reply…');}catch(error){await fail(error.message);}
 });
-window.addEventListener('beforeunload',()=>{mic?.stream.getTracks().forEach(track=>track.stop());ws?.close();});
+window.addEventListener('beforeunload',()=>{releasePilot();mic?.stream.getTracks().forEach(track=>track.stop());ws?.close();});
 window.addEventListener('blur',()=>{holdKey=null;if(handsfree())stop();else if(held){if(autoEnd())stop();else end();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden&&handsfree())stop();});
 function connectionProblem(message,retry){
@@ -213,12 +251,18 @@ async function connect(){
   ws=new WebSocket(`ws://127.0.0.1:${port}/voice?token=${encodeURIComponent(key)}`);ws.binaryType='arraybuffer';
   const deadline=setTimeout(()=>ws.close(),10000);
   ws.onclose=event=>{
-    clearTimeout(deadline);leaveHandsfree();holdKey=null;epoch++;preparing=false;cfg=null;inputId=null;expression();diagnostics.socketErrors++;stopMic();discard();busy=true;
+    releasePilot();clearTimeout(deadline);leaveHandsfree();holdKey=null;epoch++;preparing=false;cfg=null;inputId=null;expression();diagnostics.socketErrors++;stopMic();discard();busy=true;
     const message=event.reason==='OPERATOR_ALREADY_CONNECTED'?occupied:
       `Voice connection closed. Check the connection to port ${port}, close any other console tab and select Reconnect.`;
     connectionProblem(message,true);
   };
-  ws.onmessage=async({data})=>{
+  const socket=ws;
+  let pending=Promise.resolve();
+  socket.onmessage=event=>{
+    pending=pending.then(()=>{if(ws===socket)return receive(event);})
+      .catch(()=>fail('Could not process the incoming message.'));
+  };
+  async function receive({data}){
     if(data instanceof ArrayBuffer){
       if(!current||data.byteLength<18)return;const bytes=new Uint8Array(data),id=Array.from(bytes.slice(0,16),v=>v.toString(16).padStart(2,'0')).join('');if(id!==current.token.turn_id)return;
       const view=new DataView(data),samples=new Float32Array((data.byteLength-16)/2);for(let i=0;i<samples.length;i++)samples[i]=view.getInt16(16+i*2,true)/32768;
@@ -234,13 +278,20 @@ async function connect(){
       if(micMuted&&cfg.mic_mute_supported){mutePending=true;send({kind:'mic_mute',muted:true});}
       $('end-mode').querySelector('[value="handsfree"]').disabled=!cfg.handsfree;
       $('input-source').querySelector('[value="dell"]').disabled=!cfg.dell_mic_available;
-      if(!avatarLoading)avatarLoading=import('/talk-avatar.js').then(module=>module.startAvatar($('talk-avatar'),()=>diagnostics.expression,cfg.avatar_available,{anticipating:()=>Boolean(current?.anticipate&&!current.ended&&!reactionLocked)})).then(view=>{avatar=view;}).catch(()=>{avatarLoading=null;});
-      $('notice').textContent=cfg.mock?'Offline simulation. Speech recognition is simulated and replies use test tones.':'Speech recognition uses the configured provider. Replies are in English.';
+      if(!avatarLoading)avatarLoading=import('/talk-avatar.js').then(module=>module.startAvatar($('talk-avatar'),()=>diagnostics.expression,cfg.avatar_available,{anticipating:()=>Boolean(current?.anticipate&&!current.ended&&!reactionLocked)})).then(view=>{avatar=view;if(current)avatar.reset(current.sample_rate);}).catch(()=>{avatarLoading=null;});
+      $('notice').textContent=cfg.mock?'Offline simulation. Speech recognition is simulated and replies use test tones.':'Speech recognition uses the configured provider. Replies follow the selected language.';
       $('limit').textContent=`Up to ${cfg.max_seconds} seconds per input. Stop ends recording and playback.`;busy=false;controls();status('Ready');return;
     }
     if(value.kind==='mic_mute_ack'){
       mutePending=false;controls();
       if(!micMuted&&!busy&&handsfree()&&!document.hidden)begin();
+      return;
+    }
+    if(value.kind==='initiative'){
+      if(busy||held||preparing||listening){send({kind:'cancel'});return;}
+      inputId=value.input_id;startAt=performance.now();inputEnd=startAt;initiativeActive=true;busy=true;
+      finalSttPerformanceMs=undefined;reactionSeq=0;reactionLocked=false;resetFace();controls();
+      try{await output(value.sample_rate);}catch(error){await fail(error.message);}
       return;
     }
     if(value.input_id&&value.input_id!==inputId)return;
@@ -302,7 +353,10 @@ async function connect(){
       return;
     }
     if(value.kind==='turn'){
-      discard();avatar?.reset();current={token:value.token,input_id:inputId,complete:false,ended:false,finalSttPerformanceMs};message('user',value.text);assistant=message('assistant','');
+      if(!ctx||!node||ctx.sampleRate!==(value.sample_rate??cfg.sample_rate??24000)){
+        await fail('Unexpected reply sample rate. Reload the console.');return;
+      }
+      discard();avatar?.reset(ctx.sampleRate);current={sample_rate:ctx.sampleRate,token:value.token,input_id:inputId,complete:false,ended:false,finalSttPerformanceMs};if(!initiativeActive)message('user',value.text);assistant=message('assistant','');
       node.port.postMessage({kind:'reset',turn_id:value.token.turn_id,jitter_ms:cfg.jitter_buffer_ms});meter.port.postMessage({turn_id:value.token.turn_id,not_before:ctx.currentTime});return;
     }
     if(value.kind==='text'&&current?.token.turn_id===value.token.turn_id){assistant.textContent+=value.text;$('messages').scrollTop=$('messages').scrollHeight;status('Replying…');}

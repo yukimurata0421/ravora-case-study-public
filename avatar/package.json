@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "build:v3": "cd v3 && tsc --noEmit && vite build",
     "build": "tsc --noEmit && vite build"
   },
   "dependencies": {

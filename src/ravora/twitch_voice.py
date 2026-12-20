@@ -9,6 +9,7 @@ import time
 import wave
 
 from ravora.aivis_voice import KanonSpeech
+from ravora.irodori_speech import IrodoriSpeech
 from ravora.chat_selection import VIEWER_CHAT_SOURCES
 from ravora.kokoro_voice import KokoroSpeech
 from ravora.providers import GeminiText, ProviderError
@@ -94,7 +95,7 @@ def profile_live_turn(program, bridge, comment, language):
                 and words==ground.ray_words and lang==language),None)
         if controller.public_grounding and controller.public_grounding.offer:
             controller.grounding_current = topics.current
-    if viewer and isinstance(voices['ja'], KanonSpeech):
+    if viewer and isinstance(voices['ja'], (KanonSpeech, IrodoriSpeech)):
         voices['ja'] = copy(voices['ja'])
         voices['ja'].viewer_reply = True
     english = voices['en']
@@ -172,7 +173,7 @@ def warm_twitch_voices(profiles, *, allow_unavailable=False):
                     pcm = array.array('h', wav.readframes(wav.getnframes()))
                     if not pcm or max(map(abs, pcm)) <= 64:
                         raise ProviderError('SILENT_TTS_WARMUP')
-                    if isinstance(voice, KanonSpeech) and timing.get('duration', 0) > 0:
+                    if isinstance(voice, (KanonSpeech, IrodoriSpeech)) and timing.get('duration', 0) > 0:
                         voice.warm_render_ratio = render_seconds / timing['duration']
             except (OSError, ProviderError, wave.Error, EOFError) as exc:
                 if not allow_unavailable:

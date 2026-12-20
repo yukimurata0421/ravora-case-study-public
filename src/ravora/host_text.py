@@ -11,7 +11,7 @@ from . import spoken_language as voice_assets
 KANON = 'ja-JP-Aivis-Kanon-Normal'
 COMPETITION_ACTION = '外したところを見返すよ。次に試す手がかりを一つ変えたいんだ。'
 TEXT_INPUT = '今は文字で届いてるよ。声は聞いてないよ。'
-ENGINE = 'AivisSpeechの花音だよ。'
+ENGINE = persona.VOICE_JA + 'だよ。'
 FORMAT = re.compile(r'(?:短い?)?(?:一|1)文(?:だけ)?で')
 FOLLOW = re.compile(
     r'(?:(?:それは|そう思うのは)?(?:なんで|なぜ|どうして)(?:なの|そう思うの|その相手なの)?|'
@@ -108,6 +108,9 @@ def recording_path(voice, text):
 
 
 def recorded(voice, text):
+    from .irodori_speech import IrodoriSpeech
+    if isinstance(voice, IrodoriSpeech):
+        return voice.recorded(text) if text in public_lines() else voice
     if not getattr(voice, 'local', False) or voice.voice != KANON or text not in public_lines():
         return voice
     if getattr(voice,'ray_v2',False):
