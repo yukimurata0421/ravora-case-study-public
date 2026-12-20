@@ -6,6 +6,10 @@ appeal once within two minutes. A different viewer cannot appeal for them.
 
 ![A fictional viewer asks for a ruling on two bags of chips](media/ray-desk-v2/participation-verdict.png)
 
+These cards come from the [v2 desk](../avatar/README.md#ray-v2) demo.
+The [v3 room](../avatar/README.md#ray-v3-room) places the discussion on
+boards inside the scene.
+
 ## Replay that exchange offline
 
 From the repository root in a fresh Python environment, run

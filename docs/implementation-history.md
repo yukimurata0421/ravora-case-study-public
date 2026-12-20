@@ -1,8 +1,10 @@
-# Implementation history: causes, decisions, and outcomes
+# Early development of Ray
 
-This record covers development through 2026-11-18 JST. It distinguishes runtime
-observations from what can be reproduced in this portable repository. The
-historical recordings, private database, and original artwork are not included.
+This record covers the November 2026 prototype and its original portrait.
+The version numbers in the table refer to early experiments. For the
+**v3 room** and **v2 desk**, see the [studio avatar guide](../avatar/README.md).
+The [architecture guide](case-study.md) describes how the turn controller
+works today.
 
 ## Development sequence
 
@@ -63,8 +65,8 @@ The initial failing portable test is retained in the local validation history.
 The [measurement record](measurements.md) keeps earlier and later clocks and
 sample sets separate. It does not calculate one improvement percentage across
 different input, generation, and synthesis conditions. See the
-[current validation record](../publication/validation.json) for portable checks,
-and the [previous record](../publication/history/2026-11-16-validation.json) for
+[validation index](../publication/README.md#validation-records) for portable checks,
+and the [November 16 record](../publication/history/2026-11-16-validation.json) for
 the original archive stage.
 
 ## Contact state and the later voice recording
@@ -74,7 +76,7 @@ the original archive stage.
 | Past interaction should influence a reply without replacing factual memory. | Add source-bound contact events, daily aggregates, and capped familiarity; credit replies only after playback acknowledgement. | Duplicate receipts and acknowledgements are idempotent. Developer profiles are excluded; state and conversation quality are tested separately. |
 | A burst of comments should not create unlimited familiarity. | Preserve raw counts while capping three comment units and two played-exchange units per day. | Equal post counts spread over many days contribute more than a one-day burst. Frequency and short messages alone are not treated as spam or distrust. |
 | Return gaps vanished after ingesting the current comment, and numeric metadata appeared in speech. | Preserve the prior eligible day and map counters into qualitative background before inference. | Return context survives the first post; no numeric tally recitation was observed in the final finite sample. |
-| Comfort replies reused sample dialogue; the updated artwork was not fully loaded. | Remove example dialogue, refine character guidance, and load the renderer's existing expression-vowel and motion textures. | Short replies remained, but comfort repetition, unfair teasing, and invented shared details still occurred. Avatar assets and renderer remain outside the portable slice. |
+| Comfort replies reused sample dialogue; the updated artwork was not fully loaded. | Remove example dialogue, refine character guidance, and load the renderer's existing expression-vowel and motion textures. | Short replies remained, but comfort repetition, unfair teasing, and invented shared details still occurred. That snapshot excluded the original portrait and its renderer. |
 | A text-input video hid speaking time and normal conversation. | Prepare synthetic questions, play and stream the same PCM, and capture all waits with reaction timing overlays. | Six replies began 1.73--2.22 s after question audio ended; smile and surprise appeared during questions. Recent-dialogue recall was observed, not long-term extraction success. |
 
 The [contact contract](relationships.md) explains state, privacy, and retention.
@@ -96,3 +98,11 @@ and timing separately. The new capture timestamps came from the recorded audio
 clock, and a finite recording exposed a tradeoff between alignment coverage and
 reply waiting time. The [media timing record](audio-timing.md) reports both, along
 with the remaining frame gaps and the failed captures that led to the changes.
+
+## Related studies from November 2026
+
+- [November 17 voice and relationship evaluation](live-evaluation-20261117.md)
+- [November 18–22 portrait recordings](recording-history.md)
+- [November 23–24 YouTube recovery and chat budget](youtube-live-operations-20261124.md)
+- [November 24 Twitch delivery and player timing](twitch-live-operations-20261124.md)
+- [November 24 platform decision](engineering-decisions/2026-11-24-interactive-live-platform.md)

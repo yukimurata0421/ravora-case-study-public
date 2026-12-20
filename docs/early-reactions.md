@@ -1,11 +1,18 @@
 # Provisional and final reaction stages
 
 The recognition adapter publishes hypotheses while audio is still arriving. A
-provisional worker can react to one hypothesis. Generation receives only the
-final transcript after input ends. Interim text is not inserted into conversation
-sources, retrieval context, or memory-extraction jobs.
+provisional worker can react to one hypothesis. In the offline replay, reply
+generation starts with the final transcript. The optional
+[Japanese draft path](conversation-controls.md#optional-japanese-voice-drafts)
+can prepare a reply earlier and checks it against the final input before
+playback. Interim text stays out of conversation history and memory extraction.
 
 ## Eligibility
+
+The [Japanese host path](../src/ravora/host_delivery.py) checks at least 18
+characters after normalization and requires a completed segment or sufficient
+stability. A pause can also establish a qualifying prefix. The rules below
+describe the word-based path used by the replay.
 
 Very short normalized hypotheses are ignored. A final segment or a supplied
 stability at least `0.8` can be used immediately. If stability is unspecified, an

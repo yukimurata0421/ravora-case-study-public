@@ -5,11 +5,13 @@ confirm or revise it using the full transcript. The expression follows the
 [two-stage contract](early-reactions.md). The mouth follows the synthesized audio
 and keeps lip closures during a reply.
 
-This page describes the current design. Dated recordings, their per-turn timing
-tables and the superseded motion they show are kept in the
-[recording history](recording-history.md).
+This guide follows the registered portrait and its November 2026 recordings.
+For the program avatar, see the [v3 rig](../avatar/README.md#ray-v3-room).
+The [recording history](recording-history.md) lists the original takes and
+their timing measurements.
 
-## Current mouth and jaw
+## Portrait mouth and jaw
+<a id="current-mouth-and-jaw"></a>
 
 The November 22 revision moves the chin along the portrait's measured midline as
 the mouth opens. The live mesh tapers this movement toward the cheeks and retains
@@ -39,9 +41,8 @@ the current mouth opening, aligns them to the inner edge of the moving lip,
 and blends them. The five reference openings are 0%, 25%, 50%, 75% and 100%.
 The teeth stay anchored to the head as the lower lip moves. A brown band of gum
 is still visible above the teeth near full opening. The
-[README conversation](../README.md#see-it-in-30-seconds) shows this smile at
-0:17–0:19; its frame-spacing result is in the
-[recording history](recording-history.md#november-21-conversational-smile).
+[November 21 recording](recording-history.md#november-21-conversational-smile)
+shows this smile at 0:17–0:19 and documents the gap between draws at the first reply.
 
 ## Jaw smoothing
 

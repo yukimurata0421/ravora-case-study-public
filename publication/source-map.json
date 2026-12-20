@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-20T20:26:36+09:00",
+  "updated_at_jst": "2026-12-20T21:34:10+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -57,14 +57,14 @@
       "path": "README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "4f3e0f558fa209585ccb5d5c56122a0d487802ee1fa78c4205c1157b526b7858",
+      "sha256": "8c306b5b51e576cd66e8e3dfcc4262ff3e53c0659f497169fd43d46b7c58e7a5",
       "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "avatar/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "8302bc6fc6ef24089fbcc28add743b88ae5715fdcb9489b147cdcf6b7bd1cd23",
+      "sha256": "139a65a2bc7bf20c6adc4cc2da99f1543338e3986f0bd2bc31d30c7f384e1844",
       "note": "Portable package, configuration, public documentation or validation support."
     },
     {
@@ -356,12 +356,12 @@
       "path": "docs/audio-timing.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "32917701eb616e41d979a5103c5bd98cdfc00b6133093c7948af246e469f8510",
-      "note": "Current speech articulation, mouth and capture design."
+      "sha256": "e934b842b90170f79b89ae494ad79a0ba29edf3d29e6e376b622b6e70be58b12",
+      "note": "Articulation and audio-clock capture for the original portrait."
     },
     {
       "path": "docs/case-study.md",
-      "sha256": "d342ac3d136dce7e86e752f107477026a0b487018c34eed64535daa5f92eed98",
+      "sha256": "7cacaf766854f419e207e1f5774fdab84067c721fc0368461dfbd9ffd78fadb4",
       "kind": "generated",
       "note": "Case-study documentation, replay, packaging, or local validation support."
     },
@@ -376,12 +376,12 @@
       "path": "docs/conversation-controls.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "61e5609f7a40d4782f52b8d1a1a08ec2896cf5654438c5f6f5b3b5dd085addca",
+      "sha256": "1417f4eccfec39bb74cd558601cbf70ebc41a5b37566565737a84cb6547e5161",
       "note": "Portable package, configuration, public documentation or validation support."
     },
     {
       "path": "docs/early-reactions.md",
-      "sha256": "eeef19cd7d19c7b41b7c9d815ce99a529e9be9707f557e38c2be3d7585f79da7",
+      "sha256": "58166c48f2c3090c99f69034c48cf890033e9376c9cb28904e618e3be9766214",
       "kind": "generated",
       "source": "case-study",
       "note": "Portable documentation, fixture, or package validation."
@@ -436,7 +436,7 @@
     },
     {
       "path": "docs/implementation-history.md",
-      "sha256": "374ed491323955577bbc5b57889bca26d9b2e423bbd2b060e5b1008f906d6aad",
+      "sha256": "4be13fe8be3a9ca3b6fc2937eaeef6976571a44e21a54900da506762a082f72c",
       "kind": "generated",
       "source": "case-study",
       "note": "Portable documentation, fixture, or package validation."
@@ -458,7 +458,7 @@
       "path": "docs/measurements.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b8ec598585427fa4d4a1dffe5867e267e210255de798bccca1a60bf30d15b8cc",
+      "sha256": "e0d4bab8ca5fb4798f10404cf1beb9723e1aac3b9eeba53ea657fe33b803bd26",
       "note": "Public guide, package regression or preserved validation record."
     },
     {
@@ -557,7 +557,7 @@
       "path": "docs/participation.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "857b08aea32053ba878a562456e2871292849139715fe5d3c8a778ca273de628",
+      "sha256": "35fe539cc26d9e5c5c52016ac039378e243dc903bbe88b440f5f3f631bdfc12c",
       "note": "Reproduce the public avatar tools and Japanese program without private inputs."
     },
     {
@@ -571,7 +571,7 @@
       "path": "docs/recording-history.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e13c902c213005c780924f2bba2d49262dd23ce85d96245185166a4a1e8fed43",
+      "sha256": "f1dc64e2b69836e45097cf5f71417f27bf320eb5a42400aebf3aa07d95877479",
       "note": "Dated recordings, superseded motion and their measurements, with links to the files as published in commit 9af86c6."
     },
     {
@@ -584,7 +584,7 @@
       "path": "docs/reproduce.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "bd847cbc495e3570706f3ab8b8d76279b362dca9e0bc982d864987b0819d548b",
+      "sha256": "3a6f7c340c5b39d09597d7c7c98d4077bc05298be41cd82d8db7ce3ecefc7a13",
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
@@ -619,7 +619,7 @@
       "path": "docs/twitch-local-tts.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "7a266d2ba551bbda1bb6cfa5c73e739815363169ef92a6d96dfe44fe8a0aa0f4",
+      "sha256": "3e31f4ce1b6191b0f1bfdd50beef82e23651d01a82459a0d6acd88ca4ebf252f",
       "note": "Public guide, historical validation, synthetic example or portable schedule."
     },
     {
@@ -640,7 +640,7 @@
       "path": "docs/youtube-live.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "c4f845a13bdc71c3654ce2488accad8f4f188bee5105dc52b51062ac467b644d",
+      "sha256": "9d56e20bf6abf321ee3daf6b18cd3331aeb14084ebf76adddafdd3506a77e657",
       "note": "YouTube managed event, recovery and chat budgeting guide."
     },
     {
@@ -704,14 +704,14 @@
       "path": "examples/relationship-report.json",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "4023b532f7d6352b6c621a55a18e1a52460722d35159b2d17e3c266e74ce1d9e",
+      "sha256": "357b2b2644a75b2b7d0c95b31b17bf5357ca0d292e8b7c21bd0c261f54346810",
       "note": "Public documentation, entrypoint, packaging, validation or synthetic replay."
     },
     {
       "path": "examples/replay-report.json",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "b30630cefd550fa252e770a2a0477ae0a669735af4da0768d180e5ba627532a3",
+      "sha256": "8d7e579412a5b527012cbf7d3b086e3b4d66b084b819d143a9c3244287a270eb",
       "note": "Public documentation, entrypoint, packaging, validation or synthetic replay."
     },
     {
@@ -825,7 +825,7 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "49975476d78bb4509a3adf647774e4cb22c584ef9878862f5081b141da77ce35",
+      "sha256": "f72541b58d1d2007a5b4087161098494b1724e420dc25f60cd43d6de13417b94",
       "note": "Portable package, configuration, public documentation or validation support."
     },
     {

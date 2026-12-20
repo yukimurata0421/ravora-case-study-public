@@ -22,7 +22,21 @@ cd "$studio"
 .venv/bin/ravora-youtube-live --mode offline --seconds 30
 ```
 
-Open the printed host console URL while the command is running. A redirected terminal writes the URL to `operator.url` in the run directory. The operator token expires on exit. The studio records to `.runtime/youtube-live-*/program.flv`. Offline mode uses synthetic chat and fixed English speech. It needs no provider credentials. The public canvas draws a synthetic face by default. To animate your own registered portrait, pass the same `--config PATH` and `[pngtuber]` manifest as the [conversation console](reproduce.md). Alternatively pass `--scene-dir PATH` with a 1920 by 1080 `neutral.png` and optional `joy.png`, `surprise.png`, `thinking.png` and `concerned.png`.
+Open the printed host console URL while the command is running. A redirected terminal writes the URL to `operator.url` in the run directory. The operator token expires on exit. The studio records to `.runtime/youtube-live-*/program.flv`. Offline mode uses synthetic chat and fixed English speech. It needs no provider credentials. The command above draws a synthetic face.
+
+To record the **v3 room** shown in the project README, save
+[ray-v3.toml](../examples/ray-v3.toml) in the working directory as `room.toml`
+and run the command below. With an existing studio configuration, follow
+[the renderer selection guide](../avatar/README.md#select-the-studio-renderer).
+
+```bash
+.venv/bin/ravora-youtube-live --config room.toml --mode offline --seconds 30
+```
+
+To animate your own registered portrait, use the same `--config PATH` and
+`[pngtuber]` manifest as the [conversation console](reproduce.md#route-the-microphone-and-playback).
+Alternatively pass `--scene-dir PATH` with a 1920 by 1080 `neutral.png` and
+optional `joy.png`, `surprise.png`, `thinking.png` and `concerned.png`.
 
 ## Select the HEVC encoder
 
@@ -40,7 +54,11 @@ video_encoder = "hevc_nvenc"
 
 `--check` validates the configured name. The recording opens the encoder and reports `Video encoder: hevc_nvenc` when it succeeds. The same setting applies to `--publish` and `--auto-broadcast`. A missing driver or encoder stops GPU startup. To run on CPU, set `video_encoder = "libx265"`. Omitting the setting also selects the CPU encoder. Both produce 1080p30 HEVC with AAC audio. The run summary records the encoder actually opened.
 
-The WebGL renderer applies the November 22 mouth and jaw revision to compatible registered portraits. With a portrait loaded, the launcher prints its manifest name and records its binding digest in `summary.json`. The public example can also run with the built-in synthetic face. [Same-audio comparison](audio-timing.md#current-mouth-and-jaw)
+The full NVENC example selects the **v2 desk**. Copying just the encoder
+setting above leaves your avatar selection in place. For registered portraits,
+the launcher prints the manifest name and records its binding digest in
+`summary.json`. See the [portrait comparison](audio-timing.md#portrait-mouth-and-jaw)
+for the November 2026 mouth and jaw revision.
 
 ## Talk to Ray
 

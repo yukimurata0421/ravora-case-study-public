@@ -1,4 +1,6 @@
-# Reproduce the portable slice
+# Reproduce Ray’s offline examples
+
+[Run five examples](#checkout-only-replay) · [Test a correction](#focused-checks) · [Try the console](#optional-browser-console) · [Draw the v3 room](../README.md#render-this-preview-offline)
 
 ## Checkout-only replay
 
@@ -16,13 +18,23 @@ python3 -B scripts/validate_public.py
 ```
 
 No account, API key, model weights, audio tool, GPU, or host service is required.
-SQLite must provide FTS5 and JSON functions. Python's standard-library SQLite
-build normally supplies them; schema initialization reports an error if they
-are unavailable.
+Use Python 3.11 or later with SQLite support for FTS5 and JSON functions.
+The replay checks for both when it initializes the schema.
 
 The replay creates its own private temporary directory. Its database and waveform
 fixtures are removed when it exits. `--report <new-file.json>` writes only the
 sanitized synthetic result and refuses to overwrite an existing file.
+
+| Example report | What to check |
+| --- | --- |
+| [Replay](../examples/replay-report.json) | A cancelled reply cannot play late audio. A revoked summary leaves the public context. |
+| [Early reaction](../examples/early-reaction-report.json) | A provisional expression can arrive while the speaker is talking. The final transcript determines the reply in this replay. |
+| [Relationships](../examples/relationship-report.json) | Daily contact limits and viewer identity stay separate across conversations. |
+| [Character interview](../examples/character-interview.json) | Ask why Ray streams, then ask for an example. Follow the same idea through several turns. |
+| [Media timing](../examples/media-timing-report.json) | Mouth shapes and video timestamps follow the audio sample clock. |
+
+The examples use synthetic inputs. Their clocks exercise the order of events.
+For response times measured during a show, see [the timing studies](measurements.md).
 
 ## Installed package
 
@@ -41,22 +53,45 @@ Schema files are packaged with the module, so replay does not depend on a source
 checkout. The validation record also covers running the installed wheel from an
 unrelated working directory.
 
-The provisional-reaction replay uses the same controller, the packaged
-schema, low-stability synthetic transcript updates, and the two stage reservations.
-Its waits advance a fixture; no latency result is claimed. The
-packaged character presets are checked by the request-assembly tests.
-
 Run `node --test tests/check_media.mjs` to check the browser modules with synthetic
 phonemes, an interleaved mesh, and a stub encoder. The optional native Python
 alignment test uses a locally synthesized utterance and requires the
 `phone-alignment` extra, FFmpeg, and the local speech library.
 
+## Focused checks
+
+After installation, try the [change of mind](../README.md#how-it-works) from
+the project README. The test prepares a reply to a question and then changes
+the ending of the transcript. Only the answer to the correction may play.
+
+```bash
+.venv/bin/python -m unittest discover -s tests -p 'test_host_pipeline.py' -k changed_negative_tail -v
+```
+
+For another check, change the filename after `-p` and omit `-k changed_negative_tail`.
+Some studio tests require the `youtube-live` extra.
+
+| Question | Test or walkthrough |
+| --- | --- |
+| How does the browser play a reply at the selected sample rate? | [Voice playback](../tests/test_voice_playback.py) |
+| Can a host stop a running joke or start a fresh take? | [Co-host dialogue](../tests/test_cohost.py) · [Recording takes](../tests/test_studio_takes.py) |
+| How can Ray show interest while speaking dryly? | [Voice and acting](studio-operations.md#voice-and-acting) · [Rehearsal script](../examples/cohost-recording.txt) |
+| Whose preference does Ray remember? | [Ambiguous references](../tests/test_viewer_subject.py) · [Bilingual answers](../tests/test_spoken_taste.py) |
+| What happens to an unplayed or deleted reply? | [Conversation history](../tests/test_conversation_context.py) |
+| Can a viewer interrupt an unscripted turn? | [Scheduled playback](../tests/test_twitch_audience_idle.py) · [Broadcast report replay](studio-observations.md#try-the-pipeline-offline) |
+
 ## Test results
 
-The latest local checkout and installed-wheel results are in the
-[publication validation record](../publication/validation.json). The [broadcast observation replay](studio-observations.md#try-the-pipeline-offline) exercises the exporter, schema and static page with a fictional broadcast.
+The [validation index](../publication/README.md#validation-records) lists local
+checks by date. For the result of a push, match its commit to a
+[CI run on main](https://github.com/yukimurata0421/ravora-case-study-public/actions/workflows/ci.yml?query=branch%3Amain).
+The workflow runs offline. It cannot verify microphone recognition quality,
+a live channel or what a viewer heard.
 
-The preceding November 23 media snapshot (`b1ea343`) has the following recorded results.
+<details>
+<summary>Archived results for the November 23, 2026 media snapshot</summary>
+
+The November 23 media snapshot (`b1ea343`) has the following recorded results.
 The Python total includes skips. Each listed run finished with zero failures and
 zero errors.
 
@@ -70,38 +105,38 @@ The local skip was the optional phone-alignment test. The CI job logs list the
 individual skips for each environment. [Local record for `b1ea343`](https://github.com/yukimurata0421/ravora-case-study-public/blob/b1ea343c74e820fa4a134fbc1ab159e2f995a22b/publication/validation.json) ·
 [CI run for `b1ea343`](https://github.com/yukimurata0421/ravora-case-study-public/actions/runs/45100444264)
 
+</details>
+
 ## Optional browser console
+
+The console uses a simple face and scripted replies. To see the studio artwork,
+[render the v3 room](../README.md#render-this-preview-offline) separately.
 
 ```bash
 .venv/bin/python -m pip install '.[console]'
-.venv/bin/ravora-case-study serve --seconds 120
+.venv/bin/ravora-case-study serve --seconds 120 --no-evaluation
 ```
 
-Use the printed URL in a local browser. The server uses the requested HTTP port
-and the adjacent port for its authenticated WebSocket. It accepts text without
-microphone permission. Holding the microphone button produces a canned transcript
-and test-tone reply; it does not recognize the actual recording.
+Open the printed URL in a local browser. The server uses the requested HTTP
+port and the adjacent port for its authenticated WebSocket. Type without
+microphone permission, or hold the microphone button for a canned transcript
+and a test tone. The console ignores inherited provider keys.
 
-The demo has no cloud mode and ignores inherited provider keys. The reference
-adapter modules retain explicit configuration gates for inspection and separate
-integration work. Installing the optional SDK group alone does not activate an API.
+<details>
+<summary>View the conversation controls</summary>
 
-The runtime expires after the requested period, or exits on Ctrl-C. Browser stop
-and disconnect cancel the current turn. The session database and reply WAVs are temporary.
-Evaluation input audio, transcripts, reviews and timings are retained separately;
-the printed `Evaluation retained:` path identifies the report.
-Use `--evaluation-dir PATH` for a new destination or `--no-evaluation` to disable
-recording and evaluation. [Measurement definitions and review](voice-evaluation.md)
-A process crash or forced kill can leave a temporary directory; normal-exit cleanup should
-not be presented as a guarantee after an uncatchable termination.
+![Example of the conversation console](images/console.png)
 
-## Validation limits
+</details>
 
-The included workflow runs offline CI checks. Inspect the repository's Actions tab for remote
-outcomes; workflow configuration alone is not a passed CI result. The dated local
-validation record names the interpreter and checks executed at the archive stage.
-Do not substitute the runtime's historical test count for the portable subset's
-result.
+Stopping playback or disconnecting cancels the turn. The server exits after
+120 seconds or on Ctrl-C. Normal shutdown removes the temporary database and
+reply WAVs. A crash can leave temporary files.
+
+The command above disables [evaluation recording](voice-evaluation.md).
+Omit `--no-evaluation` to keep microphone audio, transcripts, reviews and
+timings. The server prints the report directory. Use `--evaluation-dir PATH`
+to choose a new destination.
 
 ## Route the microphone and playback
 
@@ -112,7 +147,7 @@ or an empty transcript. Stop or hide the tab to leave hands-free mode. The mock
 recognizer still returns a fixture. Its turn-taking controls work with real PCM.
 
 For a Linux capture host and a separate playback browser, give the console a
-TOML file using `ravora-case-study serve --config voice.toml`. One configuration is shown below.
+TOML file using `ravora-case-study serve --config voice.toml --no-evaluation`. One configuration is shown below.
 
 ```toml
 [developer_voice]
@@ -128,7 +163,7 @@ From the playback machine, forward both loopback ports over SSH and run the
 console on the capture host. Replace the SSH alias and config path with your own.
 
 ```powershell
-ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8767:127.0.0.1:8767 -L 127.0.0.1:8768:127.0.0.1:8768 voice-host "ravora-case-study serve --config voice.toml"
+ssh -t -o ExitOnForwardFailure=yes -L 127.0.0.1:8767:127.0.0.1:8767 -L 127.0.0.1:8768:127.0.0.1:8768 voice-host "ravora-case-study serve --config voice.toml --no-evaluation"
 ```
 
 Open the printed launch URL in the playback browser. A reload reuses the tab's

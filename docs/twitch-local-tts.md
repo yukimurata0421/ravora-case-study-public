@@ -1,12 +1,19 @@
 # Bilingual speech on the Twitch studio
 
-The studio receives a comment, sends the text turn to Gemini, validates the returned JSON, and synthesizes the reply on the broadcast host. The same host mixes the PCM into the outgoing stream. A separate k3s observer reads Twitch's public player. The encoder and both GPU voices can run while the observer is offline. [Observer setup](#public-player-observer-on-k3s)
+The studio validates each reply, synthesizes speech on the broadcast host
+and mixes it into the outgoing audio. A [separate observer](#public-player-observer-on-k3s)
+can check the public player. Speech and encoding run independently of that observer.
+
+The table describes the default local workers. For the optional 48 kHz
+Japanese worker, follow [the studio setup](studio-operations.md#optional-japanese-speech-worker)
+and set `RAVORA_TWITCH_JA_TTS=irodori`. The [streaming console](conversation-controls.md#japanese-voice-output)
+uses its own setting, `RAVORA_VOICE_JA_TTS`.
 
 ## Voice selection and first audio
 
 | Turn | Language decision | Synthesis |
 | --- | --- | --- |
-| Viewer comment | Gemini returns the language of the viewer's own words and its confidence alongside the public reply. | Japanese uses AivisSpeech Engine 1.2.0, Kanon Normal. English uses Kokoro-82M v1.0. |
+| Viewer comment | The reply includes the detected language of the viewer’s words and a confidence score. | Japanese uses AivisSpeech Engine 1.2.0, Kanon Normal. English uses Kokoro-82M v1.0. |
 | Host reply | The same decision uses the conversation language as its fallback. | One passage, up to the worker's request limit. |
 | Spontaneous speech | The scheduled show's language selects the voice. | One passage for a normal short turn. |
 

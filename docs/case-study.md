@@ -1,41 +1,37 @@
 # Responsive speech with controlled memory
 
-## The problem
-
-The prototype combined incoming comments, text generation, speech synthesis, and
-an animated character. Two problems became tightly related. Waiting for an entire
-reply delayed speech onset. Reusing conversation history without ownership rules
-could expose a private developer conversation to a viewer.
-
-The design needed low startup delay, a useful memory of previous exchanges, an
-early visual reaction, and a clear stop operation. A successful generation was not enough: a reply could finish
-after the user had cancelled it, or be generated without ever being played.
+Ray can react to what she hears before she knows how a question ends. Speech
+needs a stronger check. A speaker can correct a request or cancel it altogether.
+Even a valid reply can fail during playback. Only confirmed replies should
+become part of the conversation, and each viewer’s memories must stay separate.
 
 ## Responsibilities
 
 ```mermaid
-flowchart LR
-  Input[Text or microphone chunks] --> Ingress[Input ledger]
-  Ingress -->|Audio| Recognition[Streaming recognition]
-  Recognition -->|Interim hypothesis| Decision[One durable reaction slot]
-  Recognition -->|Final transcript after input end| Controller[Async turn controller]
-  Ingress -->|Text| Controller
-  Controller -->|Fallback only if unused| Decision
-  Controller --> Text[Text adapter]
-  Text --> Speech[Streaming speech adapter]
-  Speech --> PCM[Bounded PCM playout]
-  PCM --> Ack[Playback acknowledgement]
-  Ack --> Store[SQLite and memory worker]
-  Store --> Policy[Ownership and sharing policy]
-  Policy --> Text
-  Stop[Stop or disconnect] --> Fence[Invalidate turn generation]
+flowchart TD
+  Input[Microphone] --> Recognition[Streaming speech recognition]
+  Recognition -->|Partial| First[Provisional reaction]
+  Recognition -->|Final| Last[Final reaction]
+  First --> Face[Listening expression]
+  Last --> Face
+  Recognition -.->|Optional| Draft[Japanese reply draft]
+  Draft -.-> Controller[Turn controller]
+  Recognition -->|Final| Controller
+  Text[Typed message] --> Controller
+  Controller -->|New reply| Reply[Generate text and synthesize speech]
+  Reply --> PCM[Audio playback]
+  Controller -->|Approved draft audio| PCM
+  Stop[Stop or disconnect] --> Fence[Invalidate turn]
   Fence --> Controller
   Fence --> PCM
+  PCM -->|Matching frame count| Ack[Playback acknowledgement]
+  Ack --> Store[Conversation history and memory worker]
 ```
 
-The local controller owns ordering, cancellation, persistence, and playback
-coordination. Adapters own provider protocols. The browser owns microphone access
-and PCM consumption. This separation allows text and speech providers to change
+The [turn controller](../src/ravora/fast_voice.py) tracks each input, orders
+the work, cancels outdated replies and records playback. Adapters handle
+provider protocols. The browser manages microphone access and consumes
+audio frames. This separation allows text and speech providers to change
 without transferring memory ownership to a provider.
 
 The public replay substitutes synthetic adapters and a local output sink. The
@@ -71,22 +67,23 @@ reservation. They do not turn interim hypotheses into conversation history or
 memories. An upgrade preserves earlier attempts and unknown outcomes as consumed
 reservations.
 
-### React early without repeatedly classifying the same input
+### React while listening
 
-Enabling interim results did not make the original recognizer report useful text
-before short inputs ended. A different streaming profile produced earlier updates,
-but those updates repeatedly carried low stability values. The controller now
-accepts an additional condition: three leading words must agree across at least
-two notifications for 120 ms, and the latest hypothesis must contain four words.
-It submits that latest hypothesis once, without treating the stability value as
-high confidence.
+The [reaction worker](early-reactions.md) can change Ray’s expression while
+the microphone is open. The final transcript can confirm that expression
+or replace it. Schema version 10 gives new inputs one durable reservation
+per stage by default. Migrated inputs retain their single shared reservation.
+Cancellation, failure and an unknown outcome all consume the claimed slot.
 
-Interim and final fallback paths claim the same SQLite slot. Cancellation,
-failure, an unknown provider outcome, or a later correction cannot refund the
-reservation. Generation waits for the final transcript but does not wait for the
-reaction request. A late valid reaction can be saved after generation finishes,
-until playback is acknowledged, without moving the completed turn back to a
-running state. See the [contract and replay](early-reactions.md).
+### Check a draft before speaking
+
+The usual path starts generating a reply from the final transcript. The
+[Japanese voice controller](conversation-controls.md#optional-japanese-voice-drafts)
+can start a draft while the speaker is talking. It checks the final wording,
+speaker and context before releasing audio. If the speaker asks Ray to explain
+something and then says “Actually, let’s stop,” the first draft’s audio is
+discarded. The [focused replay](reproduce.md#focused-checks) tests that
+correction. Neither path waits for the expression decision to finish.
 
 ### Control reply length at the shared instruction boundary
 
@@ -125,32 +122,26 @@ Only a completed stream with the expected consumed frame count can reach playbac
 acknowledgement and memory extraction. The replay explicitly tries to acknowledge
 old audio after cancellation and expects refusal.
 
-## What the port changes
+## What the port includes
 
-The source runtime required a particular host, storage mount, and production
-observer. This snapshot extracts the fence and input ledger, packages schema and
-console resources, replaces private installation defaults, and provides a standalone
-replay. Those changes are listed in the [source map](../publication/source-map.json).
+The [public package](../publication/README.md) contains the input ledger,
+turn controller, schema, browser console and standalone replays. These work
+without the original host, storage mount or production observer. The
+[source map](../publication/source-map.json) identifies the files in this port.
 
-The host guard was separated from this portable demonstration, not weakened in the
-development runtime. The original source, credentials, and conversation database
-are left in place. Avatar assets and third-party render bundles were not copied.
+The [avatar guide](../avatar/README.md) covers the v3 room and v2 desk,
+including artwork, motion code and browser bundles. The
+[early recordings](recording-history.md) document a separate portrait.
+Its original artwork remains outside this package.
 
-The [implementation history](implementation-history.md) records the separate
-animation work, including the distinction between a voiced audio frame and an
-active reply utterance. That renderer and its original images remain outside the
-portable payload; their runtime observations are historical evidence.
+## Live studio
 
-## Where the later work fits
-
-The later additions keep the playback acknowledgement and ownership rules
-described above. The [live studio](youtube-live.md) mixes a host microphone with Ray's
-voice and answers YouTube and Twitch chat. The [dialogue router](conversation-controls.md#topic-changes-and-recall)
-decides per turn whether to retrieve knowledge. Character interests and
-bilingual memory extraction follow the same acknowledgement rule. The
-[implementation history](implementation-history.md) and the dated
-[operations records](studio-operations.md#read-the-console-and-verify-delivery)
-describe how each change was observed.
+The [studio](youtube-live.md) mixes a host microphone with Ray’s voice and
+answers chat on YouTube and Twitch. The [dialogue router](conversation-controls.md#topic-changes-and-recall)
+decides whether a turn needs earlier context. The same acknowledgement rule
+applies to bilingual memory extraction. See the [studio controls](studio-operations.md#read-the-console-and-verify-delivery)
+for delivery checks and the [implementation history](implementation-history.md)
+for the original design decisions.
 
 ## Limits
 

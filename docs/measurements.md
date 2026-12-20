@@ -1,9 +1,9 @@
 # Measurements and evidence boundaries
 
-These are aggregate results from development studies on 2026-11-16 and
-2026-11-17 JST.
-Raw recordings, operational logs, host identity, and the conversation database
-are excluded. They are not measurements newly run by the public replay.
+These studies took place in November 2026 (JST). Each result belongs to a
+specific run with its own clock and sample size. The [offline examples](reproduce.md)
+use simulated inputs. Raw logs, private recordings and conversation databases
+stay outside the repository.
 
 The [character interview trials](character-interview.md#measuring-comment-to-speech)
 measure application receipt through the first audible sample in program output.

@@ -1,6 +1,24 @@
 # Ray avatars
 
+[Render the v3 room](../README.md#render-this-preview-offline) to see Ray in
+the studio. The package includes the artwork, fonts and compiled browser code.
+You only need the JavaScript build tools when changing the renderer.
+
+## Avatar versions
+
+| Version | What you see | How to explore it |
+| --- | --- | --- |
+| [Ray v3](#ray-v3-room) | A room at night with a moving camera, viewer letters and two discussion boards | `ravora-ray-preview --room room.png` |
+| [Ray v2](#ray-v2) | A news desk with a separate observation, caption and chat | `ravora-ray-preview desk.png` |
+| [Early portrait](#early-portrait) | A close-up face alongside a panel of conversation events | [Watch the recorded exchange](../docs/recording-history.md#november-21-conversational-smile) |
+
+The [offline console](../README.md#offline-console) is a separate tool for
+checking turn-taking. Its default face makes microphone and playback states
+visible even when no portrait is configured.
+
 ## Ray v3 room
+
+![Ray in the v3 room with a night train question on the wall and her reply below](../docs/media/ray-v3-room.png)
 
 The [program](v3/src/program.ts) controls the camera, the two boards and the
 [rig](v3/src/rig.ts). The rig uses the audio envelope and vowel shape to deform
@@ -10,7 +28,8 @@ the same frame. The [packaged files](../src/ravora/web/live/ray-v3/manifest.json
 include the room, 27 base layers, high-resolution replacements, motion profile
 and four fonts. The preview reads them locally.
 
-Use the [offline commands](../README.md#render-this-preview-offline) for a still.
+### Select the studio renderer
+
 To use v3 in the studio, replace the entire `[program_avatar]` section of a
 copy of [the example](../examples/studio-nvenc.toml) with
 [the v3 section](../examples/ray-v3.toml). Keep the original section to switch
@@ -18,13 +37,14 @@ back to v2. The scheduled Japanese GPU checks still apply. The optional
 `[twitch_live]` setting `ja_gpu_compositor = true` needs NVIDIA OpenCL and
 hardware video decoding in that slot.
 
-To rebuild the browser file, run these commands from the repository root.
+### Rebuild the room
+
+Use Node.js 22 and npm 10. Run these commands from the repository root.
 
 ```bash
-cd avatar
-npm ci
-npm run build:v3
-cmp v3/dist/ray-v3.js ../src/ravora/web/live/ray-v3/ray-v3.js
+npm --prefix avatar ci
+npm --prefix avatar run build:v3
+cmp avatar/v3/dist/ray-v3.js src/ravora/web/live/ray-v3/ray-v3.js
 ```
 
 When changing an asset, update its SHA-256 in the manifest, then pin the digest
@@ -32,7 +52,7 @@ of the manifest in both the v3 example and [the preview](../src/ravora/ray_previ
 After reinstalling the package, run the browser tests from the repository root.
 
 ```bash
-RAY_TEST_BROWSER=1 python3 -m unittest discover -s tests -p 'test_room_overlay.py'
+RAY_TEST_BROWSER=1 .venv/bin/python -m unittest discover -s tests -p 'test_room_overlay.py'
 ```
 
 The browser tests use software WebGL. They cover zoom, board transitions and
@@ -40,8 +60,30 @@ discarding stale video on encoder failure when the browser supports H.264.
 
 ## Ray v2
 
-The [offline preview](../README.md#render-this-preview-offline) uses the compiled
-renderer in the Python package. No JavaScript build is needed for that command.
+![Ray at the v2 desk with a story, an observation and two viewer messages](../docs/media/ray-desk-v2.png)
+
+The v2 desk gives the headline, Ray’s observation and chat their own space.
+The writer can propose a brief observation alongside the script. The desk
+hides it if the note is missing or repeats the headline.
+When a viewer gets the floor, Ray looks toward chat and holds the next news
+chunk. The [playback tests](../tests/test_desk_turns.py) cover the handoff.
+
+<details>
+<summary>View the v2 design gallery</summary>
+
+These 1280 × 720 references use staged chat and sample stories.
+
+| Reading a story | Replying with a memory |
+| --- | --- |
+| ![Article and reaction](../docs/media/ray-desk-v2/ray_desk_v2_news.png) | ![A recalled detail and reply target](../docs/media/ray-desk-v2/ray_desk_v2_memory.png) |
+| Thinking during a host turn | Welcoming a newcomer |
+| ![Host conversation](../docs/media/ray-desk-v2/ray_desk_v2_creator.png) | ![Introduction with Ray’s interests](../docs/media/ray-desk-v2/ray_desk_v2_intro.png) |
+
+[Observer Glass](../docs/media/ray-desk-v2/ray_desk_v2_tech.png) is a separate
+technical design study. The [participation demo](../docs/participation.md)
+shows the ranking board and verdict cards used in the v2 layout.
+
+</details>
 
 The [program entry point](src/program.ts) drives the [rig](src/rig.ts) and
 [physics](src/physics.ts). The [layer metadata](../src/ravora/web/live/ray-v2/assets/parts_meta.json)
@@ -50,7 +92,7 @@ The loopback server verifies the manifest digest and each asset before serving
 the model. A changed layer or script fails the check until its hash and the
 manifest digest are updated together.
 
-## Render eight expressions
+### Render eight expressions
 
 From the repository root, use a fresh Python environment, Chromium with WebGL
 and FFmpeg with the H.264 and AAC encoders. Choose new output paths.
@@ -68,7 +110,7 @@ to cover all eight poses. The WAV and MP4 each last 5.6 seconds. The software
 renderer can take longer than that to produce the movie. Omit `--software`
 to let the browser use hardware acceleration when available.
 
-### From a score to a frame
+#### From a score to a frame
 
 1. [The bridge](scripts/jev_lipsync_bridge.py) accepts a JEV reaction with
    joy, surprise and concern in the range 0 to 1. It picks a pose, intensity,
@@ -98,7 +140,7 @@ speech speed and uses FFT-based sinc resampling to shift pitch by -0.80
 semitones. It processes a complete phrase at a time. Synthesis and rendering
 both take time. The repository includes no voice model or speech service.
 
-## Measure the layers
+### Measure the layers
 
 For this step alone, install `python3 -m pip install '.[avatar]'`. The
 [validator](scripts/validate_parts.py) reads the PNGs without changing them.
@@ -117,7 +159,7 @@ Use `--parts` to select a directory of matching layer names. Supply
 your own reference using SSIM and mean absolute error. The default metadata
 can be reproduced from the 27 public layers alone.
 
-## Rig and drawing
+### Rig and drawing
 
 The [rig](src/rig.ts) uses face depth and a tapered jaw to move layers in
 parallax. A 24-step curve bends hanging hair under gravity. The bangs, chin
@@ -130,19 +172,25 @@ PixiJS v8 supplies the WebGL renderer. TypeScript and Vite build the browser
 bundle. NumPy and Pillow handle signal and image processing. See the
 [notices](../NOTICE.md) for artwork and library terms.
 
-## Verify the browser bundle
+### Verify the browser bundle
 
-With Node.js 22 and npm 10, run the following in this directory.
+With Node.js 22 and npm 10, run the following from the repository root.
 
 ```bash
-npm ci
-npm run build
-cmp dist/ray-v2.js ../src/ravora/web/live/ray-v2/ray-v2.js
+npm --prefix avatar ci
+npm --prefix avatar run build
+cmp avatar/dist/ray-v2.js src/ravora/web/live/ray-v2/ray-v2.js
 ```
 
-The build writes to `dist/` and leaves the packaged files untouched.
+The build writes to `avatar/dist/` and leaves the packaged files untouched.
 The [manifest](../src/ravora/web/live/ray-v2/manifest.json) covers the script,
 metadata and PNGs. The pins are in the [preview](../src/ravora/ray_preview.py)
 and the [example studio configuration](../examples/studio-nvenc.toml).
 
-See [NOTICE](../NOTICE.md) for the artwork and third-party components.
+## Early portrait
+
+The [November recordings](../docs/recording-history.md) show how the original
+portrait handled smiles, vowel changes and jaw motion. The
+[articulation notes](../docs/audio-timing.md) explain those experiments.
+The original portrait assets are outside this package. The console can still
+use [your own registered artwork](../docs/reproduce.md#route-the-microphone-and-playback).

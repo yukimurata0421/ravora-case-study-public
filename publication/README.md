@@ -1,94 +1,74 @@
-# Public case-study boundary
+# What’s in the public package
 
-This directory records an allowlisted source port, not a wholesale copy of the
-development workspace. [source-map.json](source-map.json) lists exact, adapted, and
-extracted source files with hashes. Generated case-study files are also listed.
+Use the [project README](../README.md) to try Ray offline. To inspect a
+particular release, match the files in your checkout against the
+[source map](source-map.json), then find its [validation record](#validation-records).
+The map lists each selected file, its origin and its SHA-256 digest.
 
 ## Included
 
-- source-backed SQLite memory, session usage and chat admission across forty schema migrations;
-- three-tier retrieval, explicit summary sharing, and revocation;
-- [Microphone rehearsal](../docs/studio-operations.md#private-voice-rehearsal), Japanese speech boundaries, optional voice cues and independent performance controls. The scripts use operator-supplied material. No recordings or speech model weights are included.
-- [opt-in host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host), playback timing and fictional profile review;
-- deterministic viewer contact state, daily caps, and qualitative request background;
-- streaming orchestration, input ledgers, and session-bound playback fences;
-- provisional and final transcript reactions with a durable reservation for each stage;
-- phone timing, mouth geometry and PCM-based video timestamps;
-- [Ray v3](../avatar/README.md#ray-v3-room), room artwork, high-resolution mouth and body layers, camera, subtitles and a staged preview.
-- [Japanese streaming speech](../docs/conversation-controls.md#optional-japanese-voice-drafts), final transcript checks, speech synthesis routes and browser playback.
-- [Ray v2](../avatar/README.md), its 27 PNG layers, rig, compiled renderer and attribution files;
-- Japanese article preparation, screened desk notes, chat handoff and playback resumption;
-- a registered WebGL face renderer and a masked gaze-frame builder for user-supplied artwork;
-- authored bilingual character interviews, topic selection and viewer-scoped recall of acknowledged replies;
-- reference provider interfaces, offline replays and an optional live studio;
-- a packaged browser console, synthetic fixtures, and focused tests;
-- automatic local evaluation capture, condition-specific latency percentiles,
-  human review labels, transcription edit counts, and an installed review command;
-- aggregate historical observations with explicit measurement limits;
-- sanitized operations records for the YouTube and Twitch studio runs;
-- a count-only public observation schema, static page and fictional broadcast fixture;
-- bilingual GPU speech workers, language routing, program-onset measurements and a k3s public-player observer;
-- portable, opt-in per-slot, market and publication timers, user-service and launcher examples.
+| Area | What you can run or inspect |
+| --- | --- |
+| Avatar | The [v3 room](../avatar/README.md#ray-v3-room) and [v2 desk](../avatar/README.md#ray-v2), with artwork, rig source, compiled browser code and [notices](../NOTICE.md). |
+| Speech | [Listening reactions](../docs/early-reactions.md), [drafts and synthesis](../docs/conversation-controls.md#optional-japanese-voice-drafts), cancellation, playback checks and [local evaluation](../docs/voice-evaluation.md). |
+| Conversation | A browser console, [bilingual interviews](../docs/character-interview.md), [host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host) and [microphone rehearsal](../docs/studio-operations.md#private-voice-rehearsal). |
+| Memory | SQLite migrations, [viewer contact rules](../docs/relationships.md), source checks, [reviewed sharing and revocation](../docs/privacy.md). |
+| Production tools | [Studio controls](../docs/studio-operations.md), scheduling examples, [voice workers and player observer](../docs/twitch-local-tts.md), and [broadcast reports](../docs/studio-observations.md) with synthetic data. |
+| Tests | [Five offline replays](../docs/reproduce.md#checkout-only-replay), sample reports, focused tests and [measurements from past runs](../docs/measurements.md). |
 
-The working tree keeps three audio and video recordings: the
-[README conversation](../README.md#see-it-in-30-seconds), a same-audio
-[jaw comparison](../docs/audio-timing.md#current-mouth-and-jaw), and the six-voice
-[audition](../docs/media/voice-audition.m4a), which is the only audio-only file.
-Earlier recordings are linked from the [recording history](../docs/recording-history.md)
-at commit `9af86c6` instead of being kept in the clone.
+### Artwork and recordings
+
+Both studio avatars run from the files in the repository. The
+[room preview](../README.md#render-this-preview-offline) needs no separate
+asset download. The [v2 tools](../avatar/README.md#render-eight-expressions)
+also show how to measure layers and animate eight expressions with test tones.
+
+The early portrait appears in the [dinner conversation](../docs/recording-history.md#november-21-conversational-smile)
+and [jaw comparison](../docs/audio-timing.md#portrait-mouth-and-jaw).
+These two movies and a [six-voice audition](../docs/media/voice-audition.m4a)
+are the three standalone media examples in the checkout. The [recording history](../docs/recording-history.md)
+links to older takes at commit `9af86c6`. You can also
+[register your own portrait](../docs/reproduce.md#route-the-microphone-and-playback).
 
 ## Excluded
 
-- dotenv secrets, existing databases, raw evidence, caches, and virtual environments;
-- other avatar projects, model weights, raw capture files and private recordings;
-- microphone recordings, personal transcripts, profile databases, approved summaries and local evaluation directories;
-- host storage identifiers, private project defaults, installed production
-  units, operator credentials, and production-only controls.
+- Original portrait assets, unselected artwork, speech weights and private recordings.
+- Microphone input, personal transcripts, existing databases, approved summaries and evaluation directories.
+- Credentials, private host settings, installed production services, caches and virtual environments.
 
-## Ray v2 tools
+## Preparing a show
 
-The [avatar walkthrough](../avatar/README.md) builds a timeline from synthetic
-scores and tones. It covers part measurement, expression mapping, vowel
-alignment and local video encoding. The scripts reuse the published PNGs.
-The reference portrait, original session, viewer messages and voice model
-are excluded. The optional voice path takes an explicit local socket.
+The [Japanese news guide](../docs/japanese-news-editing.md) covers article
+selection, review and timing. The [English feature guide](../docs/english-trend-features.md)
+describes how a trend becomes a story and when a topic counts as played.
+The [participation demo](../docs/participation.md) uses fictional messages.
 
-## Japanese news desk
+The [preparation script](../scripts/prepare_japanese_news.py) reads publisher
+material and uses an operator-supplied budget ledger. Live preparation can
+incur charges. The example leaves the series and article reading disabled.
 
-The [editorial walkthrough](../docs/japanese-news-editing.md) covers source
-selection, rejected paragraphs, a second review and speech duration checks.
-It includes aggregate replay results and offline tests with fictional stories.
+The example scheduler’s Japanese slot at 19:00 JST requires an NVIDIA H.264
+encoder and [GPU checks](../src/ravora/slot_gpu.py) for the two speech workers
+and either studio avatar. The default Japanese studio profile for these
+avatars uses 44.1 kHz and a pitch shift of −0.80 semitones. The
+[optional Japanese worker](../docs/studio-operations.md#optional-japanese-speech-worker)
+uses 48 kHz. The example calendar and previews describe local configurations.
 
-The [offline preview](../README.md#render-this-preview-offline) uses a fictional story.
-The optional [preparation script](../scripts/prepare_japanese_news.py) reads publisher
-materials and uses an operator-supplied budget ledger. Live preparation can incur
-model charges. The example leaves both the series and article reading disabled.
-The scheduled Japanese 19:00 Ray v2 path checks the avatar renderer and voice
-workers for GPU support and requires the NVIDIA H.264 encoder. The voice setting
-uses 44.1 kHz and a pitch shift of -0.8 semitones. No voice archive is bundled.
 Managed preparation uses a local image ID for each enabled language. Set
 `preparation_image_ja` or `preparation_image_en` under `[twitch_live]` in your own
 configuration. The [worker](../src/ravora/preparation_voice.py) requires Docker,
 the corresponding speech assets under `state/tts` and the repository's
 `scripts` directory. It never pulls an image.
 
-The portable scheduler keeps its own example calendar. Neither the example nor
-the screenshot describes the current state of a channel. For the transition
-rules, see the [playback tests](../tests/test_desk_turns.py).
+## Earlier studio updates
 
-## English feature preparation
+<details>
+<summary>Changes since the CPU speech snapshot at <code>8e39571</code></summary>
 
-The [English trend feature record](../docs/english-trend-features.md) covers publisher matching, the share of Ray's personal reactions in the final script, measured local audio and the slot completion count.
-
-## Changes since the CPU speech snapshot
-
-At `8e39571`, 63 public paths referred to source files whose current development
-hash had changed. This port updates 50 of those public paths and adds the modules,
-migrations, tests and examples needed to run them. The other 13 keep their
-previous public versions. They cover the approved comparison movie, the portable
-slot service and speech policy, the extracted output validator, public renderer
-modules and styles, and public test helpers and suites. Their source hashes
-continue to identify the revisions actually used in the public tree.
+At the time of that update, 63 source files had changed. The port updated 50
+corresponding public paths. The other 13 retained their previous revisions,
+including a comparison movie, portable service and speech settings, renderer
+files and test helpers.
 
 | Area | Public change | Where to check |
 | --- | --- | --- |
@@ -96,7 +76,11 @@ continue to identify the revisions actually used in the public tree.
 | Intake and speech | Commit before playout, deduplicate two chat routes, reuse local clarification audio, and split an English synthesis request once on HTTP 503 | [Chat setup](../docs/twitch-live.md) and [speech behavior](../docs/twitch-local-tts.md) |
 | Studio observations | Daily slot calendar, measured speech and budget counts, and a versioned public export | [Observation guide](../docs/studio-observations.md) |
 
+</details>
+
 ## Check the payload
+
+Run this from the repository root.
 
 ```bash
 python3 scripts/validate_public.py
@@ -107,11 +91,8 @@ Markdown links. It does not contact the development workspace.
 
 ## Validation records
 
-Each record describes the local checks made before that snapshot was delivered.
-It does not assert the outcome of a later push or remote workflow; the
-repository's Actions tab shows those. Historical runtime test counts and API
-measurements are kept separate from portable-package validation. Older records
-are retained unchanged.
+Each record describes local checks on one snapshot. For the outcome of a
+specific push, match its commit to the [CI run on main](https://github.com/yukimurata0421/ravora-case-study-public/actions/workflows/ci.yml?query=branch%3Amain).
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |

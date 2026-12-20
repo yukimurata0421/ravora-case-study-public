@@ -1,9 +1,9 @@
 # Recording history
 
-These dated recordings document how speech timing, expressions and mouth motion
-changed during development. Each measurement describes the listed take. The
-README features the November 21 dinner conversation. [Current articulation design](audio-timing.md) ·
-[README conversation](../README.md#see-it-in-30-seconds)
+These November 2026 recordings document Ray’s early portrait. Each measurement
+describes one take. For the room shown on the project page, use the
+[v3 preview](../README.md#render-this-preview-offline). For the older portrait’s
+mouth and jaw, see the [articulation notes](audio-timing.md).
 
 The links to retired recordings point to their files at commit `9af86c6`.
 For future comparisons, attach the finished video to a tagged GitHub Release and
@@ -13,7 +13,7 @@ the clone while preserving a specific recording for each comparison.
 | First published (JST) | Recording | Shows | Video |
 | --- | --- | --- | --- |
 | 2026-11-22 | Reference render, 19 s, 720p | Jaw following the facial midline | [MP4](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/ray-avatar-fixed-demo.mp4) |
-| 2026-11-21 | Dinner conversation, 29.6 s | Conversational smile; the [README video](../README.md#see-it-in-30-seconds) | [MP4](media/ray-upper-lip-conversation.mp4) |
+| 2026-11-21 | Dinner conversation, 29.6 s | [Conversational smile and reply timing](#november-21-conversational-smile) | [MP4](media/ray-upper-lip-conversation.mp4) |
 | 2026-11-21 | Upper-lip close-up, 2.5 s | Same line before and after | [MP4](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/ray-upper-lip-comparison.mp4) |
 | 2026-11-20 | Dinner conversation, 34.8 s | Zephyr voice, midline jaw | [MP4](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/concept02-lip-motion.mp4) · [comparison](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/concept02-lip-comparison.mp4) |
 | 2026-11-20 | Dinner conversation, 30.8 s | Shared preview and live jaw motion | [MP4](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/concept02-default-motion.mp4) · [comparison](https://github.com/yukimurata0421/ravora-case-study-public/raw/9af86c66154f0ac265266cc7965d5cc82fdfe0cd/docs/media/concept02-mouth-comparison.mp4) |
@@ -23,8 +23,19 @@ the clone while preserving a specific recording for each comparison.
 
 ## November 21 conversational smile
 
-The 29.568-second reference recording includes three scripted questions and
-Ray’s spoken replies. The smile is visible in the second reply around 17–19 s.
+[![Ray smiling during the second reply in the original portrait demo](images/ray-dinner-conversation.png)](media/ray-upper-lip-conversation.mp4)
+
+[Watch the dinner conversation (1080p MP4, 5.3 MiB)](https://github.com/yukimurata0421/ravora-case-study-public/raw/refs/heads/main/docs/media/ray-upper-lip-conversation.mp4)
+
+A synthetic speaker asks three scripted questions about dinner in one
+29.568-second take. The panel beside the portrait shows the reaction decisions
+and the time from the end of each question to Ray’s first sound.
+
+In the second turn the panel shows a provisional neutral expression 1.36 seconds
+into the question. A smile follows 0.83 seconds after the speaker stops.
+Ray’s voice starts 1.80 seconds after the question ends. Around **0:17–0:19**
+she smiles as she says “That freezer find is pure magic.”
+
 At the first reply onset, the browser recorded an 83.3 ms gap between draws
 and the recording failed its frame-spacing check. The largest onset gaps for
 the second and third replies were 33.4 and 33.5 ms. The exported 30 fps file

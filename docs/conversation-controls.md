@@ -27,7 +27,12 @@ phrase uses normal synthesis. [Playback and rejection tests](../tests/test_spoke
 
 ## Selecting a voice
 
-The current integration sends US English to the Tokyo Chirp 3 HD endpoint with
+The offline console uses test tones. To configure speech in a streaming
+integration, choose [Japanese output](#japanese-voice-output) or use the
+English settings below. See [broadcast voices](twitch-local-tts.md) for
+the studio’s separate configuration.
+
+The English example sends US English to the Tokyo Chirp 3 HD endpoint with
 `RAVORA_VOICE_TTS_VOICE=en-US-Chirp3-HD-Zephyr` and
 `GOOGLE_TTS_SPEAKING_RATE=0.96`. The streaming request has no pitch field.
 On the capture host, Rubber Band 4 LiveShifter raises the received 24 kHz mono

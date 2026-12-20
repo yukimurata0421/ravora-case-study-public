@@ -1,7 +1,7 @@
 {
   "status": "PASS_CASE_STUDY_REPLAY",
   "synthetic_data": true,
-  "schema_version": 25,
+  "schema_version": 40,
   "tier_order": [
     1,
     1,
