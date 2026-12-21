@@ -594,12 +594,14 @@ class WorldTests(unittest.TestCase):
         self.insert(receipt,'ray-initiative',self.now,first_written=self.now+1,last_written=self.now+2)
         self.insert('human','twitch',self.now+2,first_written=self.now+3)
         self.insert('test','twitch',self.now+3,test=1)
+        self.insert('muted','twitch',self.now+1.5,intake_reason='twitch_flood')
+        self.insert('withdrawn','twitch',self.now+2,reason='twitch_flood_pending')
         self.insert('late','twitch',self.now+150)
         with self.main.connect() as db, self.cache.connect() as cache:
             r=report(db,cache,self.worker.session,now=self.now+200)
         line, = r['topics']
         self.assertEqual((line['comments'],line['first_comment_ms'],line['program_duration_ms']),(1,1000,1000))
-        self.assertEqual(r['excluded'],{'test':1})
+        self.assertEqual(r['excluded'],{'test':1,'removed_or_ineligible':2})
         self.assertEqual(line['allocated_discovery_estimate_usd'],0.01)
         self.assertEqual(line['discovery_regions'],{'google':'US','x':'US'})
         self.assertIsNone(line['acknowledged_speech'])

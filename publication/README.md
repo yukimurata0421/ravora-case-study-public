@@ -96,7 +96,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-20 | Ray v3 room, streaming recognition and Japanese voice playback | [Record](validation.json) |
+| 2026-12-21 | Viewer reply playback, batched chat moderation and participation metrics | [Record](validation.json) |
+| 2026-12-20 | Ray v3 room, streaming recognition and Japanese voice playback | [Record](history/2026-12-20-ray-v3-voice-validation.json) |
 | 2026-12-18 | Japanese voice drafts and listening cues | [Record](history/2026-12-18-voice-drafts-validation.json) |
 | 2026-12-17 | Japanese voice cues, delivery, avatar controls and recorded rehearsal | [Record](history/2026-12-17-cohost-validation.json) |
 | 2026-12-16 | Host dialogue, timing, memory separation and profile review | [Record](history/2026-12-16-cohost-validation.json) |

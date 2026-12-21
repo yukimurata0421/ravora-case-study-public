@@ -1,4 +1,5 @@
 """Screen Twitch messages locally and review sustained incidents off the broadcast thread."""
+from dataclasses import dataclass
 import hashlib
 import http.client
 import json
@@ -46,53 +47,117 @@ def is_letter(text):
     return re.fullmatch(r'[A-Za-z]', value) is not None
 
 
+@dataclass
+class _Incident:
+    key: str
+    opened: float
+    mute_until: float | None = None
+    state: str = 'observing'
+
+
+class ModerationBatch:
+    """A writer-transaction snapshot, advanced in receipt order and discarded on rollback."""
+
+    def __init__(self, db, session, posts):
+        self.db, self.session = db, session
+        self.blocked = set()
+        self.incidents = {}
+        self.recent = {}
+        self.audit_changes = 0
+        accounts = {(c.stream_id, c.viewer) for _, c in posts}
+        earliest = min(t for t, _ in posts)
+        latest = max(t for t, _ in posts)
+        # Look up just the affected accounts, including blocks approved between batches.
+        rows = db.execute("""WITH accounts(channel,viewer) AS
+                (SELECT value->>0, value->>1 FROM json_each(?))
+            SELECT a.channel,a.viewer,b.incident,i.id,i.opened,i.mute_until,i.state
+            FROM accounts a
+            LEFT JOIN twitch_moderation_blocks b ON b.channel=a.channel AND b.viewer=a.viewer
+            LEFT JOIN twitch_moderation_incidents i ON i.id=(
+                SELECT id FROM twitch_moderation_incidents
+                WHERE channel=a.channel AND viewer=a.viewer ORDER BY opened DESC LIMIT 1)""",
+                          (json.dumps(list(accounts)),))
+        windows = []
+        for channel, viewer, block, key, opened, mute, state in rows:
+            account = channel, viewer
+            if block is not None:
+                self.blocked.add(account)
+                continue
+            if key is not None:
+                self.incidents[account] = _Incident(key, opened, mute, state)
+                if mute is not None and latest < mute and state != 'observing':
+                    continue  # No history lookup for an ongoing, already reported flood.
+            self.recent[account] = []
+            # A rate incident can become a mute near the end of its review window.
+            review_since = opened if state == 'observing' and latest < opened + REVIEW_WINDOW + MUTE_SECONDS else None
+            lower = earliest - MUTE_SECONDS
+            windows.append((channel, viewer, min(lower, review_since) if review_since is not None else lower,
+                            review_since))
+        if not windows:
+            return
+        # Do not materialize every rate-limited post. Only single letters and
+        # the first two suppressions of an observing incident can affect the next decision.
+        rows = db.execute("""SELECT i.stream_id,i.viewer,i.received,i.reason,i.text
+            FROM json_each(?) a CROSS JOIN comment_inbox i
+            WHERE i.source='twitch' AND i.stream_id=a.value->>0 AND i.viewer=a.value->>1
+              AND i.received>=a.value->>2 AND i.received<=? AND i.status!='removed'
+              AND COALESCE(i.reason,'') NOT IN ('twitch_blocked','future_timestamp','comment_too_old')
+              AND (COALESCE(i.reason,'') NOT IN ('twitch_rate','twitch_flood')
+                   OR i.received>=a.value->>3 OR (i.reason='twitch_rate' AND length(i.text)=1))""",
+                          (json.dumps(windows), latest))
+        for channel, viewer, stamp, reason, text in rows:
+            self.recent[channel,viewer].append((stamp, reason, is_letter(text)))
+
+    def suppress(self, comment, received):
+        account = comment.stream_id, comment.viewer
+        if account in self.blocked:
+            return 'twitch_blocked'
+        incident = self.incidents.get(account)
+        mute = incident.mute_until if incident else None
+        recent = self.recent.get(account)
+        if recent is None:
+            return 'twitch_flood'
+        letter = is_letter(comment.text)
+        if mute is not None and received < mute:
+            reason = 'twitch_flood'
+        else:
+            since = max(received - FLOOD_WINDOW, mute or 0)
+            letters = admissions = 0
+            for stamp, prior, single in recent:
+                if received - MUTE_SECONDS < stamp <= received:
+                    letters += single and stamp >= since
+                    admissions += prior not in ('twitch_flood', 'twitch_rate', 'startup_history')
+            flood = letter and letters >= FLOOD_LETTERS - 1
+            if not flood and admissions < MAX_ADMISSIONS:
+                recent.append((received, None, letter))
+                return None
+            if not incident or received >= incident.opened + REVIEW_WINDOW:
+                incident = self.incidents[account] = _Incident(comment.receipt, received)
+                self.db.execute("""INSERT INTO twitch_moderation_incidents(id,channel,viewer,session,opened,state)
+                    VALUES(?,?,?,?,?,'observing')""", (incident.key, *account, self.session, received))
+                self.audit_changes += 1
+            if flood:
+                incident.mute_until = received + MUTE_SECONDS
+                self.db.execute('UPDATE twitch_moderation_incidents SET mute_until=? WHERE id=?',
+                                (incident.mute_until, incident.key))
+                self.audit_changes += 1
+                self.db.execute("""UPDATE comment_inbox SET status='cancelled',reason='twitch_flood_pending'
+                    WHERE source='twitch' AND stream_id=? AND viewer=? AND status IN ('queued','claimed')""",
+                                account)
+            reason = 'twitch_flood' if flood else 'twitch_rate'
+        if incident.state == 'observing' and sum(
+                incident.opened <= t <= received and why in ('twitch_flood','twitch_rate')
+                for t, why, _ in recent) >= 2:
+            self.db.execute("UPDATE twitch_moderation_incidents SET state='ready' WHERE id=?", (incident.key,))
+            self.audit_changes += 1
+            incident.state = 'ready'
+        recent.append((received, reason, letter))
+        return reason
+
+
 def suppress(db, session, comment, received):
-    """Called after deduplication, inside the inbox write transaction."""
-    channel, viewer = comment.stream_id, comment.viewer
-    if db.execute('SELECT 1 FROM twitch_moderation_blocks WHERE channel=? AND viewer=?',
-                  (channel, viewer)).fetchone():
-        return 'twitch_blocked'
-    incident = db.execute("""SELECT id, opened, mute_until, state FROM twitch_moderation_incidents
-        WHERE channel=? AND viewer=? ORDER BY opened DESC LIMIT 1""", (channel, viewer)).fetchone()
-    if incident and incident[2] is not None and received < incident[2]:
-        mark_review_ready(db, incident, channel, viewer, received)
-        return 'twitch_flood'
-
-    recent = db.execute("""SELECT text,received,reason FROM comment_inbox
-        WHERE source='twitch' AND stream_id=? AND viewer=? AND received>? AND received<=?
-        AND status!='removed'""", (channel, viewer, received - MUTE_SECONDS, received)).fetchall()
-    since = max(received - FLOOD_WINDOW, (incident[2] or 0) if incident else 0)
-    flood = is_letter(comment.text) and sum(
-        stamp >= since and is_letter(text)
-        for text, stamp, reason in recent if reason not in ('twitch_blocked', 'future_timestamp', 'comment_too_old')
-    ) >= FLOOD_LETTERS - 1
-    admissions = sum(reason not in ('twitch_flood', 'twitch_rate', 'twitch_blocked',
-                                    'future_timestamp', 'comment_too_old', 'startup_history')
-                     for _, _, reason in recent)
-    if not flood and admissions < MAX_ADMISSIONS:
-        return None
-
-    if not incident or received >= incident[1] + REVIEW_WINDOW:
-        incident = (comment.receipt, received, None, 'observing')
-        db.execute("""INSERT INTO twitch_moderation_incidents(id,channel,viewer,session,opened,state)
-            VALUES(?,?,?,?,?,'observing')""", (incident[0], channel, viewer, session, received))
-    if flood:
-        db.execute('UPDATE twitch_moderation_incidents SET mute_until=? WHERE id=?',
-                   (received + MUTE_SECONDS, incident[0]))
-        db.execute("""UPDATE comment_inbox SET status='cancelled',reason='twitch_flood_pending'
-            WHERE source='twitch' AND stream_id=? AND viewer=? AND status IN ('queued','claimed')""",
-                   (channel, viewer))
-    mark_review_ready(db, incident, channel, viewer, received)
-    return 'twitch_flood' if flood else 'twitch_rate'
-
-
-def mark_review_ready(db, incident, channel, viewer, received):
-    key, opened, _, state = incident
-    if state == 'observing' and db.execute("""SELECT COUNT(*) FROM comment_inbox
-            WHERE source='twitch' AND stream_id=? AND viewer=? AND received>=? AND received<=?
-            AND reason IN ('twitch_flood','twitch_rate')""",
-                                            (channel, viewer, opened, received)).fetchone()[0] >= 2:
-        db.execute("UPDATE twitch_moderation_incidents SET state='ready' WHERE id=?", (key,))
+    """Single-message entry point for offline replay and direct inbox callers."""
+    return ModerationBatch(db, session, [(received, comment)]).suppress(comment, received)
 
 
 def evidence_for(db, channel, viewer, opened, now, *, through=None):

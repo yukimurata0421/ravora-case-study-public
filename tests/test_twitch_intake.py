@@ -12,10 +12,11 @@ if find_spec('requests') is None or find_spec('websocket') is None:
     raise unittest.SkipTest('youtube-live extra required')
 
 
-from ravora.comments import CommentInbox
+from ravora.comments import Comment, CommentInbox
 from ravora.conversation import MemoryStore
 from ravora.twitch_chat import DELETE, MESSAGE, TwitchReader
-from ravora.twitch_intake import attach_intake
+from ravora.twitch_intake import Deletion, attach_intake
+from ravora.twitch_moderation import suppress
 from ravora import twitch_language_hint
 
 
@@ -33,16 +34,109 @@ class CommittedIntakeTests(unittest.TestCase):
         self.intake = self.reader.intake
         self.addCleanup(self.intake.close)
 
-    def send(self, mid, *, delete=False, irc=False, text='How are you?'):
+    def send(self, mid, *, delete=False, irc=False, text='How are you?', author=None):
         send = self.reader.irc.notify if irc else self.reader._notification
         published = dt.datetime.fromtimestamp(self.now, dt.timezone.utc).isoformat()
         send({'subscription_type': DELETE if delete else MESSAGE, 'message_timestamp': published},
-             {'event': {'broadcaster_user_id':'42', 'chatter_user_id':'v'+mid, 'chatter_user_name':'Guest',
+             {'event': {'broadcaster_user_id':'42', 'chatter_user_id':author or 'v'+mid, 'chatter_user_name':'Guest',
                         'message_id':mid, 'message':{'text':text}}}, '42')
 
     def rows(self):
         with self.store.connect() as db:
             return db.execute('SELECT message_id,status,received,text FROM comment_inbox ORDER BY rowid').fetchall()
+
+    def test_moderated_burst_uses_background_bulk_queries_and_does_not_wake_for_muted_chat(self):
+        self.inbox.twitch_moderation = suppress
+        self.inbox.scope = 'cloud'
+        self.attach()
+        # The worker cannot acquire the inbox lock yet. Both transports can still enqueue.
+        with self.reader.event_lock:
+            for mid in 'ABCDEFG':
+                self.send(mid, author='100', text=mid)
+            self.send('G', author='100', text='G', irc=True)
+        self.intake.close()
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM twitch_moderation_incidents').fetchone(), ('ready',))
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM comment_inbox WHERE reason='twitch_flood'").fetchone(), (3,))
+        self.assertEqual(self.reader.counts['duplicate'], 1)
+        self.assertIsNone(self.inbox.take())
+        revision = self.inbox.display_revision
+        self.reader = TwitchReader(self.inbox, self.reader.token_path)
+        original = self.store.connect
+        traces, writers = [], []
+        def traced():
+            writers.append(threading.current_thread().name)
+            conn = original()
+            conn.db.set_trace_callback(traces.append)
+            return conn
+        with patch.object(self.store, 'connect', traced):
+            self.attach()
+            with self.intake.changed:
+                for n in range(8):
+                    self.send('muted'+str(n), author='100')
+            self.intake.close()
+        self.assertFalse(self.intake.failed)
+        self.assertEqual(writers, ['twitch-inbox'])
+        self.assertEqual(self.reader.counts['dropped'], 8)
+        self.assertFalse(self.intake.committed.is_set())
+        self.assertEqual(self.inbox.display_revision, revision)
+        self.assertEqual(sum('FROM source_events s' in q for q in traces), 1)
+        self.assertEqual(sum('twitch_moderation_blocks' in q for q in traces), 1)
+        self.assertFalse(any('CROSS JOIN comment_inbox' in q for q in traces))
+        # SQLite repeats the parent SQL in traces for triggers.
+        self.assertEqual(len({q for q in traces if 'INSERT INTO comment_inbox' in q}), 1)
+        self.assertEqual(len({q for q in traces if 'INSERT OR IGNORE INTO source_events' in q}), 1)
+        self.assertEqual(len(self.rows()), 15)
+
+    def test_batch_rechecks_deletions_expiry_and_new_operator_blocks(self):
+        self.inbox.twitch_moderation = suppress
+        self.attach()
+        writer = self.enterContext(self.store.connect())
+        def post(mid, author='100', text='a'):
+            return (self.now, Comment('twitch', '42', mid, author, 'Guest', text, self.now))
+        self.intake._persist(writer, [post(str(n)) for n in range(4)] +
+                             [(self.now, Deletion('42','0')), post('four'), post('five'), post('normal','200','Hi')])
+        self.assertEqual([r[1] for r in self.rows()][-3:], ['cancelled','dropped','queued'])
+        self.assertEqual(self.inbox.take()['comment'], 'Hi')
+        self.now += 60
+        self.intake._persist(writer, [post('next', text='Hi again')])
+        self.assertEqual(self.rows()[-1][1], 'queued')
+        with self.store.connect() as db:
+            db.execute("""INSERT INTO twitch_moderation_blocks SELECT channel,viewer,id,?
+                FROM twitch_moderation_incidents""", (self.now,))
+        revision = self.inbox.display_revision
+        self.intake._persist(writer, [post('blocked-only')])
+        self.assertEqual(self.inbox.display_revision, revision)
+        self.intake._persist(writer, [post('blocked'), post('elsewhere','300')])
+        self.assertEqual([r[1] for r in self.rows()][-2:], ['dropped','queued'])
+        with self.store.connect() as db:
+            db.execute('DELETE FROM twitch_moderation_blocks')
+        self.intake._persist(writer, [post('unblocked', text='A new topic')])
+        self.assertEqual(self.rows()[-1][1], 'queued')
+
+    def test_batch_retry_does_not_double_charge_the_rate_window(self):
+        self.inbox.twitch_moderation = suppress
+        base = self.inbox._put
+        once = [True]
+        def busy(db, event, **kw):
+            status = base(db, event, **kw)
+            if event.message_id == 'last' and once:
+                once.pop()
+                exc = sqlite3.OperationalError('busy')
+                exc.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                raise exc
+            return status
+        self.inbox._put = busy
+        self.attach()
+        with self.intake.changed:
+            for mid in ['1','2','3','4','5','6','7','last','9','10','11']:
+                self.send(mid, author='101', text='Question '+mid)
+        self.intake.close()
+        self.assertFalse(self.intake.failed)
+        self.assertEqual((self.reader.counts['queued'], self.reader.counts['dropped']), (8, 3))
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM twitch_moderation_incidents').fetchall(), [('ready',)])
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM source_events').fetchone(), (11,))
 
     def test_arrival_batch_order_deletion_and_durable_wake(self):
         entered, release = threading.Event(), threading.Event()

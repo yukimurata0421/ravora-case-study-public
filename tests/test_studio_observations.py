@@ -151,6 +151,44 @@ class ObservationTests(unittest.TestCase):
         self.assertEqual(gaps['p50_ms'],1000)
         self.assertEqual(timing(list(range(1,21)))['p95_ms'],19)
 
+    def test_moderation_does_not_count_as_a_missed_reply_or_return(self):
+        from ravora.studio_report import conversation
+        row = dict(source='twitch', test=0, intake_reason=None, selected=1, played_at=13, viewer='a',
+                   received=10, published=10, status='played', reason=None, turn_id=None, previous_turn=None,
+                   first_sample=0, first_written=12, prefetched=0, ready_at=None, wav_ready=None, player_at=None)
+        dropped = dict(row, received=15, status='dropped', played_at=None, selected=0, first_sample=None, first_written=None)
+        spam = [dict(dropped, intake_reason='twitch_blocked', viewer='b'),
+                dict(dropped, reason='twitch_rate'), dict(dropped, intake_reason='twitch_flood')]
+        result = conversation([row, *spam], False)
+        self.assertEqual(result['received'], 4)
+        self.assertEqual(result['response_sli']['rates']['within_5s'], 1)
+        self.assertEqual(result['selection']['eligible_speakers'], 1)
+        self.assertEqual(result['returning_after_reply'], 0)
+        spam.extend([dict(dropped, status='cancelled', reason='twitch_flood_pending'),
+                     dict(dropped, reason='repeat_pending_comment'), dict(dropped, status='removed'),
+                     dict(dropped, intake_reason='comment_too_old'), dict(dropped, intake_reason='future_timestamp')])
+        self.assertIsNone(conversation(spam, False)['response_sli']['rates']['within_5s'])
+        self.assertEqual(conversation([row, *spam], False)['returning_after_reply'], 0)
+        with_miss = conversation([row, *spam, dict(dropped, reason='queue_full')], False)
+        self.assertEqual(with_miss['response_sli']['rates']['within_5s'], .5)
+        self.assertEqual(with_miss['returning_after_reply'], 1)
+
+    def test_response_sli_uses_all_eligible_comments_and_direct_program_audio(self):
+        from ravora.studio_report import conversation
+        row = dict(source='twitch', test=0, intake_reason=None, selected=1, played_at=None, viewer='a',
+                   received=10, published=10, status='played', reason=None, turn_id=None, previous_turn=None,
+                   first_sample=0, first_written=13, prefetched=0, ready_at=None, wav_ready=None, player_at=None)
+        rows = [row,dict(row,first_written=15),dict(row,first_written=16),
+                dict(row,first_sample=None,first_written=None,status='failed',reason='LOCAL_MONTHLY_REPLY_LLM_LIMIT'),
+                dict(row,first_sample=None,first_written=None,status='queued'),
+                dict(row,status='removed'), dict(row,intake_reason='comment_too_old'),
+                dict(row,test=1), dict(row,source='live-host')]
+        result = conversation(rows,False)['response_sli']
+        self.assertEqual((result['eligible'],result['started'],result['within_3s'],result['within_5s'],
+                          result['budget_blocked'],result['unobserved_start']), (5,3,1,2,1,2))
+        self.assertEqual(result['rates']['within_5s'],2/5)
+        self.assertIsNone(conversation([],False)['response_sli']['rates']['within_5s'])
+
     def test_helix_validates_stream_and_keeps_offline_unknown(self):
         oauth = Mock(user_id='123',client_id='fixture',access='fixture')
         http = Mock()

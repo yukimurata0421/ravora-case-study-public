@@ -57,6 +57,20 @@ unobserved. The stream card identifies the source of an end observation. For Twi
 the last successful Helix sample and the consecutive and total 401 counts accompany
 the chat coverage. An EventSub authentication error leaves the scheduled Helix worker running.
 
+The report keeps all received viewer messages and counts moderated messages
+separately. A block, a rate limit, flood suppression (including withdrawal of a
+pending message) or an exact repeat of a pending comment excludes that message
+from response rates and participation. The same rule applies to deletions,
+startup history and timestamps outside the intake window. A full queue or a
+budget stop still counts as a missed opportunity if no reply starts.
+
+For example, one eligible message answered in two seconds and three suppressed
+messages give a five-second response rate of 1/1. The suppressed messages cannot
+establish a viewer's first appearance or a return after a reply. A reply that
+starts audibly and then fails can count as a start. Only a completed individual
+reply can establish the point after which a viewer returns.
+[Reporting tests](../tests/test_studio_observations.py) · [Participation tests](../tests/test_ray_public.py)
+
 The report gives p50, nearest-rank sample p95, measurement count and missing count.
 A sample p95 based on 1–19 intervals is provisional. The comparison p95 starts at 20.
 A slot or all-broadcast gap pools eligible intervals across broadcasts. The page displays

@@ -8,7 +8,7 @@ from ravora.budget_status import budget_status
 from ravora.ray_public_contract import (
     API_COUNTS, CHAT_RANK_COVERAGE, DAILY, MAX_BROADCASTS, PROVIDERS, SCHEMA, SLOTS, WEEKLY_SHOWS,
 )
-from ravora.studio_report import JST, SESSION_SET, in_window, legacy_sessions, report, timing
+from ravora.studio_report import JST, SESSION_SET, eligible_comment, in_window, legacy_sessions, report, timing
 from ravora.twitch_schedule import DAILY_SCHEDULE_START, DURATION, EXPLORATION_START, EXPLORATION_END, SAMPLE_PERIOD, next_slot, promotion_time, slot_at
 
 PUBLIC_PLATFORMS = ('twitch', 'youtube')
@@ -128,11 +128,14 @@ def _people(db, membership):
     first_day, study_returns = {}, set()
     has_kind = any(col[1]=='reply_kind' for col in db.execute('PRAGMA table_info(studio_inputs)'))
     individual_played = "CASE WHEN i.reply_kind='group' THEN NULL ELSE i.played_at END" if has_kind else 'i.played_at'
-    events = db.execute(f"""SELECT i.session,i.viewer,i.received,{individual_played} FROM studio_inputs i
+    events = db.execute(f"""SELECT i.session,i.viewer,i.received,{individual_played},i.status,i.intake_reason,i.reason
+        FROM studio_inputs i
         JOIN studio_sessions s ON s.session=i.session
         WHERE s.platform IN ('twitch','youtube') AND i.source=s.platform AND i.test=0
-          AND COALESCE(i.intake_reason,'')!='startup_history' ORDER BY i.received,i.receipt""")
-    for session, viewer, received, played in events:
+        ORDER BY i.received,i.receipt""")
+    for session, viewer, received, played, status, intake_reason, reason in events:
+        if not eligible_comment(status, intake_reason, reason):
+            continue
         group = next((g for lower,upper,g in membership.get(session,())
                       if (lower is None or lower<=received) and (upper is None or received<upper)),None)
         if group is None:

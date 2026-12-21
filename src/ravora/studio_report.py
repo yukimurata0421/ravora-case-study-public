@@ -16,6 +16,14 @@ JST = timezone(timedelta(hours=9))
 SESSION_SET = '(SELECT value FROM json_each(?))'
 BUDGET_CODES = {'LOCAL_MONTHLY_AUX_LIMIT','LOCAL_MONTHLY_REPLY_LLM_LIMIT','LOCAL_MONTHLY_TTS_LIMIT','STT_SESSION_LIMIT','STT_MONTHLY_AUDIO_LIMIT'}
 FINAL_UNPLAYED = {'cancelled','expired','removed','failed','held','dropped'}
+MODERATED = frozenset({'twitch_blocked', 'twitch_rate', 'twitch_flood', 'twitch_flood_pending',
+                       'repeat_pending_comment'})
+INELIGIBLE = MODERATED | {'startup_history', 'future_timestamp', 'comment_too_old'}
+
+
+def eligible_comment(status, intake_reason, reason):
+    # A flood may retract a previously accepted comment. Queue and budget misses still count.
+    return status != 'removed' and intake_reason not in INELIGIBLE and reason not in INELIGIBLE
 
 
 def jst(value):
@@ -53,9 +61,8 @@ def conversation(rows, tests, *, gap_samples=None):
     selected = [r for r in viewers if r['selected']]
     returning = set()
     first_reply = {}
-    direct = [r for r in played if r.get('reply_kind') != 'group' and r['status']!='removed']
-    eligible_comments = [r for r in viewers if r['intake_reason'] not in
-                         ('future_timestamp','comment_too_old') and r['status']!='removed']
+    eligible_comments = [r for r in viewers if eligible_comment(r['status'], r['intake_reason'], r['reason'])]
+    direct = [r for r in eligible_comments if r['played_at'] is not None and r.get('reply_kind') != 'group']
     eligible = {r['viewer'] for r in eligible_comments}
     starts = [r for r in eligible_comments if r['first_sample'] is not None and r['first_written'] is not None]
     delays = [elapsed(r['received'],r['first_written']) for r in starts]
@@ -66,18 +73,18 @@ def conversation(rows, tests, *, gap_samples=None):
               'budget_blocked':sum(r['reason'] in BUDGET_CODES and r['first_sample'] is None for r in eligible_comments)}
     response_sli = {'eligible':denominator, 'unobserved_start':denominator-len(starts),
                     **counts, 'rates':{k:v/denominator if denominator else None for k,v in counts.items()}}
-    reached = {r['viewer'] for r in direct} & eligible
+    reached = {r['viewer'] for r in direct}
     for r in direct:
         who = r['viewer']
         first_reply[who] = min(first_reply.get(who, r['played_at']), r['played_at'])
-    for r in viewers:
+    for r in eligible_comments:
         if r['received'] > first_reply.get(r['viewer'], float('inf')):
             returning.add(r['viewer'])
 
     gaps = []
     idle = first = unknown = 0
     by_turn = {r['turn_id']: r for r in rows if r['turn_id']}
-    for r in viewers:
+    for r in eligible_comments:
         if r['first_sample'] is None:
             continue
         prior = by_turn.get(r['previous_turn'])
@@ -96,6 +103,7 @@ def conversation(rows, tests, *, gap_samples=None):
     prefetched = [r for r in viewers if r['prefetched']]
     return {'received':len(viewers), 'speakers':len({r['viewer'] for r in viewers}), 'selected':len(selected),
             'response_sli':response_sli,
+            'moderated':sum(r['intake_reason'] in MODERATED or r['reason'] in MODERATED for r in viewers),
             'selection':{'eligible_speakers':len(eligible),'individually_replied_speakers':len(reached),
                          'individual_reply_rate':len(reached)/len(eligible) if eligible else None,
                          'group_replies':sum(r.get('reply_kind')=='group' for r in played),
@@ -109,13 +117,13 @@ def conversation(rows, tests, *, gap_samples=None):
             'prefetched_discarded_after_ready':sum(r['status'] in FINAL_UNPLAYED and r['played_at'] is None
                                                   and first_ready(r) is not None for r in prefetched), 'prefetched_discarded':sum(
                 r['status'] in FINAL_UNPLAYED and r['played_at'] is None for r in prefetched),
-            'received_to_program':timing([elapsed(r['received'],r['first_written']) for r in viewers]),
+            'received_to_program':timing([elapsed(r['received'],r['first_written']) for r in eligible_comments]),
             'received_to_audio_ready':timing([elapsed(r['received'],first_ready(r)) for r in selected]),
-            'event_to_player':timing([elapsed(r['published'],r['player_at']) for r in viewers]),
+            'event_to_player':timing([elapsed(r['published'],r['player_at']) for r in eligible_comments]),
             'ray_gap_waiting_comment':{**timing(gaps), 'within_500ms':sum(g is not None and 0<=g<=500 for g in gaps),
                                       'idle_excluded':idle, 'first_in_session':first,
                                       'previous_end_unknown':unknown,
-                                      'no_program_signal':sum(r['first_sample'] is None for r in viewers)}}
+                                      'no_program_signal':sum(r['first_sample'] is None for r in eligible_comments)}}
 
 
 def estimate(row):

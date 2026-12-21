@@ -1,5 +1,4 @@
 """Sentence-at-a-time speech controller, bounded queues, and local SQLite memory."""
-from concurrent import futures
 from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
@@ -16,20 +15,21 @@ import re
 import threading
 import time
 import uuid
-import wave
 import sqlite3
 
-from ravora.speech import utterance_word_starts
+from ravora.reply_generation import ReplyGeneration, SentenceBuffer, host_greeting_reply as host_greeting_reply
+from ravora.turn_audio import synthesize
+from ravora.turn_providers import TurnProviders
 from ravora.twitch_language_hint import reply_language as clear_reply_language
-from .spoken_language import (explicit_unsupported_request, fixed_reply, japanese_reply_parts,
-                              normalize_voice_name, readable, RecordedReply, explicit_content_pace, supports_pace, voice_at_pace)
+from .spoken_language import explicit_content_pace, supports_pace
+# Keep the existing imports available to callers.
+from .spoken_language import RecordedReply as RecordedReply, japanese_reply_parts as japanese_reply_parts
 from ravora.providers import ProviderError, JevReaction, adapters
 from .providers import GeminiText, GeminiStreamConnection
 from ravora.database import Connection as closing_connection
 from ravora.developer_identity import DEVELOPER_PLATFORMS, viewer_key
 from ravora.memory import MemoryRepository
 from ravora.memory_worker import MemoryWorker
-from ravora.public_privacy import contact_details
 from ravora.conversation_context import ConversationContext, sensitive
 from ravora.memory_extraction import acknowledgment, banter_preference
 from ravora.relationships import viewer_details_supplied
@@ -38,45 +38,9 @@ from ravora.relationships import Relationships,relationship_text,VIEWER_PLATFORM
 from ravora.viewer_recognition import name_command
 from ravora.semantic_memory import SemanticMemory, speech_background
 from ravora import twitch_recall, viewer_recall as viewer_recall_search
-from ravora.ray_character import CharacterOpening, CharacterRuntime
-from .ray_character import CharacterError, PublicDecoder, PublicOutput
+from ravora.ray_character import CharacterError, CharacterOpening, CharacterRuntime
 from ravora.dialogue_router import DialogueRoute
 from ravora.ray_memory import character_source_allowed, claim_hook, played_hooks
-
-
-def host_greeting_reply(comment, reply):
-    """Avoid playing the host's isolated greeting twice on the studio mix."""
-    greeting = re.fullmatch(r'(今日もよろしくね|今日もよろしく|こんにちは|こんばんは|おはよう)[。！？!?、\s]*', comment.strip())
-    if not greeting:
-        return reply
-    echo = re.match(re.escape(greeting[1]) + r'(?:[。！？!?、\s]+|$)', reply)
-    if not echo:
-        return reply
-    answer = 'こちらこそ！' if 'よろしく' in greeting[1] else '来てくれてうれしいな。'
-    return answer + reply[echo.end():]
-
-
-class SentenceBuffer:
-    def __init__(self,limit=240):self.text='';self.limit=limit
-
-    def feed(self,delta,final=False):
-        self.text+=delta;out=[]
-        while self.text:
-            cut=None
-            for match in re.finditer(r'[。！？]+[」』”]*|[.!?]+["\u201d\u2019\']*(?=\s)',self.text):
-                prefix=self.text[:match.end()]
-                if re.search(r'\b(?:Mr|Mrs|Ms|Dr|Prof|St|vs|etc)\.$',prefix,re.I) or re.search(r'\b(?:[A-Za-z]\.){1,3}$',prefix):continue
-                if match.end()<=self.limit:cut=match.end()
-                break
-            if cut is None and len(self.text)>self.limit:
-                cut=self.text.rfind(' ',0,self.limit+1)
-                if cut<self.limit//2:cut=self.limit
-            if cut is None:
-                if not final:break
-                cut=len(self.text)
-            sentence=self.text[:cut].strip();self.text=self.text[cut:].lstrip()
-            if sentence:out.append(sentence)
-        return out
 
 
 JA_PREWRITE_MICROUSD = 200_000
@@ -622,1736 +586,1192 @@ class SpeechController:
         self.memory_worker=MemoryWorker(store,settings,extractor=memory_extractor)
         self.character=CharacterRuntime(idle_seconds=settings.character_idle_seconds,max_initiatives=settings.character_max_initiatives) if settings.character_enabled else None
 
-    def run(self,comment,viewer,turn_id,emit,cancel,*,followup=None):
-        start=self.clock();wall_start=time.time();deadline=start+self.s.turn_timeout
-        initiative=viewer.startswith('ray-initiative:')
-        brief = initiative and self.initiative_audio_limit is not None
-        desk = getattr(followup, 'desk_turn', None) if initiative else getattr(self, 'desk_turn', None)
-        live_host = viewer == viewer_key('live-host','host')
-        take = studio_take.for_turn(self.store, turn_id) if live_host else None
-        character_epoch = None
-        if self.character:
-            with self.character.lock:
-                if cancel.is_set():
-                    return {}
-                character_epoch = self.character.begin(turn_id,comment,initiative=initiative,viewer=viewer,opening=followup, scoped_history=bool(take))
-        metrics={'clock_started_at':wall_start,'mode':self.s.mode,'first_text_ms':None,'first_sentence_ms':None,'first_audio_ready_ms':None,'reaction_ms':None,'chunks':0,'characters':0,'provider_requests':0}
-        transport = getattr(self.text, 'http', None)
-        series = followup if brief and getattr(followup, 'preparation', '') else None
-        voice_turn = live_host and getattr(self.text, 'cohost_speech_end', None) is not None
-        if (brief or voice_turn) and not series and not cancel.is_set() and isinstance(transport, GeminiStreamConnection):
+    def run(self, comment, viewer, turn_id, emit, cancel, *, followup=None):
+        turn = _SpeechTurn(self, comment, viewer, turn_id, emit, cancel, followup)
+        if not turn.begin():
+            return {}
+        turn.load_history()
+        if not turn.select_memories():
+            return turn.metrics
+        if self.s.mode == 'cloud' and not self.s.api_enabled:
+            return turn.hold_disabled()
+        turn.start_workers()
+        return turn.speak()
+
+
+class _SpeechTurn:
+    """One invocation, including its cancellation fence and the bounded sentence queue.
+
+    The controller can be reused. History, claims and in-flight voice choices belong
+    to this turn, even when a cancelled producer finishes after the next turn starts.
+    """
+
+    def __init__(self, controller, comment, viewer, turn_id, emit, cancel, followup):
+        self.controller = controller
+        self.comment, self.viewer, self.turn_id = comment, viewer, turn_id
+        self.emit, self.cancel, self.followup = emit, cancel, followup
+
+    def begin(self):
+        controller = self.controller
+        self.start = controller.clock()
+        self.wall_start = time.time()
+        self.deadline = self.start + controller.s.turn_timeout
+        self.initiative = self.viewer.startswith('ray-initiative:')
+        self.brief = self.initiative and controller.initiative_audio_limit is not None
+        self.desk = (
+            getattr(self.followup, 'desk_turn', None) if self.initiative else getattr(controller, 'desk_turn', None)
+        )
+        self.live_host = self.viewer == viewer_key('live-host', 'host')
+        self.take = studio_take.for_turn(controller.store, self.turn_id) if self.live_host else None
+        self.character_epoch = None
+        if controller.character:
+            with controller.character.lock:
+                if self.cancel.is_set():
+                    return False
+                self.character_epoch = controller.character.begin(
+                    self.turn_id,
+                    self.comment,
+                    initiative=self.initiative,
+                    viewer=self.viewer,
+                    opening=self.followup,
+                    scoped_history=bool(self.take),
+                )
+        self.metrics = {
+            'clock_started_at': self.wall_start,
+            'mode': controller.s.mode,
+            'first_text_ms': None,
+            'first_sentence_ms': None,
+            'first_audio_ready_ms': None,
+            'reaction_ms': None,
+            'chunks': 0,
+            'characters': 0,
+            'provider_requests': 0,
+        }
+        transport = getattr(controller.text, 'http', None)
+        self.series = self.followup if self.brief and getattr(self.followup, 'preparation', '') else None
+        self.voice_turn = self.live_host and getattr(controller.text, 'cohost_speech_end', None) is not None
+        if (
+            (self.brief or self.voice_turn)
+            and not self.series
+            and not self.cancel.is_set()
+            and isinstance(transport, GeminiStreamConnection)
+        ):
             if transport.prepare_for_turn():
-                metrics['gemini_preconnect_ms'] = round((self.clock() - start) * 1000, 3)
-        speech = self.speech
-        reversal_tail = None
-        voices = self.language_voices if self.character and isinstance(self.text, GeminiText) and not initiative else None
-        fallback = self.s.language[:2]
-        threshold = self.s.tts_language_confidence
-        public_ground = getattr(self, 'public_grounding', None) if viewer.startswith(('twitch:', 'youtube:')) else None
-        ground = None
-        reply=[];sentences=queue.Queue(maxsize=2);producer_error=[];worker_stop=threading.Event();aux=[];metrics_lock=threading.Lock()
-        def current():return not cancel.is_set() and not worker_stop.is_set() and self.clock()<deadline
-        def publish(kind,**data):
-            if current():emit({'kind':kind,'clock_started_at':wall_start,'elapsed_ms':round((self.clock()-start)*1000,2),**data})
-        def put(value):
-            while current():
-                try:sentences.put(value,timeout=.05);return
-                except queue.Full:pass
-        twitch_viewer = viewer.startswith('twitch:')
-        viewer_reply = viewer.startswith(('twitch:', 'youtube:'))
-        content_pace = explicit_content_pace(comment) if viewer_reply and voices else None
-        reserved_name = getattr(self.text, "reserved_operator_name", "")
-        claimed_role = twitch_viewer and twitch_viewer_role.claims_role(comment, reserved_name)
+                self.metrics['gemini_preconnect_ms'] = round((controller.clock() - self.start) * 1000, 3)
+        self.reversal_tail = None
+        self.speech = controller.speech
+        self.voices = (
+            controller.language_voices
+            if controller.character and isinstance(controller.text, GeminiText) and not self.initiative
+            else None
+        )
+        self.fallback = controller.s.language[:2]
+        self.threshold = controller.s.tts_language_confidence
+        self.public_ground = (
+            getattr(controller, 'public_grounding', None) if self.viewer.startswith(('twitch:', 'youtube:')) else None
+        )
+        self.ground = None
+        self.reply = []
+        self.sentences = queue.Queue(maxsize=2)
+        self.producer_error = []
+        self.worker_stop = threading.Event()
+        self.aux = []
+        self.twitch_viewer = self.viewer.startswith('twitch:')
+        self.viewer_reply = self.viewer.startswith(('twitch:', 'youtube:'))
+        self.content_pace = explicit_content_pace(self.comment) if self.viewer_reply and self.voices else None
+        self.reserved_name = getattr(controller.text, 'reserved_operator_name', '')
+        self.claimed_role = self.twitch_viewer and twitch_viewer_role.claims_role(self.comment, self.reserved_name)
+        return True
 
-        def role_safe_text(text, language):
-            if twitch_viewer and twitch_viewer_role.unsafe_speech(text, claimed=claimed_role, operator_name=reserved_name):
-                if claimed_role:
-                    answer = twitch_viewer_role.without_greeting_address(text, reserved_name)
-                    if answer and answer != text and not twitch_viewer_role.unsafe_speech(answer, claimed=True, operator_name=reserved_name):
-                        metrics['twitch_viewer_role_guard'] = 'address_removed'
-                        return answer
-                metrics['twitch_viewer_role_guard'] = 'neutral_reply'
-                return twitch_viewer_role.neutral_greeting(language)
-            return text
+    def current(self):
+        return not self.cancel.is_set() and not self.worker_stop.is_set() and self.controller.clock() < self.deadline
 
-        memory_viewer=self.s.mode+':'+viewer
-        session_mode = bool(self.s.twitch_recall_mode=='session' and getattr(self.store,'window',None) and
-                            self.s.memory_enabled and viewer.startswith('twitch:'))
-        binding = {}
-        developer_speaker=self.store.start(turn_id,memory_viewer,comment,developer_id=self.s.developer_id,
-                                           window_binding=binding if session_mode else None)
-        if live_host:
-            metrics['host_timing'] = {'turn_registered': time.time()}
-        typed_host = False
-        if live_host and voices and any(getattr(voice, 'streams_program_pcm', False) for voice in voices.values()):
+    def publish(self, kind, **data):
+        controller = self.controller
+        if self.current():
+            self.emit(
+                {
+                    'kind': kind,
+                    'clock_started_at': self.wall_start,
+                    'elapsed_ms': round((controller.clock() - self.start) * 1000, 2),
+                    **data,
+                }
+            )
+
+    def put(self, value):
+        while self.current():
+            try:
+                self.sentences.put(value, timeout=0.05)
+                return
+            except queue.Full:
+                pass
+
+    def reply_language(self):
+        return clear_reply_language(self.comment)
+
+    def role_safe_text(self, text, language):
+        if self.twitch_viewer and twitch_viewer_role.unsafe_speech(
+            text, claimed=self.claimed_role, operator_name=self.reserved_name
+        ):
+            if self.claimed_role:
+                answer = twitch_viewer_role.without_greeting_address(text, self.reserved_name)
+                if answer and answer != text and not twitch_viewer_role.unsafe_speech(
+                    answer, claimed=True, operator_name=self.reserved_name
+                ):
+                    self.metrics['twitch_viewer_role_guard'] = 'address_removed'
+                    return answer
+            self.metrics['twitch_viewer_role_guard'] = 'neutral_reply'
+            return twitch_viewer_role.neutral_greeting(language)
+        return text
+
+    def load_history(self):
+        controller = self.controller
+        self.memory_viewer = controller.s.mode + ':' + self.viewer
+        self.session_mode = bool(
+            controller.s.twitch_recall_mode == 'session'
+            and getattr(controller.store, 'window', None)
+            and controller.s.memory_enabled
+            and self.viewer.startswith('twitch:')
+        )
+        self.binding = {}
+        self.developer_speaker = controller.store.start(
+            self.turn_id,
+            self.memory_viewer,
+            self.comment,
+            developer_id=controller.s.developer_id,
+            window_binding=self.binding if self.session_mode else None,
+        )
+        if self.live_host:
+            self.metrics['host_timing'] = {'turn_registered': time.time()}
+        self.typed_host = False
+        if (
+            self.live_host
+            and self.voices
+            and any(getattr(voice, 'streams_program_pcm', False) for voice in self.voices.values())
+        ):
             # The STT console namespaces its text submissions as text:<input id>.
             # Microphone turns have the same host identity but use a bare input id.
-            with self.store.connect() as db:
-                origin = db.execute('SELECT message_id FROM comment_inbox WHERE turn_id=? AND source=?',
-                                    (turn_id, 'live-host')).fetchone()
-            typed_host = bool(origin and re.fullmatch(r'text:[0-9a-f]{32}', origin[0]))
-        if typed_host and hasattr(voices['en'], 'typed_host_reply'):
-            english = copy(voices['en'])
+            with controller.store.connect() as db:
+                origin = db.execute(
+                    'SELECT message_id FROM comment_inbox WHERE turn_id=? AND source=?', (self.turn_id, 'live-host')
+                ).fetchone()
+            self.typed_host = bool(origin and re.fullmatch(r'text:[0-9a-f]{32}', origin[0]))
+        if self.typed_host and hasattr(self.voices['en'], 'typed_host_reply'):
+            english = copy(self.voices['en'])
             english.typed_host_reply = True
-            voices = {**voices, 'en': english}
-        ram_rows = ()
-        def read_window(*, touch=False):
-            if not binding:
-                return ()
-            return tuple(r for r in self.store.window.previous(binding['key'],binding['received'],touch=touch)
-                         if r.revision==binding['revision'])
-        if session_mode:
-            ram_rows = read_window(touch=True)
-            metrics['session_window'] = dict(hit=bool(ram_rows), input_pairs=len(ram_rows),revision=binding.get('revision'))
-        if self.character:self.memory_worker.wake()
-        if live_host:
-            metrics['host_timing']['history_start'] = time.time()
-        history_count = self.s.memory_turns
-        if take:
+            self.voices = {**self.voices, 'en': english}
+        self.ram_rows = ()
+        if self.session_mode:
+            self.ram_rows = self.read_window(touch=True)
+            self.metrics['session_window'] = dict(
+                hit=bool(self.ram_rows), input_pairs=len(self.ram_rows), revision=self.binding.get('revision')
+            )
+        if controller.character:
+            controller.memory_worker.wake()
+        if self.live_host:
+            self.metrics['host_timing']['history_start'] = time.time()
+        self.history_count = controller.s.memory_turns
+        if self.take:
             # Keep the opening premise available throughout a short studio recording.
-            history_count = max(10, history_count) if history_count and self.s.memory_enabled else 0
-        def prior(count):
-            if session_mode:
-                return session_window.messages(ram_rows,count)
-            if take:
-                return self.store.history(memory_viewer,count,turn_id=turn_id,take=take,verbatim=True)
-            return self.store.history(memory_viewer,count,turn_id=turn_id)
-        operator_name = getattr(self.text, 'studio_operator_name', '') if live_host else ''
+            self.history_count = (
+                max(10, self.history_count) if self.history_count and controller.s.memory_enabled else 0
+            )
+        self.operator_name = getattr(controller.text, 'studio_operator_name', '') if self.live_host else ''
         last_two = []
-        if operator_name and take and history_count:
-            history = self.store.history(memory_viewer, history_count, turn_id=turn_id, take=take,
-                                         verbatim=True, address_replies=last_two)
+        if self.operator_name and self.take and self.history_count:
+            self.history = controller.store.history(
+                self.memory_viewer,
+                self.history_count,
+                turn_id=self.turn_id,
+                take=self.take,
+                verbatim=True,
+                address_replies=last_two,
+            )
         else:
-            if operator_name:
-                last_two = self.store.history(memory_viewer, 2, turn_id=turn_id, take=take, verbatim=True)
-            history = prior(history_count)
-        subject = conversation_grounding.followup_subject(comment) if not initiative else None
-        board = None
-        if isinstance(followup, CharacterOpening) and followup.board_question and self.character:
-            previous = self.character.last_board
-            if previous and previous[0] == followup.board_question:
-                board = previous[1]
+            if self.operator_name:
+                last_two = controller.store.history(
+                    self.memory_viewer, 2, turn_id=self.turn_id, take=self.take, verbatim=True
+                )
+            self.history = self.prior(self.history_count)
+        self.subject = conversation_grounding.followup_subject(self.comment) if not self.initiative else None
+        self.board = None
+        if isinstance(self.followup, CharacterOpening) and self.followup.board_question and controller.character:
+            previous = controller.character.last_board
+            if previous and previous[0] == self.followup.board_question:
+                self.board = previous[1]
+        self.cooldown = bool(self.operator_name) and studio_take.address_on_cooldown(
+            self.operator_name, self.comment, last_two
+        )
 
-        def resolve_grounding(recent):
-            if public_ground and public_ground.offer:
-                if self.grounding_current(public_ground.offer):
-                    return public_ground
-                return None
-            if board:
-                exchange = self.store.followup_exchange(board.turn, board.owner, self.s.mode,
-                                                        opening=CharacterOpening(board.topic).message)
-                if exchange:
-                    return conversation_grounding.Grounding(ray_words=exchange[1][:600], mode='same_board')
-            if public_ground:
-                return public_ground
-            if not initiative and semantic_enabled and candidates and not take:
-                recent, _ = speech_background(self.s, comment, True, generation_decision.get('value'),
-                                              recent, [], selected=generation_decision.get('grounding_notes', ()))
-            evidence = conversation_grounding.dialogue_evidence(comment, recent) if not initiative else None
-            if not evidence and not recent and not take and subject == '':
-                opening = self.store.opening_history(self.character, character_epoch, self.s.mode)
-                return conversation_grounding.opening_evidence(opening)
-            return evidence
+    def read_window(self, *, touch=False):
+        controller = self.controller
+        if not self.binding:
+            return ()
+        return tuple(
+            r
+            for r in controller.store.window.previous(self.binding['key'], self.binding['received'], touch=touch)
+            if r.revision == self.binding['revision']
+        )
 
-        def grounding_current():
-            if ground.offer:
-                return self.grounding_current(ground.offer)
-            if session_mode and ram_rows and ground.mode in ('continue', 'same_subject') and not public_ground:
-                # The caller validates these exact owner-scoped rows before dispatching any speech.
+    def prior(self, count):
+        controller = self.controller
+        if self.session_mode:
+            return session_window.messages(self.ram_rows, count)
+        if self.take:
+            return controller.store.history(
+                self.memory_viewer, count, turn_id=self.turn_id, take=self.take, verbatim=True
+            )
+        return controller.store.history(self.memory_viewer, count, turn_id=self.turn_id)
+
+    def resolve_grounding(self, recent):
+        controller = self.controller
+        if self.public_ground and self.public_ground.offer:
+            if controller.grounding_current(self.public_ground.offer):
+                return self.public_ground
+            return None
+        if self.board:
+            exchange = controller.store.followup_exchange(
+                self.board.turn, self.board.owner, controller.s.mode, opening=CharacterOpening(self.board.topic).message
+            )
+            if exchange:
+                return conversation_grounding.Grounding(ray_words=exchange[1][:600], mode='same_board')
+        if self.public_ground:
+            return self.public_ground
+        if not self.initiative and self.semantic_enabled and self.candidates and not self.take:
+            recent, _ = speech_background(
+                controller.s,
+                self.comment,
+                True,
+                self.generation_decision.get('value'),
+                recent,
+                [],
+                selected=self.generation_decision.get('grounding_notes', ()),
+            )
+        evidence = conversation_grounding.dialogue_evidence(self.comment, recent) if not self.initiative else None
+        if not evidence and not recent and not self.take and self.subject == '':
+            opening = controller.store.opening_history(controller.character, self.character_epoch, controller.s.mode)
+            return conversation_grounding.opening_evidence(opening)
+        return evidence
+
+    def grounding_current(self):
+        controller = self.controller
+        if self.ground.offer:
+            return controller.grounding_current(self.ground.offer)
+        if (
+            self.session_mode
+            and self.ram_rows
+            and self.ground.mode in ('continue', 'same_subject')
+            and not self.public_ground
+        ):
+            # The caller validates these exact owner-scoped rows before dispatching any speech.
+            return True
+        if self.public_ground or self.ground.mode in ('current_turn', 'unresolved_reference'):
+            return True
+        if (
+            self.history_count > 1
+            and not self.session_mode
+            and not self.take
+            and not self.semantic_enabled
+            and not self.ground.earlier_request
+            and (self.ground.mode == 'same_subject' or (self.ground.mode == 'continue' and self.subject == ''))
+        ):
+            if self.resolve_grounding(self.prior(1)) == self.ground:
                 return True
-            if public_ground or ground.mode in ('current_turn','unresolved_reference'):
-                return True
-            if (history_count > 1 and not session_mode and not take and not semantic_enabled and not ground.earlier_request
-                    and (ground.mode == 'same_subject' or (ground.mode == 'continue' and subject == ''))):
-                if resolve_grounding(prior(1)) == ground:
-                    return True
-                # More rows may have been omitted by the one-pair privacy scan.
-            return resolve_grounding(prior(history_count)) == ground
+            # More rows may have been omitted by the one-pair privacy scan.
+        return self.resolve_grounding(self.prior(self.history_count)) == self.ground
 
-        cooldown = bool(operator_name) and studio_take.address_on_cooldown(operator_name, comment, last_two)
-        recent_for_route = history if self.s.memory_turns >= 4 or not self.character else prior(4)
-        if not take and not (viewer_reply and recent_for_route):
-            recent_for_route = recent_for_route + self.store.opening_history(self.character,character_epoch,self.s.mode)
-        if live_host:
-            metrics['host_timing']['route_start'] = time.time()
-        route = self.character.route(character_epoch, comment, recent_for_route,
-                                     initiative=initiative, viewer_reply=viewer_reply) if self.character else DialogueRoute()
-        audience = viewer.startswith('audience:')
-        rag = route.allow_retrieval(metrics, comment) and not audience
-        if live_host:
-            metrics['host_timing']['route_end'] = time.time()
-        viewer_recall = (self.s.twitch_recall_mode if viewer.startswith('twitch:') and self.s.memory_enabled else 'off')
-        public_recap = public_ground and public_ground.mode == 'previous_topic' and public_ground.ray_words
-        use_viewer_recall = viewer_recall != 'off'
-        semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off' and not use_viewer_recall and not take
-        memory_wait=self.clock()
-        if semantic_enabled:self.memory_worker.wake()
+    def select_memories(self):
+        controller = self.controller
+        recent_for_route = self.history if controller.s.memory_turns >= 4 or not controller.character else self.prior(4)
+        if not self.take and not (self.viewer_reply and recent_for_route):
+            recent_for_route = recent_for_route + controller.store.opening_history(
+                controller.character, self.character_epoch, controller.s.mode
+            )
+        if self.live_host:
+            self.metrics['host_timing']['route_start'] = time.time()
+        self.route = (
+            controller.character.route(
+                self.character_epoch,
+                self.comment,
+                recent_for_route,
+                initiative=self.initiative,
+                viewer_reply=self.viewer_reply,
+            )
+            if controller.character
+            else DialogueRoute()
+        )
+        self.audience = self.viewer.startswith('audience:')
+        self.rag = self.route.allow_retrieval(self.metrics, self.comment) and not self.audience
+        if self.live_host:
+            self.metrics['host_timing']['route_end'] = time.time()
+        self.viewer_recall = (
+            controller.s.twitch_recall_mode
+            if self.viewer.startswith('twitch:') and controller.s.memory_enabled
+            else 'off'
+        )
+        self.public_recap = (
+            self.public_ground and self.public_ground.mode == 'previous_topic' and self.public_ground.ray_words
+        )
+        self.use_viewer_recall = self.viewer_recall != 'off'
+        self.semantic_enabled = (
+            self.rag
+            and controller.s.memory_enabled
+            and controller.s.semantic_memory_mode != 'off'
+            and not self.use_viewer_recall
+            and not self.take
+        )
+        memory_wait = controller.clock()
+        if self.semantic_enabled:
+            controller.memory_worker.wake()
         # A live reply uses committed memories while the remote extraction runs in the background.
-        if rag and not (use_viewer_recall or semantic_enabled or self.memory_worker.live_extraction) and not self.memory_worker.wait_for(viewer,cancel=cancel):
-            metrics['total_ms']=round((self.clock()-start)*1000,2)
-            self.store.finish(turn_id,'','failed',metrics)
-            if not cancel.is_set():emit({'kind':'error','status':'failed','code':'MEMORY_WORKER_NOT_READY','metrics':metrics})
-            return metrics
-        metrics['memory_wait_ms']=round((self.clock()-memory_wait)*1000,2)
-        semantic_done=threading.Event();semantic_result={};generation_decision={}
-        if use_viewer_recall:
-            lookup = twitch_recall.candidates
-            if session_mode:
-                lookup = partial(viewer_recall_search.candidates,multiple=True)
-            begin = self.clock()
-            eligible = rag and twitch_recall.asks_for_memory(comment)
-            if session_mode and rag and viewer_recall_search.COMPARISON.search(comment) and (
-                    not ram_rows or viewer_recall_search.has_named_topics(comment)):
+        if (
+            self.rag
+            and not (self.use_viewer_recall or self.semantic_enabled or controller.memory_worker.live_extraction)
+            and not controller.memory_worker.wait_for(self.viewer, cancel=self.cancel)
+        ):
+            self.metrics['total_ms'] = round((controller.clock() - self.start) * 1000, 2)
+            controller.store.finish(self.turn_id, '', 'failed', self.metrics)
+            if not self.cancel.is_set():
+                self.emit(dict(kind='error', status='failed', code='MEMORY_WORKER_NOT_READY', metrics=self.metrics))
+            return False
+        self.metrics['memory_wait_ms'] = round((controller.clock() - memory_wait) * 1000, 2)
+        self.semantic_done = threading.Event()
+        self.semantic_result = {}
+        self.generation_decision = {}
+        if self.use_viewer_recall:
+            self.lookup = twitch_recall.candidates
+            if self.session_mode:
+                self.lookup = partial(viewer_recall_search.candidates, multiple=True)
+            begin = controller.clock()
+            self.eligible = self.rag and twitch_recall.asks_for_memory(self.comment)
+            if (
+                self.session_mode
+                and self.rag
+                and viewer_recall_search.COMPARISON.search(self.comment)
+                and (not self.ram_rows or viewer_recall_search.has_named_topics(self.comment))
+            ):
                 from ravora.gemini_memory import source_block_reason
+
                 # A comparison can refer to the two people in this very exchange.
                 # Explicit recall still requires its normal verified sources.
-                recent_pairs = session_window.validated(self.store,binding.get('key'),ram_rows)
-                immediate_subject = viewer_subject.clarification_for(comment,session_window.messages(recent_pairs,self.s.memory_turns))
-                eligible = eligible or ((not immediate_subject or viewer_recall_search.OLDER.search(comment))
-                                        and not twitch_recall.asks_memory_advice(comment)
-                                        and not viewer_dialogue.asks_ray_preference(comment) and not source_block_reason(comment))
-            if session_mode and ram_rows and viewer_recall_search.recent_reference(comment):
-                eligible = False
-            if public_recap:
-                eligible = False
-            if eligible and subject is not None:
+                recent_pairs = session_window.validated(controller.store, self.binding.get('key'), self.ram_rows)
+                immediate_subject = viewer_subject.clarification_for(
+                    self.comment, session_window.messages(recent_pairs, controller.s.memory_turns)
+                )
+                self.eligible = self.eligible or (
+                    (not immediate_subject or viewer_recall_search.OLDER.search(self.comment))
+                    and not twitch_recall.asks_memory_advice(self.comment)
+                    and not viewer_dialogue.asks_ray_preference(self.comment)
+                    and not source_block_reason(self.comment)
+                )
+            if self.session_mode and self.ram_rows and viewer_recall_search.recent_reference(self.comment):
+                self.eligible = False
+            if self.public_recap:
+                self.eligible = False
+            if self.eligible and self.subject is not None:
                 # An actual named, on-air reference is separate from the listener's personal memories.
-                scoped = prior(history_count) if not session_mode else session_window.messages(
-                    session_window.validated(self.store, binding.get('key'), ram_rows), history_count)
-                if resolve_grounding(scoped):
-                    eligible = False
-            candidates = lookup(self.store, viewer, comment, self.s, turn_id) if eligible else []
-            recall = metrics['twitch_recall'] = dict(mode=viewer_recall, candidate_count=len(candidates),
-                sqlite_ms=round((self.clock()-begin)*1000, 3) if eligible else 0, wait_ms=0,
-                outcome='pending' if candidates else 'empty' if eligible else 'skipped', prompt_items=0)
+                scoped = (
+                    self.prior(self.history_count)
+                    if not self.session_mode
+                    else session_window.messages(
+                        session_window.validated(controller.store, self.binding.get('key'), self.ram_rows),
+                        self.history_count,
+                    )
+                )
+                if self.resolve_grounding(scoped):
+                    self.eligible = False
+            self.candidates = (
+                self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                if self.eligible
+                else []
+            )
+            self.recall = self.metrics['twitch_recall'] = dict(
+                mode=self.viewer_recall,
+                candidate_count=len(self.candidates),
+                sqlite_ms=round((controller.clock() - begin) * 1000, 3) if self.eligible else 0,
+                wait_ms=0,
+                outcome='pending' if self.candidates else 'empty' if self.eligible else 'skipped',
+                prompt_items=0,
+            )
             memories = []
         else:
-            memories,_=self.store.conversation_memories(viewer,comment,self.s) if rag and not take else ([], 'dialogue_gate')
-            candidates=self.store.episode_candidates(viewer,comment,scope=self.s.mode,
-                limit=self.s.semantic_candidate_limit,max_chars=self.s.semantic_max_chars) if semantic_enabled else []
-        wait_for_selection = bool(candidates) and (viewer_recall == 'jev' if use_viewer_recall else self.s.semantic_memory_mode=='jev')
-        previous_message=self.store.semantic_previous_message(viewer,scope=self.s.mode,turn_id=turn_id) if candidates and not use_viewer_recall else ''
-        topic_evidence = None
-        taste = ()
-        lead_render = None
-        spec_render = None
-        generation_history=history
-        def prepare_context(key, *, repair=False):
-            nonlocal generation_history, ram_rows, topic_evidence, taste, ground
-            # Refresh before dispatch: a removed source cannot survive in the
-            # adapter's context from an earlier turn.
-            if use_viewer_recall:
-                notes, method = [], 'twitch_' + viewer_recall
-                selected = candidates[0]['memory_id'] if candidates and viewer_recall == 'sqlite' else (generation_decision.get('value') or {}).get('memory_id')
-                if session_mode:
-                    fresh = lookup(self.store,viewer,comment,self.s,turn_id) if candidates else []
-                    notes = list(candidates) if fresh==candidates else []
-                    if candidates:
-                        recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
-                elif selected:
-                    fresh = lookup(self.store, viewer, comment, self.s, turn_id)
-                    notes = [note for note in fresh if note['memory_id'] == selected and note in candidates]
-                    recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
-                recall['prompt_items'] = len(notes)
-            else:
-                notes,method=self.store.conversation_memories(viewer,comment,self.s,judgment=generation_decision.get('value')) if rag else ([], 'dialogue_gate')
-                notes = self.store.prior_viewer_notes(notes,viewer,self.s.mode,turn_id)
-            if rag and metrics['knowledge_rag'] != 'explicit_recall' and developer_speaker and isinstance(self.text,GeminiText):
-                notes+=self.store.developer_banter_memory(viewer,self.s)
-            if take:
-                notes = studio_take.within_take(self.store, take, notes, turn_id)
-                method = 'studio_take'
-            if isinstance(self.text,GeminiText):
-                self.text.set_retrieval_strategy(method,reaction=generation_decision.get('reaction'))
-            elif hasattr(self.text,'set_retrieval_strategy'):self.text.set_retrieval_strategy(method)
-            supported=hasattr(self.text,'set_memories')
-            if supported:self.text.set_memories(notes)
-            self.store.record_retrievals(turn_id,notes,context_prepared=supported,strategy=method,call_id=key)
-            if use_viewer_recall and candidates:
-                decision = generation_decision.get('value') if viewer_recall == 'jev' else {'memory_id':selected}
-                if session_mode:
-                    decision = {'memory_ids':[n['memory_id'] for n in notes]}
-                self.store.record_semantic_retrieval(turn_id,comment,candidates,decision,used=bool(notes and supported))
-            if semantic_enabled:
-                self.store.record_semantic_retrieval(turn_id,comment,candidates,generation_decision.get('value'),used=generation_decision.get('value') is not None)
-            context=self.store.recall_context(viewer,comment,scope=self.s.mode,developer_id=self.s.developer_id,
-                limit=self.s.context_max_items,max_chars=self.s.context_max_chars,turn_id=turn_id) if not take and not session_mode and rag and self.s.memory_enabled and self.s.context_enabled else []
-            pace_questions=self.s.language=='ja-JP' and not initiative
-            if session_mode:
-                began = time.perf_counter()
-                ram_rows = session_window.validated(self.store,binding.get('key'),read_window())
-                metrics['session_window'].update(sent_pairs=len(ram_rows), validate_ms=round((time.perf_counter()-began)*1000,3))
-            recent=prior(history_count)
-            if public_ground and public_ground.offer and not self.grounding_current(public_ground.offer):
-                raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
-            generation_decision['grounding_notes'] = notes
-            ground = None if use_viewer_recall and eligible else resolve_grounding(recent)
-            if (not ground and not initiative and (viewer_reply or live_host) and not notes and not candidates
-                    and not (use_viewer_recall and eligible)):
-                ground = conversation_grounding.current_evidence(comment, recent)
-            if ground:
-                metrics['conversation_grounding'] = ground.mode
-                if ground.offer:
-                    metrics['world_topic_resume'] = ground.offer.fact.entity
-                    metrics['world_topic_revision'] = ground.offer.revision
-            generation_decision['recent'] = recent
-            if pace_questions:
-                cadence_history=recent if self.s.memory_turns>=JAPANESE_QUESTION_WINDOW else prior(JAPANESE_QUESTION_WINDOW)
-                questions=[asked_listener_in_japanese(line) for role,line in cadence_history if role=='model']
-                generation_decision['japanese_turn']=japanese_question_direction(questions[-JAPANESE_QUESTION_WINDOW:], comment)
-            generation_history,context=speech_background(self.s,comment,bool(candidates) and not use_viewer_recall,generation_decision.get('value'),
-                recent,context,selected=notes)
-            own_detail = viewer_details_supplied(generation_history,context,notes)
-            if take:
-                generation_history = recent
-                metrics['studio_take'] = {'number':take[1], 'history_replies':sum(r == 'model' for r, _ in recent)}
-            elif followup is not None:
-                generation_history = self.store.followup_history(followup,self.s.mode)
-                context = []
-            elif not (viewer_reply and recent):
-                generation_history = generation_history + self.store.opening_history(self.character,character_epoch,self.s.mode)
-            context_supported=hasattr(self.text,'set_context')
-            if context_supported:self.text.set_context(context)
-            self.store.record_context_retrievals(turn_id,context,call_id=key,prepared=context_supported)
-            begin=time.monotonic()
-            background=self.store.relationship_context(viewer,scope=self.s.mode,turn_id=turn_id) if not take and not audience and self.s.memory_enabled and self.s.relationship_enabled else None
-            if background is not None:
-                background['viewer_details_supplied'] = own_detail
-            relationship_supported=hasattr(self.text,'set_relationship')
-            if relationship_supported:self.text.set_relationship(background)
-            metrics['relationship_lookup_ms']=round((time.monotonic()-begin)*1000,3)
-            metrics['relationship_context_chars']=len(relationship_text(background)) if background else 0
-            metrics['relationship_context_prepared']=bool(background and relationship_supported)
-            metrics['context_tiers']=[e['tier'] for e in context];metrics['context_items']=len(context)
-            metrics['memory_ids']=[m['memory_id'] for m in notes];metrics['memory_context_prepared']=supported
-            metrics['memory_strategy']=method
-            character_begin=time.monotonic()
-            memories=self.memory_worker.character_memories(viewer,route,comment) if self.character and not audience and not take else ()
-            if not current():raise ProviderError('TURN_CANCELLED')
-            if repair:
-                return  # Sources have been revalidated. Keep the plan and hook already claimed by this turn.
-            hook=claim_hook(self.store,self.s.mode,viewer,turn_id,comment,route.unspoken_hooks) if not take and route.dialogue_policy=='SHIFT_TO_HOOK' else ''
-            plan=self.character.plan(comment,memories,background,initiative=initiative,epoch=character_epoch,
-                                     host_speaking=live_host or developer_speaker,hook=hook) if self.character else None
-            if plan and viewer_reply:
-                pace_languages = tuple(lang for lang, voice in (voices or {}).items() if supports_pace(voice))
-                preference_topics = (viewer_dialogue.topics_in(comment)
-                                     if viewer_dialogue.asks_ray_preference(comment) else ())
-                plan = plan.for_viewer(pace_languages, preference_topics)
-            dialogue_mode = ''
-            disclosure, public_lines = '', ()
-            labels, exchange_count = (), 0
-            if session_mode and voices and plan is not None:
-                disclosure, public_lines = ray_self_disclosure.disclosure(comment, recent, self.s.language[:2])
-                dialogue_mode = 'self_disclosure' if disclosure else viewer_dialogue.kind(comment)
-                if not dialogue_mode and viewer_dialogue.asks_choice_reason(comment, recent):
-                    dialogue_mode = 'choice_reason'
-                if twitch_viewer and not claimed_role and not eligible:
-                    ask = viewer_subject.clarification_for(comment, recent)
-                    confirmation = viewer_subject.confirmation_answer(comment, recent) if not ask else None
-                    subject_lines = (viewer_subject.QUESTIONS[ask] if ask else
-                                     confirmation or viewer_subject.viewer_selection(comment,recent))
-                    if confirmation:
-                        if viewer_subject.self_confirmation(comment):
-                            subject = 'viewer'
-                        elif viewer_subject.ray_confirmation(comment):
-                            subject = 'ray'
-                        else:
-                            subject = 'other'
-                        generation_decision['confirmed_subject'] = subject
-                    if subject_lines:
-                        target = clear_reply_language(comment) or ('ja' if re.search(r'[ぁ-龯]',comment) else 'en')
-                        disclosure, dialogue_mode = '', ''
-                        public_lines = (subject_lines[target],)
-                        generation_decision['public_line'] = public_lines[0]
-                        generation_decision['public_language'] = target
-                if not public_lines:
-                    public_lines = viewer_dialogue.capability_choices(dialogue_mode, comment, recent, self.s.language[:2])
-                if dialogue_mode in ('day','shift','story','joke','wish','recap') and ram_rows and self.s.memory_turns:
-                    topic_evidence = viewer_dialogue.session_topics(self.store, binding, turn_id)
-                    labels, exchange_count = topic_evidence
-            if typed_host and plan and self.s.language.startswith('ja'):
-                from ravora import host_text
-                anchor = host_text.anchored_history(comment, recent)
-                line = host_text.character_answer(comment, recent)
-                if line:
-                    generation_decision['public_line'] = host_text.first_sentence(line) if host_text.single_sentence(comment) else line
-                if anchor:
-                    generation_history = anchor
-                    generation_decision['host_anchor'] = anchor
-                generation_decision['host_direction'] = host_text.direction(comment, anchor)
-                metrics['host_answer'] = dict(authored=bool(line), anchor_pairs=len(anchor)//2)
-            if (plan and self.s.memory_enabled and viewer.startswith(('twitch:','youtube:')) and not disclosure
-                    and not (session_mode and eligible)):
-                taste = spoken_taste.recall(self.store,self.s.mode,comment,recent)
-            if isinstance(self.text,GeminiText):
-                self.text.grounded_choices = (public_lines or viewer_dialogue.grounded_choices(
-                    dialogue_mode, comment, recent, labels, self.s.language[:2])
-                    if session_mode and voices and plan is not None else ())
-                if public_lines and not eligible:
-                    # Both sources above accept whole authored questions. An entirely
-                    # Japanese question such as たとえば？ also identifies its language.
-                    language = clear_reply_language(comment)
-                    if not language and re.fullmatch(r'[ぁ-ゖァ-ヺ一-龯々ー、。？！?! 　]+', comment) and re.search(r'[ぁ-ゖ]', comment):
-                        language = 'ja'
-                    if language == self.s.language[:2]:
-                        generation_decision['public_line'] = random.choice(public_lines)
-            if dialogue_mode:
-                instruction = disclosure or viewer_dialogue.direction(dialogue_mode, labels, exchange_count, viewer_dialogue.topics_in(comment), self.s.language[:2])
-                if dialogue_mode == 'wish' and len(recent) >= 2 and viewer_dialogue.kind(recent[-2][1]) == 'wish':
-                    instruction = 'Continue the concrete wish in your immediately previous answer; give one specific first step.'
-                plan = viewer_dialogue.apply_plan(plan, dialogue_mode, instruction)
-                metrics['viewer_dialogue'] = dict(mode=dialogue_mode, topics=labels)
-            if taste:
-                if isinstance(self.text,GeminiText):
-                    self.text.grounded_choices = ()
-                plan = replace(plan,delivery=(plan.delivery+' '+spoken_taste.direction(taste,comment)).strip(),has_spoken_taste=True)
-            if (plan and session_mode and voices and not eligible and not disclosure
-                    and spoken_taste.choice_with_reason(comment)):
-                generation_decision['choice_lead'] = True
-                if isinstance(self.text,GeminiText):
-                    self.text.grounded_choices = ()
-                plan = replace(plan, delivery=(plan.delivery + ' Lead with the selected option and one short reason '
-                               'in a single short sentence. End that sentence before any optional aside or question.').strip())
-            if (taste and plan and session_mode and voices and self.program_pcm and not initiative
-                    and isinstance(self.text,GeminiText) and self.s.language.startswith('ja')
-                    and getattr(voices['ja'],'local',False) and (voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal'
-                         or getattr(voices['ja'], 'studio_02', False))):
-                lead = spoken_taste.predictable_lead(comment,taste)
-                if lead:
-                    generation_decision['known_lead'] = lead
-                    ask_back = not any(asked_listener_in_japanese(line) for role,line in recent[-4:] if role=='model')
-                    self.text.grounded_choices = spoken_taste.known_reply_options(comment,lead,ask_back)
-                    plan = replace(plan,delivery=plan.delivery + ' Start with this exact spoken text: ' + lead)
-            if hasattr(self.text,'set_character_plan'):self.text.set_character_plan(plan)
-            generation_decision['character_plan']=plan
-            self.memory_worker.character_referenced(memories)
-            metrics['character_prepare_ms']=round((time.monotonic()-character_begin)*1000,3)
-        models={'gemini':self.s.gemini_model,'jev':self.s.jev_model,'tts':getattr(self.speech,'voice',self.s.voice)} if self.s.mode=='cloud' else {'gemini':'english-fixture','jev':'fixture-reaction','tts':'flite-slt'}
-        publish('request_prepared',comment_characters=len(comment),history_turns=len(history)//2,memory_items=len(memories),mode=self.s.mode)
-        if self.s.mode=='cloud' and not self.s.api_enabled:
-            for provider,operation in ([('gemini','generate')] if initiative else [('gemini','generate'),('jev','reaction')]):
-                key=self.store.prepare_call(turn_id,provider,operation,{'comment_characters':len(comment),'history_turns':len(history)//2},model=models[provider],mode=self.s.mode)
-                if provider=='gemini':prepare_context(key)
-                self.store.call_state(key,'held',code='API_DISABLED')
-            metrics['total_ms']=round((self.clock()-start)*1000,2)
-            self.store.finish(turn_id,'','held',metrics)
-            if not cancel.is_set():emit({'kind':'held','status':'held','code':'API_DISABLED','metrics':metrics})
-            return metrics
+            memories, _ = (
+                controller.store.conversation_memories(self.viewer, self.comment, controller.s)
+                if self.rag and not self.take
+                else ([], 'dialogue_gate')
+            )
+            self.candidates = (
+                controller.store.episode_candidates(
+                    self.viewer,
+                    self.comment,
+                    scope=controller.s.mode,
+                    limit=controller.s.semantic_candidate_limit,
+                    max_chars=controller.s.semantic_max_chars,
+                )
+                if self.semantic_enabled
+                else []
+            )
+        self.wait_for_selection = bool(self.candidates) and (
+            self.viewer_recall == 'jev' if self.use_viewer_recall else controller.s.semantic_memory_mode == 'jev'
+        )
+        self.previous_message = (
+            controller.store.semantic_previous_message(self.viewer, scope=controller.s.mode, turn_id=self.turn_id)
+            if self.candidates and not self.use_viewer_recall
+            else ''
+        )
+        self.topic_evidence = None
+        self.taste = ()
+        self.lead_render = None
+        self.spec_render = None
+        self.generation_history = self.history
+        self.calls = TurnProviders(controller, self.turn_id, self.metrics, self.current, self.publish)
+        self.publish(
+            'request_prepared',
+            comment_characters=len(self.comment),
+            history_turns=len(self.history) // 2,
+            memory_items=len(memories),
+            mode=controller.s.mode,
+        )
+        return True
 
-        def prepared(provider,operation,summary,*,voice=None):
-            adapter = speech if voice is None else voice
-            local = provider == 'tts' and getattr(adapter, 'local', False)
-            model = getattr(adapter, 'voice', models['tts']) if provider == 'tts' else models[provider]
-            key=self.store.prepare_call(turn_id,provider,operation,summary,model=model,mode='local' if local else self.s.mode)
-            publish('call_prepared',call_id=key,provider=provider,operation=operation)
-            return key
-        def dispatch(key,provider,*,repair=False,voice=None):
-            adapter = speech if voice is None else voice
-            if not current():self.store.call_state(key,'cancelled_before_send');return False
-            if provider=='gemini':
-                if typed_host:
-                    metrics.setdefault('host_timing', {})['context_start'] = time.time()
-                prepare_context(key,repair=repair)
-                if typed_host:
-                    metrics['host_timing']['context_end'] = time.time()
-                if not repair and 'public_line' in generation_decision:
-                    self.store.call_state(key, 'held', code='AUTHORED_PUBLIC_REPLY')
-                    publish('call_held',call_id=key,provider=provider,code='AUTHORED_PUBLIC_REPLY')
-                    return True
-            local = provider == 'tts' and getattr(adapter, 'local', False)
-            remote = self.s.mode == 'cloud' and not local
-            if provider=='gemini' and remote and self.s.monthly_reply_llm_usd:
-                return True  # GeminiText supplies the assembled payload size immediately before send.
-            if provider=='jev' and remote and self.store.scheduled_budget:
-                self.store.dispatch_scheduled_reaction(key)
-            else:
-                self.store.call_state(key,'dispatched' if remote or local else 'simulated',attempted=remote or local)
-            if remote:
-                with metrics_lock:metrics['provider_requests']+=1
-            publish('call_dispatched' if remote or local else 'call_simulated',call_id=key,provider=provider)
+    def hold_disabled(self):
+        controller = self.controller
+        for provider, operation in (
+            [('gemini', 'generate')] if self.initiative else [('gemini', 'generate'), ('jev', 'reaction')]
+        ):
+            key = controller.store.prepare_call(
+                self.turn_id,
+                provider,
+                operation,
+                {'comment_characters': len(self.comment), 'history_turns': len(self.history) // 2},
+                model=self.calls.models[provider],
+                mode=controller.s.mode,
+            )
+            if provider == 'gemini':
+                self.prepare_context(key)
+            controller.store.call_state(key, 'held', code='API_DISABLED')
+        self.metrics['total_ms'] = round((controller.clock() - self.start) * 1000, 2)
+        controller.store.finish(self.turn_id, '', 'held', self.metrics)
+        if not self.cancel.is_set():
+            self.emit({'kind': 'held', 'status': 'held', 'code': 'API_DISABLED', 'metrics': self.metrics})
+        return self.metrics
+
+    def prepare_context(self, key, *, repair=False):
+        controller = self.controller
+
+        # Refresh before dispatch: a removed source cannot survive in the
+        # adapter's context from an earlier turn.
+        if self.use_viewer_recall:
+            notes, method = [], 'twitch_' + self.viewer_recall
+            selected = (
+                self.candidates[0]['memory_id']
+                if self.candidates and self.viewer_recall == 'sqlite'
+                else (self.generation_decision.get('value') or {}).get('memory_id')
+            )
+            if self.session_mode:
+                fresh = (
+                    self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                    if self.candidates
+                    else []
+                )
+                notes = list(self.candidates) if fresh == self.candidates else []
+                if self.candidates:
+                    self.recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
+            elif selected:
+                fresh = self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                notes = [note for note in fresh if note['memory_id'] == selected and note in self.candidates]
+                self.recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
+            self.recall['prompt_items'] = len(notes)
+        else:
+            notes, method = (
+                controller.store.conversation_memories(
+                    self.viewer, self.comment, controller.s, judgment=self.generation_decision.get('value')
+                )
+                if self.rag
+                else ([], 'dialogue_gate')
+            )
+            notes = controller.store.prior_viewer_notes(notes, self.viewer, controller.s.mode, self.turn_id)
+        if (
+            self.rag
+            and self.metrics['knowledge_rag'] != 'explicit_recall'
+            and self.developer_speaker
+            and isinstance(controller.text, GeminiText)
+        ):
+            notes += controller.store.developer_banter_memory(self.viewer, controller.s)
+        if self.take:
+            notes = studio_take.within_take(controller.store, self.take, notes, self.turn_id)
+            method = 'studio_take'
+        if isinstance(controller.text, GeminiText):
+            controller.text.set_retrieval_strategy(method, reaction=self.generation_decision.get('reaction'))
+        elif hasattr(controller.text, 'set_retrieval_strategy'):
+            controller.text.set_retrieval_strategy(method)
+        supported = hasattr(controller.text, 'set_memories')
+        if supported:
+            controller.text.set_memories(notes)
+        controller.store.record_retrievals(
+            self.turn_id, notes, context_prepared=supported, strategy=method, call_id=key
+        )
+        if self.use_viewer_recall and self.candidates:
+            decision = self.generation_decision.get('value') if self.viewer_recall == 'jev' else {'memory_id': selected}
+            if self.session_mode:
+                decision = {'memory_ids': [n['memory_id'] for n in notes]}
+            controller.store.record_semantic_retrieval(
+                self.turn_id, self.comment, self.candidates, decision, used=bool(notes and supported)
+            )
+        if self.semantic_enabled:
+            controller.store.record_semantic_retrieval(
+                self.turn_id,
+                self.comment,
+                self.candidates,
+                self.generation_decision.get('value'),
+                used=self.generation_decision.get('value') is not None,
+            )
+        context = (
+            controller.store.recall_context(
+                self.viewer,
+                self.comment,
+                scope=controller.s.mode,
+                developer_id=controller.s.developer_id,
+                limit=controller.s.context_max_items,
+                max_chars=controller.s.context_max_chars,
+                turn_id=self.turn_id,
+            )
+            if not self.take
+            and not self.session_mode
+            and self.rag
+            and controller.s.memory_enabled
+            and controller.s.context_enabled
+            else []
+        )
+        pace_questions = controller.s.language == 'ja-JP' and not self.initiative
+        if self.session_mode:
+            began = time.perf_counter()
+            self.ram_rows = session_window.validated(controller.store, self.binding.get('key'), self.read_window())
+            self.metrics['session_window'].update(
+                sent_pairs=len(self.ram_rows), validate_ms=round((time.perf_counter() - began) * 1000, 3)
+            )
+        recent = self.prior(self.history_count)
+        if (
+            self.public_ground
+            and self.public_ground.offer
+            and not controller.grounding_current(self.public_ground.offer)
+        ):
+            raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
+        self.generation_decision['grounding_notes'] = notes
+        self.ground = None if self.use_viewer_recall and self.eligible else self.resolve_grounding(recent)
+        if (
+            not self.ground
+            and not self.initiative
+            and (self.viewer_reply or self.live_host)
+            and not notes
+            and not self.candidates
+            and not (self.use_viewer_recall and self.eligible)
+        ):
+            self.ground = conversation_grounding.current_evidence(self.comment, recent)
+        if self.ground:
+            self.metrics['conversation_grounding'] = self.ground.mode
+            if self.ground.offer:
+                self.metrics['world_topic_resume'] = self.ground.offer.fact.entity
+                self.metrics['world_topic_revision'] = self.ground.offer.revision
+        self.generation_decision['recent'] = recent
+        if pace_questions:
+            cadence_history = (
+                recent
+                if controller.s.memory_turns >= JAPANESE_QUESTION_WINDOW
+                else self.prior(JAPANESE_QUESTION_WINDOW)
+            )
+            questions = [asked_listener_in_japanese(line) for role, line in cadence_history if role == 'model']
+            self.generation_decision['japanese_turn'] = japanese_question_direction(
+                questions[-JAPANESE_QUESTION_WINDOW:], self.comment
+            )
+        self.generation_history, context = speech_background(
+            controller.s,
+            self.comment,
+            bool(self.candidates) and not self.use_viewer_recall,
+            self.generation_decision.get('value'),
+            recent,
+            context,
+            selected=notes,
+        )
+        own_detail = viewer_details_supplied(self.generation_history, context, notes)
+        if self.take:
+            self.generation_history = recent
+            self.metrics['studio_take'] = {
+                'number': self.take[1],
+                'history_replies': sum(r == 'model' for r, _ in recent),
+            }
+        elif self.followup is not None:
+            self.generation_history = controller.store.followup_history(self.followup, controller.s.mode)
+            context = []
+        elif not (self.viewer_reply and recent):
+            self.generation_history = self.generation_history + controller.store.opening_history(
+                controller.character, self.character_epoch, controller.s.mode
+            )
+        context_supported = hasattr(controller.text, 'set_context')
+        if context_supported:
+            controller.text.set_context(context)
+        controller.store.record_context_retrievals(self.turn_id, context, call_id=key, prepared=context_supported)
+        begin = time.monotonic()
+        background = (
+            controller.store.relationship_context(self.viewer, scope=controller.s.mode, turn_id=self.turn_id)
+            if not self.take and not self.audience and controller.s.memory_enabled and controller.s.relationship_enabled
+            else None
+        )
+        if background is not None:
+            background['viewer_details_supplied'] = own_detail
+        relationship_supported = hasattr(controller.text, 'set_relationship')
+        if relationship_supported:
+            controller.text.set_relationship(background)
+        self.metrics['relationship_lookup_ms'] = round((time.monotonic() - begin) * 1000, 3)
+        self.metrics['relationship_context_chars'] = len(relationship_text(background)) if background else 0
+        self.metrics['relationship_context_prepared'] = bool(background and relationship_supported)
+        self.metrics['context_tiers'] = [e['tier'] for e in context]
+        self.metrics['context_items'] = len(context)
+        self.metrics['memory_ids'] = [m['memory_id'] for m in notes]
+        self.metrics['memory_context_prepared'] = supported
+        self.metrics['memory_strategy'] = method
+        character_begin = time.monotonic()
+        memories = (
+            controller.memory_worker.character_memories(self.viewer, self.route, self.comment)
+            if controller.character and not self.audience and not self.take
+            else ()
+        )
+        if not self.current():
+            raise ProviderError('TURN_CANCELLED')
+        if repair:
+            return  # Sources have been revalidated. Keep the plan and hook already claimed by this turn.
+        self.prepare_character(recent, memories, background)
+        self.metrics['character_prepare_ms'] = round((time.monotonic() - character_begin) * 1000, 3)
+
+    def prepare_character(self, recent, memories, background):
+        controller = self.controller
+        hook = (
+            claim_hook(
+                controller.store, controller.s.mode, self.viewer, self.turn_id, self.comment, self.route.unspoken_hooks
+            )
+            if not self.take and self.route.dialogue_policy == 'SHIFT_TO_HOOK'
+            else ''
+        )
+        plan = (
+            controller.character.plan(
+                self.comment,
+                memories,
+                background,
+                initiative=self.initiative,
+                epoch=self.character_epoch,
+                host_speaking=self.live_host or self.developer_speaker,
+                hook=hook,
+            )
+            if controller.character
+            else None
+        )
+        if plan and self.viewer_reply:
+            pace_languages = tuple(lang for lang, voice in (self.voices or {}).items() if supports_pace(voice))
+            preference_topics = (
+                viewer_dialogue.topics_in(self.comment) if viewer_dialogue.asks_ray_preference(self.comment) else ()
+            )
+            plan = plan.for_viewer(pace_languages, preference_topics)
+        dialogue_mode = ''
+        disclosure, public_lines = '', ()
+        labels, exchange_count = (), 0
+        if self.session_mode and self.voices and plan is not None:
+            disclosure, public_lines = ray_self_disclosure.disclosure(self.comment, recent, controller.s.language[:2])
+            dialogue_mode = 'self_disclosure' if disclosure else viewer_dialogue.kind(self.comment)
+            if not dialogue_mode and viewer_dialogue.asks_choice_reason(self.comment, recent):
+                dialogue_mode = 'choice_reason'
+            if self.twitch_viewer and not self.claimed_role and not self.eligible:
+                ask = viewer_subject.clarification_for(self.comment, recent)
+                confirmation = viewer_subject.confirmation_answer(self.comment, recent) if not ask else None
+                subject_lines = (
+                    viewer_subject.QUESTIONS[ask]
+                    if ask
+                    else confirmation or viewer_subject.viewer_selection(self.comment, recent)
+                )
+                if confirmation:
+                    if viewer_subject.self_confirmation(self.comment):
+                        subject = 'viewer'
+                    elif viewer_subject.ray_confirmation(self.comment):
+                        subject = 'ray'
+                    else:
+                        subject = 'other'
+                    self.generation_decision['confirmed_subject'] = subject
+                if subject_lines:
+                    target = self.reply_language() or (
+                        'ja' if re.search(r'[ぁ-龯]', self.comment) else 'en'
+                    )
+                    disclosure, dialogue_mode = '', ''
+                    public_lines = (subject_lines[target],)
+                    self.generation_decision['public_line'] = public_lines[0]
+                    self.generation_decision['public_language'] = target
+            if not public_lines:
+                public_lines = viewer_dialogue.capability_choices(
+                    dialogue_mode, self.comment, recent, controller.s.language[:2]
+                )
+            if (
+                dialogue_mode in ('day', 'shift', 'story', 'joke', 'wish', 'recap')
+                and self.ram_rows
+                and controller.s.memory_turns
+            ):
+                self.topic_evidence = viewer_dialogue.session_topics(controller.store, self.binding, self.turn_id)
+                labels, exchange_count = self.topic_evidence
+        if self.typed_host and plan and controller.s.language.startswith('ja'):
+            from ravora import host_text
+
+            anchor = host_text.anchored_history(self.comment, recent)
+            line = host_text.character_answer(self.comment, recent)
+            if line:
+                self.generation_decision['public_line'] = (
+                    host_text.first_sentence(line) if host_text.single_sentence(self.comment) else line
+                )
+            if anchor:
+                self.generation_history = anchor
+                self.generation_decision['host_anchor'] = anchor
+            self.generation_decision['host_direction'] = host_text.direction(self.comment, anchor)
+            self.metrics['host_answer'] = dict(authored=bool(line), anchor_pairs=len(anchor) // 2)
+        if (
+            plan
+            and controller.s.memory_enabled
+            and self.viewer.startswith(('twitch:', 'youtube:'))
+            and not disclosure
+            and not (self.session_mode and self.eligible)
+        ):
+            self.taste = spoken_taste.recall(controller.store, controller.s.mode, self.comment, recent)
+        if isinstance(controller.text, GeminiText):
+            controller.text.grounded_choices = (
+                public_lines
+                or viewer_dialogue.grounded_choices(
+                    dialogue_mode, self.comment, recent, labels, controller.s.language[:2]
+                )
+                if self.session_mode and self.voices and plan is not None
+                else ()
+            )
+            if public_lines and not self.eligible:
+                # Both sources above accept whole authored questions. An entirely
+                # Japanese question such as たとえば？ also identifies its language.
+                language = self.reply_language()
+                if (
+                    not language
+                    and re.fullmatch(r'[ぁ-ゖァ-ヺ一-龯々ー、。？！?! 　]+', self.comment)
+                    and re.search(r'[ぁ-ゖ]', self.comment)
+                ):
+                    language = 'ja'
+                if language == controller.s.language[:2]:
+                    self.generation_decision['public_line'] = random.choice(public_lines)
+        if dialogue_mode:
+            instruction = disclosure or viewer_dialogue.direction(
+                dialogue_mode,
+                labels,
+                exchange_count,
+                viewer_dialogue.topics_in(self.comment),
+                controller.s.language[:2],
+            )
+            if dialogue_mode == 'wish' and len(recent) >= 2 and viewer_dialogue.kind(recent[-2][1]) == 'wish':
+                instruction = (
+                    'Continue the concrete wish in your immediately previous answer; give one specific first step.'
+                )
+            plan = viewer_dialogue.apply_plan(plan, dialogue_mode, instruction)
+            self.metrics['viewer_dialogue'] = dict(mode=dialogue_mode, topics=labels)
+        if self.taste:
+            if isinstance(controller.text, GeminiText):
+                controller.text.grounded_choices = ()
+            plan = replace(
+                plan,
+                delivery=(plan.delivery + ' ' + spoken_taste.direction(self.taste, self.comment)).strip(),
+                has_spoken_taste=True,
+            )
+        if (
+            plan
+            and self.session_mode
+            and self.voices
+            and not self.eligible
+            and not disclosure
+            and spoken_taste.choice_with_reason(self.comment)
+        ):
+            self.generation_decision['choice_lead'] = True
+            if isinstance(controller.text, GeminiText):
+                controller.text.grounded_choices = ()
+            plan = replace(
+                plan,
+                delivery=(
+                    plan.delivery + ' Lead with the selected option and one short reason '
+                    'in a single short sentence. End that sentence before any optional aside or question.'
+                ).strip(),
+            )
+        if (
+            self.taste
+            and plan
+            and self.session_mode
+            and self.voices
+            and controller.program_pcm
+            and not self.initiative
+            and isinstance(controller.text, GeminiText)
+            and controller.s.language.startswith('ja')
+            and getattr(self.voices['ja'], 'local', False)
+            and (
+                self.voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal' or getattr(self.voices['ja'], 'studio_02', False)
+            )
+        ):
+            lead = spoken_taste.predictable_lead(self.comment, self.taste)
+            if lead:
+                self.generation_decision['known_lead'] = lead
+                ask_back = not any(asked_listener_in_japanese(line) for role, line in recent[-4:] if role == 'model')
+                controller.text.grounded_choices = spoken_taste.known_reply_options(self.comment, lead, ask_back)
+                plan = replace(plan, delivery=plan.delivery + ' Start with this exact spoken text: ' + lead)
+        if hasattr(controller.text, 'set_character_plan'):
+            controller.text.set_character_plan(plan)
+        self.generation_decision['character_plan'] = plan
+        controller.memory_worker.character_referenced(memories)
+
+    def dispatch_reply(self, key, *, repair=False):
+        controller = self.controller
+        if not self.current():
+            controller.store.call_state(key, 'cancelled_before_send')
+            return False
+        if self.typed_host:
+            self.metrics.setdefault('host_timing', {})['context_start'] = time.time()
+        self.prepare_context(key, repair=repair)
+        if self.typed_host:
+            self.metrics['host_timing']['context_end'] = time.time()
+        if not repair and 'public_line' in self.generation_decision:
+            controller.store.call_state(key, 'held', code='AUTHORED_PUBLIC_REPLY')
+            self.publish('call_held', call_id=key, provider='gemini', code='AUTHORED_PUBLIC_REPLY')
             return True
-        def received(key,provider):
-            self.store.call_state(key,'response_received');publish('call_response_received',call_id=key,provider=provider)
-        def accepted(key,provider):
-            state='accepted' if current() else 'discarded_after_cancel'
-            self.store.call_state(key,state);publish('call_'+state,call_id=key,provider=provider)
-        def failed(key,provider,exc,*,voice=None):
-            code=str(exc) if isinstance(exc,ProviderError) else 'PROVIDER_STAGE_FAILED'
-            uncertain='CONNECTION_FAILED' in code or 'DEADLINE' in code or 'STREAM_INTERRUPTED' in code
-            state='outcome_unknown' if uncertain else 'failed'
-            adapter={'gemini':self.text,'jev':self.reaction,'tts':voice if voice is not None else speech}[provider]
-            self.store.call_usage(key,getattr(adapter,'usage',{}))
-            self.store.call_state(key,state,code=code);publish('call_failed',call_id=key,provider=provider,code=code,state=state)
-            return code
+        return self.calls.dispatch(key, 'gemini')
 
-        extension = getattr(self, 'extension_turn', None) if self.s.api_enabled and voices and not claimed_role and not desk else None
-        if twitch_viewer:
+    def start_workers(self):
+        controller = self.controller
+        self.extension = (
+            getattr(controller, 'extension_turn', None)
+            if controller.s.api_enabled and self.voices and not self.claimed_role and not self.desk
+            else None
+        )
+        if self.twitch_viewer:
             from ravora.twitch_banter import mode_for
-            viewer_tone = mode_for(comment)
-            metrics['twitch_delivery_mode'] = viewer_tone
-            if viewer_tone in ('stop','plain','care','name'):
-                extension = None
-        original_pieces = []
 
-        def inquiry_call(offer, purpose, generate, *, valid=None):
-            if valid is None:
-                valid = lambda: self.grounding_current(offer)
-            if not current() or not valid():
-                return False
-            job = prepared('gemini','generate',{'purpose':purpose})
-            sent = False
-            def book(size, limit):
-                nonlocal sent
-                if not current() or not valid():
-                    raise ProviderError('TURN_CANCELLED')
-                if self.s.mode=='cloud' and self.s.monthly_reply_llm_usd:
-                    self.store.dispatch_budgeted_reply(job,size,limit,1,self.s.monthly_reply_llm_usd)
-                else:
-                    self.store.call_state(job,'dispatched' if self.s.mode=='cloud' else 'simulated',attempted=self.s.mode=='cloud')
-                if self.s.mode=='cloud':
-                    with metrics_lock:
-                        metrics['provider_requests']+=1
-                sent = True
-            try:
-                value, usage = generate(book)
-                self.store.call_usage(job,usage)
-                received(job,'gemini')
-                accepted(job,'gemini')
-                return value if current() and valid() else None
-            except Exception as exc:
-                # No generated text may be aired on an inconclusive review.
-                code = str(exc) if isinstance(exc,ProviderError) else 'TOPIC_REVIEW_UNAVAILABLE'
-                if sent:
-                    state = 'failed' if code.startswith('PROVIDER_HTTP_') else 'outcome_unknown'
-                else:
-                    state = 'cancelled_before_send' if code=='TURN_CANCELLED' else 'held'
-                self.store.call_state(job,state,code=code)
-                return False
+            self.viewer_tone = mode_for(self.comment)
+            self.metrics['twitch_delivery_mode'] = self.viewer_tone
+            if self.viewer_tone in ('stop', 'plain', 'care', 'name'):
+                self.extension = None
+        self.original_pieces = []
+        generate = ReplyGeneration(self).generate
+        for function in (generate,) if self.initiative else (generate, self.react):
+            thread = threading.Thread(target=function, daemon=True)
+            if self.live_host and function is generate:
+                self.metrics['host_timing']['generate_start'] = time.time()
+            thread.start()
+            self.aux.append(thread)
 
-        def finish_with_extension():
-            from . import reply_extension
-            if not extension or producer_error or not original_pieces or not current() or (ground and ground.bounded(comment)):
+    def react(self):
+        controller = self.controller
+        key = None
+        try:
+            key = self.calls.prepared('jev', 'reaction', {'comment_characters': len(self.comment)})
+            if not self.calls.dispatch(key, 'jev'):
                 return
-            original = ' '.join(original_pieces)
-            if viewer_subject.asked_subject(original) or generation_decision.get('pace_only'):
+            dialogue = {'dialogue': True} if isinstance(controller.reaction, JevReaction) and self.live_host else {}
+            if self.wait_for_selection and self.use_viewer_recall and isinstance(controller.reaction, JevReaction):
+                fresh = self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                offered = [item for item in self.candidates if item in fresh]
+                value = controller.reaction.classify(self.comment, viewer_memories=offered, **dialogue)
+            elif self.session_mode and self.eligible and isinstance(controller.reaction, JevReaction):
+                # Fetch a wider independently scoped pool, ensuring both proposed reports are visible.
+                fresh = (
+                    self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                    if self.candidates
+                    else []
+                )
+                active = [n for n in self.candidates if n in fresh]
+                pool = twitch_recall.candidates(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
+                offered = (active + [n for n in pool if n not in active])[: controller.s.semantic_candidate_limit]
+                proposed = tuple(n['memory_id'] for n in active if n in offered)
+                value = controller.reaction.classify(
+                    self.comment, viewer_memories=offered, proposed_memory_ids=proposed, **dialogue
+                )
+                if not offered:
+                    value['semantic'] = {'reference': 'none', 'memory_id': None}
+            elif self.wait_for_selection and isinstance(controller.reaction, JevReaction):
+                current_candidates = controller.store.revalidate_episode_candidates(
+                    self.viewer, self.comment, controller.s, self.candidates
+                )
+                value = controller.reaction.classify(
+                    self.comment, candidates=current_candidates, previous_message=self.previous_message, **dialogue
+                )
+            else:
+                value = controller.reaction.classify(self.comment, **dialogue)
+            self.calls.received(key, 'jev')
+            if not isinstance(value, dict) or value.get('reaction') not in (
+                ('joy', 'surprise', 'neutral', 'thinking', 'concerned') if dialogue else ('joy', 'surprise', 'neutral')
+            ):
+                raise ProviderError('INVALID_REACTION')
+            if self.current():
+                if controller.character:
+                    controller.character.react(self.character_epoch, value['reaction'])
+                semantic = value.pop('semantic', None)
+                if semantic is not None:
+                    self.semantic_result.update(
+                        value=semantic, reaction=value.get('reaction'), ready_at=time.monotonic()
+                    )
+                    self.semantic_done.set()
+                    controller.store.record_semantic_retrieval(
+                        self.turn_id, self.comment, self.candidates, semantic, call_id=key
+                    )
+                controller.store.record_reaction(self.turn_id, value)
+                self.metrics['reaction_ms'] = round((controller.clock() - self.start) * 1000, 2)
+                self.publish('reaction', **value)
+            controller.store.call_usage(key, getattr(controller.reaction, 'usage', {}))
+            self.calls.accepted(key, 'jev')
+        except Exception as exc:
+            if key:
+                try:
+                    self.calls.failed(key, 'jev', exc)
+                except Exception:
+                    pass
+            self.publish('reaction_unavailable', reaction='neutral')
+        finally:
+            self.semantic_done.set()
+
+    def finish_with_extension(self):
+        controller = self.controller
+        from . import reply_extension
+
+        if (
+            not self.extension
+            or self.producer_error
+            or not self.original_pieces
+            or not self.current()
+            or (self.ground and self.ground.bounded(self.comment))
+        ):
+            return
+        original = ' '.join(self.original_pieces)
+        if viewer_subject.asked_subject(original) or self.generation_decision.get('pace_only'):
+            return
+        subject = self.generation_decision.get('confirmed_subject')
+        language = self.metrics.get('tts_route', {}).get('language', self.fallback)
+        report = self.metrics['extension'] = {
+            'original': original,
+            'base_chunks': len(self.original_pieces),
+            'decision': None,
+            'outcome': 'waiting_for_audio',
+        }
+        self.extension.base_count = len(self.original_pieces)
+        # The confirmation is already queued. Start the optional text while
+        # its TTS renders. The media floor still admits only on-time audio.
+        while not subject and self.current() and not self.extension.audible.wait(0.05):
+            if self.extension.skip_reason():
+                report['outcome'] = 'new_input'
                 return
-            subject = generation_decision.get('confirmed_subject')
-            language = metrics.get('tts_route', {}).get('language', fallback)
-            report = metrics['extension'] = {'original':original, 'base_chunks':len(original_pieces),
-                                             'decision':None, 'outcome':'waiting_for_audio'}
-            extension.base_count = len(original_pieces)
-            # The confirmation is already queued. Start the optional text while
-            # its TTS renders. The media floor still admits only on-time audio.
-            while not subject and current() and not extension.audible.wait(.05):
-                if extension.skip_reason():
-                    report['outcome'] = 'new_input'
-                    return
-            if not current() or extension.skip_reason():
-                report['outcome'] = 'cancelled'
-                return
-            recent = generation_decision.get('recent', history)[-2 if subject else -6:]
-            if (ram_rows and session_window.validated(self.store,binding['key'],ram_rows)!=ram_rows
-                    or self.reply_playable and not self.reply_playable()
-                    or sensitive(comment) or sensitive(original)):
+        if not self.current() or self.extension.skip_reason():
+            report['outcome'] = 'cancelled'
+            return
+        recent = self.generation_decision.get('recent', self.history)[-2 if subject else -6 :]
+        if (
+            self.ram_rows
+            and session_window.validated(controller.store, self.binding['key'], self.ram_rows) != self.ram_rows
+            or controller.reply_playable
+            and not controller.reply_playable()
+            or sensitive(self.comment)
+            or sensitive(original)
+        ):
+            report['outcome'] = 'source_unavailable'
+            return
+        ctx = dict(
+            language=language,
+            viewer_comment=self.comment,
+            original=original,
+            history=[(role, line) for role, line in recent if not sensitive(line)],
+        )
+        if self.ground:
+            if not self.grounding_current():
                 report['outcome'] = 'source_unavailable'
                 return
-            ctx = dict(language=language, viewer_comment=comment, original=original,
-                       history=[(role,line) for role,line in recent if not sensitive(line)])
-            if ground:
-                if not grounding_current():
-                    report['outcome'] = 'source_unavailable'
-                    return
-                ctx['conversation_evidence'] = ground.data()
-            if viewer_reply:
-                ctx['viewer_reply'] = True
-            if 'voice_delivery' in metrics:
-                ctx['voice_delivery'] = dict(metrics['voice_delivery'])
-            if subject:
-                if len(ctx['history']) != 2:
-                    report['outcome'] = 'source_unavailable'
-                    return
-                ctx['resolved_subject'] = subject
-            purpose = 'subject_confirmation_extension' if subject else 'public_reply_extension'
-            key = prepared('gemini','generate',{'purpose':purpose,'base_chunks':len(original_pieces)})
-            sent = False
-            def book(size, limit):
-                nonlocal sent
-                if not current() or extension.skip_reason():
-                    raise ProviderError('TURN_CANCELLED')
-                if self.s.monthly_reply_llm_usd:
-                    self.store.dispatch_budgeted_reply(key,size,limit,1,self.s.monthly_reply_llm_usd)
-                else:
-                    self.store.call_state(key,'dispatched',attempted=True)
-                sent = True
-                report['dispatch_after_onset_ms'] = (round((time.monotonic()-extension.at)*1000,2)
-                                                     if extension.at is not None else None)
-                with metrics_lock:
-                    metrics['provider_requests'] += 1
-            try:
-                chunks = reply_extension.review(self.text,self.store,key,self.s,ctx,book,
-                                                twitch_viewer=twitch_viewer)
-                # Record the verdict even if the media deadline closed the turn
-                # before the HTTP response. It may never reserve or revive audio.
-                with self.store.connect() as db:
-                    db.execute("UPDATE provider_calls SET summary=json_set(summary,'$.editor_decision',?) WHERE id=?",
-                               ('null' if chunks is None else 'json',key))
-                self.store.call_state(key,'accepted')
-                report['decision'] = 'null' if chunks is None else 'json'
-                if chunks is None:
-                    report['outcome'] = 'complete'
-                    return
-                report['proposed'] = chunks
-                if not current() or extension.skip_reason() or self.reply_playable and not self.reply_playable():
-                    report['outcome'] = 'source_changed'
-                    return
-                if (subject or (ground and ram_rows)) and session_window.validated(self.store,binding['key'],ram_rows) != ram_rows:
-                    report['outcome'] = 'source_changed'
-                    return
-                room = self.s.max_chunks - len(original_pieces)
-                lines = reply_extension.validated(chunks,original,language,self.s.max_reply_chars-len(original),
-                                                  min(1, room) if subject else room, confirmation=bool(subject))
-                if ground:
-                    lines = [line for line in lines if ground.check(line.speech, language, comment) == line.speech]
-                    if not grounding_current():
-                        lines = []
-                if subject:
-                    lines = [line for line in lines
-                             if not viewer_subject.asked_subject(line.speech)
-                             and len(SentenceBuffer(limit=len(line.speech)).feed(line.speech,final=True)) == 1]
-                if twitch_viewer:
-                    from ravora.twitch_banter import echoed_heckle_reply
-                    lines = [line for line in lines if echoed_heckle_reply(comment, line.speech, language) == line.speech]
-                if cooldown:
-                    lines = [replace(line, speech=studio_take.without_address(line.speech, operator_name)) for line in lines]
-                if twitch_viewer and twitch_viewer_role.unsafe_speech(
-                        ' '.join(line.speech for line in lines), claimed=False):
-                    lines = []
-                    metrics['twitch_viewer_role_guard'] = 'dropped_extension'
-                report['outcome'] = 'reserved' if lines else 'validation_hold'
-                for line in lines:
-                    publish('character_action',**line.action())
-                    put(line)
-            except Exception as exc:
-                code = str(exc) if isinstance(exc,(ProviderError, CharacterError)) else type(exc).__name__
-                self.store.call_state(key,'outcome_unknown' if sent and ('CONNECTION' in code or 'TIMEOUT' in code) else 'failed' if sent else 'held',code=code)
-                report.update(outcome='error',code=code)
+            ctx['conversation_evidence'] = self.ground.data()
+        if self.viewer_reply:
+            ctx['viewer_reply'] = True
+        if 'voice_delivery' in self.metrics:
+            ctx['voice_delivery'] = dict(self.metrics['voice_delivery'])
+        if subject:
+            if len(ctx['history']) != 2:
+                report['outcome'] = 'source_unavailable'
+                return
+            ctx['resolved_subject'] = subject
+        purpose = 'subject_confirmation_extension' if subject else 'public_reply_extension'
+        key = self.calls.prepared('gemini', 'generate', {'purpose': purpose, 'base_chunks': len(self.original_pieces)})
+        sent = False
 
-        def generate():
-            nonlocal speech, lead_render, spec_render
-            if live_host:
-                metrics['host_timing']['generate_enter'] = time.time()
-            buffer=SentenceBuffer(self.s.sentence_chars);characters=0;key=None;got_response=False
-
-            def select_fixed(action, target, *, verify_memory=False):
-                nonlocal speech
-                text, recorded_voice = fixed_reply(action, target, speech)
-                output = PublicOutput(text)
-                if verify_memory:
-                    checked = checked_memory_output(output, target)
-                    if checked is not output:
-                        return checked
-                speech = recorded_voice
-                metrics['speech_language_guard'].update(outcome=action, recorded=isinstance(speech, RecordedReply))
-                return output
-
-            try:
-                if desk:
-                    def ask(prompt, data, schema):
-                        review = data.get('action') == 'tier_review'
-                        tokens = 1200 if desk.cue.kind == 'tier' else 512
-                        return inquiry_call(None, 'desk_' + data['action'],
-                            lambda book: self.text.inquiry_request(prompt, data, schema, tokens, .25 if review else .65, book, compact=True),
-                            valid=lambda: self.reply_playable is None or self.reply_playable())
-
-                    cloud = self.s.mode == 'cloud' and self.s.api_enabled and self.s.monthly_reply_llm_usd
-                    metrics['desk'] = {}
-                    for output in desk.outputs(ask if cloud else None, metrics['desk'], max_chunks=self.s.max_chunks):
-                        if initiative:
-                            metrics['initiative_lines_selected'] = desk.chunks
-                        if not current():
-                            return
-                        if metrics['first_sentence_ms'] is None:
-                            metrics['first_text_ms'] = metrics['first_sentence_ms'] = round((self.clock()-start)*1000,2)
-                        publish('character_action', **output.action())
-                        put(output)
-                    return
-                if series:
-                    metrics['conversation_series'] = dict(preparation=series.preparation, parent=series.parent,
-                        depth=series.depth, question=series.question, next_question=series.next_question,
-                        listener_card=series.listener_card, observations=series.observations, stance=series.stance,
-                        source=series.offer.fact.citation if series.offer else None)
-                    if getattr(series,'article_url',''):
-                        metrics['conversation_series']['article'] = series.article_citation
-                    metrics['initiative_lines_selected'] = len(series.lines)
-                    for line in series.lines:
-                        if not current():return
-                        output = PublicOutput(line)
-                        publish('character_action',**output.action())
-                        put(output)
-                    return
-                if public_recap:
-                    # Repeat only a completed public utterance from this program's playout ledger.
-                    metrics['conversation_grounding'] = 'previous_topic'
-                    metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000,2)
-                    sentence = PublicOutput(public_recap)
-                    publish('character_action',**sentence.action())
-                    put(sentence)
-                    return
-                if voices and explicit_unsupported_request(comment):
-                    if not current():return
-                    speech = voices[fallback]
-                    metrics['tts_route'] = {'input_language':'und', 'confidence':None, 'threshold':threshold,
-                                            'fallback_language':fallback, 'language':fallback, 'voice':speech.voice,
-                                            'decision':'explicit_unsupported_request'}
-                    metrics['speech_language_guard'] = {'language':fallback,'action':'available'}
-                    sentence = select_fixed('available', fallback)
-                    metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000,2)
-                    publish('character_action',**sentence.action())
-                    put(sentence)
-                    return
-                if wait_for_selection:
-                    wait_started=time.monotonic();deadline_at=wait_started+self.s.semantic_wait_ms/1000
-                    semantic_done.wait(self.s.semantic_wait_ms/1000)
-                    if semantic_result.get('ready_at',float('inf'))<=deadline_at:
-                        generation_decision.update(value=semantic_result['value'],reaction=semantic_result['reaction'])
-                    metrics['semantic_wait_ms']=round((time.monotonic()-wait_started)*1000,3)
-                    if use_viewer_recall:
-                        recall['wait_ms'] = metrics['semantic_wait_ms']
-                        value = generation_decision.get('value') or {}
-                        if value.get('reference') == 'unavailable' or (not value and semantic_done.is_set() and not semantic_result):
-                            recall['outcome'] = 'unavailable'
-                        else:
-                            recall['outcome'] = 'abstained' if value else 'deadline'
-
-                key=prepared('gemini','generate',{'comment_characters':len(comment),'history_turns':len(history)//2})
-                if not dispatch(key,'gemini'):return
-                speaker={'developer_speaker':developer_speaker} if isinstance(self.text,GeminiText) else {}
-                if ground and isinstance(self.text, GeminiText):
-                    speaker['grounding'] = ground
-                if twitch_viewer and isinstance(self.text, GeminiText):
-                    speaker['unverified_twitch_viewer'] = True
-                cue = getattr(self, 'on_air_cue', None)
-                if (cue and isinstance(self.text, GeminiText) and (twitch_viewer or live_host)
-                        and not take and not (use_viewer_recall and eligible) and time.monotonic() < cue.until
-                        and not (ground and (ground.offer or ground.mode == 'previous_topic'))):
-                    speaker['on_air_cue'] = cue
-                    metrics['on_air_context'] = {'lines': len(cue.lines), 'moves': len(cue.moves),
-                                                 'action': cue.action}
-                if isinstance(self.text,GeminiText) and 'japanese_turn' in generation_decision:
-                    speaker['japanese_turn']=generation_decision['japanese_turn']
-                if isinstance(followup,CharacterOpening) and followup.board_question and isinstance(self.text,GeminiText):
-                    speaker['what_if_topic'] = followup.board_question
-                if brief and isinstance(self.text,GeminiText):
-                    speaker['brief_opening'] = True
-                    if isinstance(followup,CharacterOpening):
-                        if offer := getattr(followup, 'offer', None):
-                            speaker['world_offer'] = offer
-                        if followup.monologue_style:
-                            speaker['monologue_style'] = followup.monologue_style
-                        if followup.recent_openings:
-                            speaker['recent_openings'] = followup.recent_openings
-                    if getattr(followup,'greeting',False):
-                        speaker['greet_room'] = True
-                if isinstance(self.text,GeminiText) and live_host:
-                    speaker['live_host']=True
-                    if cooldown:
-                        speaker['omit_host_address'] = True
-                if typed_host:
-                    speaker['short_host'] = True
-                    self.text.prompt += (
-                        '\nFor a Japanese reply to the co-host, sentence one is your answer in 6–12 characters '
-                        'including its final punctuation. For a longer English reply, open with a short, '
-                        'standalone sentence or clause ending in punctuation. For a yes/no question, immediately state your position. '
-                        'The host submitted text; you received no audio for this message. '
-                        'Do not echo the question. ' + generation_decision.get('host_direction', '')
-                    )
-                if self.s.mode=='cloud' and self.s.monthly_reply_llm_usd:
-                    if not isinstance(self.text,GeminiText):raise ProviderError('REPLY_LLM_BUDGET_MODEL_NOT_PRICED')
-                    def before_send(size,output,attempts):
-                        if not current():raise ProviderError('TURN_CANCELLED')
-                        if typed_host:
-                            metrics['host_timing']['budget_start'] = time.time()
-                        self.store.dispatch_budgeted_reply(key,size,output,attempts,self.s.monthly_reply_llm_usd)
-                        if typed_host:
-                            metrics['host_timing']['budget_end'] = time.time()
-                        with metrics_lock:metrics['provider_requests']+=1
-                        publish('call_dispatched',call_id=key,provider='gemini')
-                    speaker['before_send']=before_send
-                if voices:
-                    speaker['language_route'] = (fallback, threshold)
-                    pinned_language = clear_reply_language(comment)
-                    if pinned_language:
-                        speaker['reply_language'] = pinned_language
-                    if ('Kokoro' in voices['en'].voice and
-                            re.search(r'\b(?:tts|voice|engine|qwen[\d.]*|kokoro)\b|音声(?:合成|モデル)', comment, re.I)):
-                        speaker['english_voice_fact'] = True
-                plan=generation_decision.get('character_plan')
-                decoder=PublicDecoder(structured=bool(getattr(self.text.stream,'ray_public_output',False)),buffer=buffer,plan=plan,limit=self.s.max_reply_chars,language_routing=bool(voices), expand_wire=getattr(self.text,'expand_studio_output',None)) if self.character else None
-                pending = None
-                call_timing = None
-                def enqueue(sentence):
-                    nonlocal pending, speech
-                    if call_timing is not None and isinstance(sentence, PublicOutput) and decoder.structured:
-                        call_timing.setdefault('validated_speech_ms', round((self.clock() - start) * 1000, 3))
-                    if speaker.get('world_offer'):
-                        from ravora.topic_inquiry import breath_groups, from_fact
-                        offer = speaker['world_offer']
-                        if not self.grounding_current(offer) or not isinstance(sentence, PublicOutput):
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_UNAVAILABLE'
-                            return
-                        focus = sentence.speech
-                        inquiry = from_fact(offer.fact)
-                        if focus not in inquiry.questions():
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_ABSTAINED'
-                            return
-                        lang = self.s.language[:2]
-                        capacity = min(6, self.s.max_chunks)
-                        metrics['world_topic_choice'] = focus
-                        account = inquiry_call(offer, 'topic_composition', lambda book:
-                            self.text.write_inquiry(offer,focus,lang,capacity,book))
-                        if not account:
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_NO_ACCOUNT'
-                            return
-                        parts = [p for role in ('noticed','checked','perspective') for p in account[role]]
-                        parts = breath_groups(parts,lang,self.s.max_chunks)
-                        if not parts:
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
-                            return
-                        wording = ('' if lang=='ja' else ' ').join(parts)
-                        if len(wording)>self.s.max_reply_chars:
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
-                            return
-                        metrics['world_topic_review'] = bool(inquiry_call(offer,'topic_thought_check',lambda book:
-                            self.text.review_topic_thought(offer,wording,lang,book,focus=focus)))
-                        if not metrics['world_topic_review']:
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_THOUGHT_UNVERIFIED'
-                            return
-                        metrics['world_topic_inquiry'] = dict(focus=focus,source=offer.fact.citation,
-                                                              observation=inquiry.inspect(focus),parts=parts,
-                                                              checked=account['checked'],perspective=account['perspective'])
-                        metrics['world_topic_reflection'] = wording
-                        sentence = replace(sentence, speech=wording)
-                    if (brief and ground and isinstance(sentence,PublicOutput)
-                            and ground.repeats_board(sentence.speech)):
-                        metrics['initiative_hold'] = 'BOARD_OPENING_DUPLICATE'
-                        return
-                    if session_mode and eligible and recall.get('clarified'):
-                        return
-                    if metrics['first_sentence_ms'] is None:
-                        metrics['first_sentence_ms']=round((self.clock()-start)*1000,2)
-                    if not isinstance(sentence,PublicOutput):
-                        line = checked_memory_output(sentence, fallback)
-                        if line is not None:
-                            put(role_safe_text(line, fallback))
-                        return
-                    metrics.setdefault('public_output_ready_ms',round((self.clock()-start)*1000,2))
-                    if voices:
-                        detected, confidence = decoder.language_result
-                        use_model = detected in voices and confidence >= threshold
-                        language = pinned_language or (detected if use_model else fallback)
-                        speech = voices[language]
-                        if typed_host and language == 'ja' and hasattr(speech, 'viewer_reply'):
-                            speech = copy(speech)
-                            speech.viewer_reply = True
-                        metrics['tts_route'] = {'input_language': detected, 'confidence': confidence,
-                                                'threshold': threshold, 'fallback_language': fallback,
-                                                'language': language, 'voice': speech.voice,
-                                                'decision': 'local_clear' if pinned_language else ('model' if use_model else 'fallback')}
-                    target = language if voices else fallback
-                    if not (voices and decoder.unsupported_language_requested):
-                        sentence = checked_memory_output(sentence, target)
-                        if sentence is None:
-                            return
-                    if twitch_viewer and not claimed_role:
-                        from ravora.twitch_banter import echoed_heckle_reply
-                        wording = echoed_heckle_reply(comment, sentence.speech, target)
-                        if wording != sentence.speech:
-                            if re.search(r'(?:^|[。！？!?]\s*)それ[、,\s]*もう', sentence.speech):
-                                metrics['twitch_template_removed'] = True
-                            else:
-                                metrics['twitch_heckle_echo_replaced'] = True
-                            sentence = replace(sentence, speech=wording)
-                    if voices or (initiative and getattr(speech, 'local', False)):
-                        if voices and decoder.unsupported_language_requested:
-                            pending = ('available', target)
-                            return
-                        if voices:
-                            sentence = normalize_name(sentence, target)
-                        if not readable(sentence.speech, target):
-                            if speaker.get('world_offer'):
-                                metrics['initiative_hold'] = 'WORLD_TOPIC_LANGUAGE'
-                                return
-                            pending = ('repair', target)
-                            return
-                    requested_pace = content_pace or decoder.requested_pace
-                    if voices and requested_pace and not viewer_subject.asked_subject(sentence.speech):
-                        sentence = apply_pace(sentence, requested_pace, target)
-                        if not requested_pace.endswith('_and_answer'):
-                            emit_speech(sentence)
-                            return
-                    if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
-                        emit_speech(sentence)
-                        return
-                    if (voices and decoder.structured and not initiative and not (ground and ground.bounded(comment)) and not (session_mode and eligible)
-                            and (not twitch_viewer or viewer_tone == 'chat')
-                            and viewer.startswith(('twitch:','youtube:')) and not isinstance(speech,RecordedReply)):
-                        question = viewer_dialogue.reciprocal_question(comment,sentence.speech,target,generation_decision['recent'])
-                        if question:
-                            joiner = (' ' if target=='en' else '') if sentence.speech.endswith(tuple('.!?。！？')) else ('。' if target=='ja' else '. ')
-                            wording = sentence.speech+joiner+question
-                            if len(wording)<=self.s.max_reply_chars:
-                                sentence = PublicOutput(wording,sentence.expression,sentence.motion)
-                                metrics['reciprocal_question_added'] = True
-                    if typed_host and target == 'ja':
-                        from ravora import host_text
-                        if host_text.single_sentence(comment):
-                            sentence = PublicOutput(host_text.first_sentence(sentence.speech), sentence.expression, sentence.motion)
-                    emit_speech(sentence)
-
-                def apply_pace(sentence, request, language):
-                    nonlocal speech
-                    if not request or not current() or isinstance(speech, RecordedReply):
-                        return sentence
-                    pace = request.removesuffix('_and_answer')
-                    supported = supports_pace(speech, pace)
-                    if supported:
-                        speech = voice_at_pace(speech, pace)
-                    metrics['voice_delivery'] = dict(requested=pace, supported=supported, applied=False, voice=speech.voice)
-                    if not request.endswith('_and_answer'):
-                        generation_decision['pace_only'] = True
-                        if supported:
-                            wording = 'この速さはどうかな？' if language == 'ja' else 'How does this pace sound?'
-                        else:
-                            wording = '速さは今のままだよ。短く話すね。' if language == 'ja' else "My speed is fixed. I can keep it short."
-                        return replace(sentence, speech=wording)
-                    if not supported:
-                        limitation = '速さは今のままだよ。' if language == 'ja' else 'My speed is fixed. '
-                        if len(limitation + sentence.speech) <= self.s.max_reply_chars:
-                            return replace(sentence, speech=limitation + sentence.speech)
-                    return sentence
-
-                def normalize_name(sentence, target):
-                    text = normalize_voice_name(sentence.speech, target)
-                    if text == sentence.speech:
-                        return sentence
-                    metrics['tts_name_normalized'] = True
-                    return PublicOutput(text, sentence.expression, sentence.motion)
-
-                def checked_memory_output(sentence, language):
-                    nonlocal speech
-                    if ground:
-                        if not grounding_current():
-                            raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
-                        original = sentence.speech if isinstance(sentence, PublicOutput) else sentence
-                        wording = ground.check(original, language, comment)
-                        if wording != original:
-                            metrics['conversation_grounding_repaired'] = True
-                            sentence = replace(sentence, speech=wording) if isinstance(sentence, PublicOutput) else wording
-                    if 'host_anchor' in generation_decision:
-                        from ravora import host_text
-                        if host_text.anchored_history(comment, prior(history_count)) != generation_decision['host_anchor']:
-                            raise ProviderError('HOST_CONTEXT_SOURCE_REVOKED')
-                    if taste and spoken_taste.recall(self.store,self.s.mode,comment,generation_decision['recent']) != taste:
-                        raise ProviderError('CHARACTER_MEMORY_SOURCE_REVOKED')
-                    if session_mode and ram_rows:
-                        live_rows = read_window()
-                        if not all(r in live_rows for r in ram_rows) or session_window.validated(self.store,binding['key'],ram_rows)!=ram_rows:
-                            raise ProviderError('VIEWER_MEMORY_SOURCE_REVOKED')
-                    if topic_evidence is not None and viewer_dialogue.session_topics(self.store, binding, turn_id) != topic_evidence:
-                        raise ProviderError('VIEWER_MEMORY_SOURCE_REVOKED')
-                    if session_mode and eligible:
-                        began = time.monotonic()
-                        answered = semantic_done.wait(.020)
-                        recall['verify_wait_ms'] = round((time.monotonic()-began)*1000,3)
-                        decision = semantic_result.get('value') or {}
-                        ids = [n['memory_id'] for n in candidates]
-                        if len(ids)>1:
-                            confirmed = decision.get('reference')=='combined' and decision.get('memory_ids')==ids
-                        elif ids:
-                            confirmed = decision.get('memory_id')==ids[0]
-                        else:
-                            confirmed = decision.get('reference')=='none'
-                        if not answered or decision.get('reference') in (None, 'unavailable') or metrics.get('memory_ids') != ids:
-                            raise ProviderError('VIEWER_MEMORY_REPLY_HELD')
-                        fresh = lookup(self.store,viewer,comment,self.s,turn_id) if ids else []
-                        if not all(n in fresh for n in candidates):
-                            raise ProviderError('VIEWER_MEMORY_SOURCE_REVOKED')
-                        if recall.get('clarified'):
-                            return None
-                        if not confirmed or (not ids and not ram_rows):
-                            reference = decision.get('reference')
-                            reason = {'none': 'no_supporting_report', 'uncertain': 'low_confidence'}.get(reference, 'different_evidence')
-                            kind = viewer_recall_search.clarification_kind(comment)
-                            line, speech = fixed_reply(kind, language, speech)
-                            recall.update(clarified=True, clarification_reason=reason,
-                                          clarification_kind=kind, recorded=isinstance(speech, RecordedReply))
-                            return PublicOutput(line) if isinstance(sentence, PublicOutput) else line
-                    if taste and isinstance(sentence,PublicOutput):
-                        name = spoken_taste.name_only(comment,taste,language)
-                        wording = name or spoken_taste.reason_reply(comment,sentence.speech)
-                        if wording != sentence.speech:
-                            return PublicOutput(wording,sentence.expression,sentence.motion)
-                    return sentence
-
-                def emit_speech(sentence):
-                    nonlocal characters, reversal_tail
-                    language = metrics.get('tts_route', {}).get('language', fallback)
-                    if live_host and language == 'ja' and not take and not characters and not isinstance(speech, RecordedReply):
-                        answer = host_greeting_reply(comment, sentence.speech)
-                        if answer != sentence.speech:
-                            metrics['host_greeting_echo_removed'] = True
-                            sentence = replace(sentence, speech=answer)
-                    direction = getattr(self.text, 'cohost_direction', None) if live_host else None
-                    if direction:
-                        if direction.affect and 'host_acoustics_quality' not in metrics:
-                            # Persist only lightweight acoustic status/quality in normal turn metrics;
-                            # temporary features/estimates stay within the turn.
-                            metrics['host_acoustics_quality'] = direction.affect.get('quality', 'ready')
-                        if metrics.get('cohost_guard'):
-                            return
-                        verdict = getattr(self.text, 'cohost_verdict', None)
-                        if not characters and verdict:
-                            direction = self.text.cohost_owner.resolve(direction, verdict)
-                            self.text.cohost_direction = direction
-                        if direction.reaction in ('stop','resume') and direction.variant in 'DEF':
-                            if characters:
-                                return
-                            first = re.split(r'(?<=[。！？.!?])', sentence.speech.strip(), maxsplit=1)[0]
-                            sentence = PublicOutput(first)
-                        if direction.quarantine:
-                            metrics['cohost_bit'] = True
-                        if guard := direction.guard(sentence.speech, language):
-                            self.text.cohost_guarded = True
-                            metrics['cohost_bit'] = True
-                            metrics['cohost_guard'] = True
-                            if characters:
-                                return
-                            sentence = PublicOutput(guard)
-                    safe = role_safe_text(sentence.speech, language)
-                    if safe != sentence.speech:
-                        sentence = PublicOutput(safe)
-                    if cooldown:
-                        sentence = replace(sentence, speech=studio_take.without_address(sentence.speech, operator_name))
-                    if twitch_viewer and viewer_subject.asked_subject(sentence.speech):
-                        metrics['subject_clarification'] = True
-                    if contact_details(sentence.speech):
-                        raise ProviderError('PUBLIC_SPEECH_REJECTED')
-                    characters+=len(sentence.speech)
-                    if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
-                    pieces = [sentence.speech]
-                    reversal = (live_host and not original_pieces and getattr(self.text, 'reversal_turn', None) == turn_id
-                                and getattr(speech, 'ray_v2', False) and sentence.expression != 'concerned')
-                    cohost_lead = direction and direction.variant in 'DEF'
-                    if ((typed_host or cohost_lead or reversal or viewer.startswith('twitch:')) and self.program_pcm and self.s.max_chunks >= 2
-                            and not isinstance(speech, RecordedReply)
-                            and metrics.get('tts_route', {}).get('language') == 'ja'):
-                        # The producer has validated the full reply. The consumer numbers and
-                        # publishes each sentence while the previous one plays.
-                        if cohost_lead and voice_turn:
-                            parts = japanese_reply_parts(sentence.speech, spoken_host=True)
-                        else:
-                            parts = japanese_reply_parts(sentence.speech)
-                        if generation_decision.get('choice_lead'):
-                            parts = spoken_taste.choice_reply_parts(sentence.speech, parts)
-                        short_answer = (getattr(self, 'series_interruption', False) and len(parts) == 2
-                                        and re.search(r'[。！？][」』）]?$', parts[0]))
-                        if reversal:
-                            from ravora import studio_operator
-                            reversal_tail = studio_operator.reversal_tail(parts)
-                        if reversal_tail or typed_host or cohost_lead or (not live_host and (
-                                short_answer or not hasattr(speech, 'can_release_lead') or speech.can_release_lead(parts))):
-                            pieces = parts
-                    if initiative and self.program_pcm and decoder.structured:
-                        # The complete structured response has passed validation. Each media
-                        # segment can now finish independently, including a streaming prefix.
-                        pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
-                        pieces = pieces[:self.s.max_chunks]
-                    if brief:
-                        # Mini-talk mode: up to N short, sentence-interruptible segments.
-                        # Long comma-chained clauses are split at natural punctuation so Kanon/Kokoro
-                        # segments reliably stay under the per-segment interruptibility budget.
-                        max_segs = max(1, int(getattr(self, 'initiative_max_sentences', 3)))
-                        selected = int(metrics.get('initiative_lines_selected', 0))
-                        if selected >= max_segs:
-                            return
-                        if account := metrics.get('world_topic_inquiry'):
-                            pieces = account['parts']
-                            if ''.join(''.join(pieces).split()) != ''.join(sentence.speech.split()):
-                                metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
-                                return
-                            metrics['initiative_lines_selected'] = len(pieces)
-                            metrics['initiative_line_selected'] = True
-                            for part in pieces:
-                                original_pieces.append(part)
-                                publish('character_action',**sentence.action())
-                                put(PublicOutput(part,sentence.expression,sentence.motion))
-                            return
-                        raw_pieces = SentenceBuffer(limit=len(sentence.speech)).feed(sentence.speech, final=True)
-                        pieces = []
-                        for line in raw_pieces:
-                            if len(pieces) + selected >= max_segs:
-                                break
-                            japanese = self.s.language.startswith('ja') or bool(re.search(r'[ぁ-ヿ一-鿿]', line))
-                            if (len(line) > 55 if japanese else len(line.split()) > 22 or len(line) > 150):
-                                if not pieces and selected == 0:
-                                    metrics['initiative_hold'] = 'INITIATIVE_TEXT_TOO_LONG'
-                                    return
-                                break
-                            sub = [line]
-                            if japanese and len(line) > 26:
-                                m = re.search(r'[、…]', line[8:-6])
-                                if m:
-                                    cut = 8 + m.end()
-                                    sub = [line[:cut].strip(), line[cut:].strip()]
-                            elif not japanese and len(line.split()) > 12:
-                                m = re.search(r'(?:,\s+|\s+[—–]\s+|;\s+)', line[16:-12])
-                                if m:
-                                    cut = 16 + m.end()
-                                    sub = [line[:cut].strip(), line[cut:].strip()]
-                            for part in sub:
-                                if part and len(pieces) + selected < max_segs:
-                                    pieces.append(part)
-                        if not pieces:
-                            return
-                        if speaker.get('world_offer') and ''.join(''.join(pieces).split()) != ''.join(sentence.speech.split()):
-                            metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
-                            return
-                        metrics['initiative_lines_selected'] = selected + len(pieces)
-                        metrics['initiative_line_selected'] = True
-                    for piece in pieces:
-                        original_pieces.append(piece)
-                        publish('character_action',**sentence.action())
-                        put(PublicOutput(piece,sentence.expression,sentence.motion))
-                if 'public_line' in generation_decision:
-                    if not current():
-                        return
-                    # Any validation failure below belongs to this local turn; Gemini stayed held.
-                    key = None
-                    language = generation_decision.get('public_language', self.s.language[:2])
-                    speech = voices[language]
-                    line = generation_decision['public_line']
-                    output = PublicOutput.validate(dict(speech=line,expression=plan.expression,motion=plan.motion),
-                                                   limit=self.s.max_reply_chars)
-                    checked = checked_memory_output(output, language)
-                    if typed_host and checked is not None and checked.speech == line:
-                        from ravora import host_text
-                        speech = host_text.recorded(speech, line)
-                        metrics['host_recorded'] = isinstance(speech, RecordedReply)
-                    if checked is not None and current():
-                        metrics['tts_route'] = dict(input_language=language,confidence=None,threshold=threshold,
-                                                    fallback_language=fallback,language=language,voice=speech.voice,
-                                                    decision='authored_public_reply')
-                        metrics['first_sentence_ms'] = metrics['public_output_ready_ms'] = round((self.clock()-start)*1000, 2)
-                        if generation_decision.get('confirmed_subject'):
-                            metrics['subject_confirmation'] = {'acknowledgment': checked.speech}
-                        emit_speech(checked)
-                    return
-                lead = generation_decision.get('known_lead')
-                if lead and (contact_details(lead) or twitch_viewer and twitch_viewer_role.unsafe_speech(lead, claimed=claimed_role)):
-                    lead = None
-                if lead and current():
-                    from concurrent.futures import Future
-                    from tempfile import TemporaryDirectory
-                    lead_voice = voices['ja']
-                    result = Future()
-                    lead_render = (lead, lead_voice, result)
-                    book_send = speaker.get('before_send')
-                    def synthesize_lead():
-                        job = None
-                        try:
-                            job = prepared('tts','synthesize',{'characters':len(lead),'chunk':0,'purpose':'candidate_lead'},voice=lead_voice)
-                            if not dispatch(job,'tts',voice=lead_voice):
-                                raise ProviderError('TURN_CANCELLED')
-                            with TemporaryDirectory(dir=self.output) as directory:
-                                path = Path(directory)/'lead.wav'
-                                pcm = []
-                                timing = lead_voice.create(lead, path, on_pcm=pcm.append)
-                                if len(pcm)!=1 or not pcm[0] or not 0<timing['duration']<=12:
-                                    raise ProviderError('INVALID_TTS_RESULT')
-                                wav = path.read_bytes()
-                            received(job,'tts')
-                            accepted(job,'tts')
-                            result.set_result((job,timing,wav,pcm[0]))
-                        except Exception as exc:
-                            try:
-                                if job and current():failed(job,'tts',exc,voice=lead_voice)
-                            finally:
-                                result.set_exception(exc)
-                    def prepare_voice(size,output,attempts):
-                        if book_send:book_send(size,output,attempts)
-                        if not current():raise ProviderError('TURN_CANCELLED')
-                        thread=threading.Thread(target=synthesize_lead,daemon=True)
-                        aux.append(thread)
-                        thread.start()
-                    speaker['before_send']=prepare_voice
-                def stream_reply(purpose, **extra):
-                    nonlocal call_timing
-                    if isinstance(getattr(self.text, 'http', None), GeminiStreamConnection):
-                        call_timing = {'call_id': key, 'purpose': purpose}
-                        metrics.setdefault('gemini_timing', []).append(call_timing)
-
-                        def mark(field):
-                            call_timing[field] = round((self.clock() - start) * 1000, 3)
-                        extra['on_timing'] = mark
-                    return self.text.stream(comment, generation_history, **speaker, **extra)
-
-                raw_stream = []
-                spec_started = False
-                spec_re_meta = re.compile(r'"intent"\s*:\s*"([a-z_]+)".*?"tone"\s*:\s*"([a-z_]+)".*?"s"\s*:\s*"((?:[^"\\]|\\.)*)', re.S)
-
-                def maybe_speculate_lead():
-                    nonlocal spec_started, spec_render
-                    if spec_started or not self.allow_speculative_lead or not (live_host and voice_turn and voices and 'ja' in voices):
-                        return
-                    ja_voice = voices['ja']
-                    direction = getattr(self.text, 'cohost_direction', None)
-                    if not (direction and direction.variant in 'DEF' and getattr(ja_voice, 'ray_v2', False)):
-                        return
-                    joined = ''.join(raw_stream)
-                    m = spec_re_meta.search(joined)
-                    if not m:
-                        return
-                    s_intent, s_tone, s_raw = m.group(1), m.group(2), m.group(3)
-                    # Unescape partial JSON string up to the latest safe character.
-                    try:
-                        s_text = json.loads('"' + s_raw.rstrip('\\') + '"')
-                    except ValueError:
-                        return
-                    # Look for a complete first sentence (or clean spoken_host clause).
-                    first_part = None
-                    sent_m = re.search(r'[。！？]+[」』”]*', s_text)
-                    if sent_m and 3 <= sent_m.end() <= 28:
-                        first_part = s_text[:sent_m.end()].strip()
-                    elif len(s_text) >= 16:
-                        parts = japanese_reply_parts(s_text, spoken_host=True)
-                        if len(parts) >= 2 and 4 <= len(parts[0]) <= 24:
-                            first_part = parts[0].strip()
-                    if not first_part:
-                        return
-                    spec_started = True
-                    from ravora.cohost import ABUSE, ACKNOWLEDGE, PERSONAL, PRIVATE_FIELDS
-                    if (s_intent not in PRIVATE_FIELDS['intent'] or s_tone not in PRIVATE_FIELDS['tone'] or contact_details(first_part)
-                            or ABUSE.search(first_part) or PERSONAL.search(first_part)):
-                        return
-                    from ravora.ray_acting import choose as choose_acting, reply_deadline
-                    pred_dir = replace(direction, tone=s_tone)
-                    if s_intent == 'stop' or direction.reaction == 'stop':
-                        if not ACKNOWLEDGE.fullmatch(first_part):
-                            return
-                        pred_dir = replace(pred_dir, move='straight', reaction='stop', blocked=True)
-                    elif s_intent == 'care':
-                        pred_dir = replace(pred_dir, move='straight', reaction='serious')
-                    pred_acting = choose_acting(pred_dir)
-                    pred_close = (direction.variant == 'F' and (
-                        pred_acting == 'aside' or (pred_dir.bit and pred_acting == 'proud')))
-                    spec_voice = copy(ja_voice)
-                    spec_voice.acting = pred_acting
-                    spec_voice.close_up = pred_close
-                    spec_voice.quick_onset = True
-                    spec_voice.pause_deadline = reply_deadline(
-                        time.monotonic() - (self.clock() - start), getattr(self.text, 'cohost_speech_end', None))
-                    from concurrent.futures import Future
-                    from tempfile import TemporaryDirectory
-                    fut = Future()
-                    spec_render = (first_part, pred_acting, pred_close, fut)
-
-                    def synth_spec():
-                        try:
-                            with TemporaryDirectory(dir=self.output) as directory:
-                                target_p = Path(directory) / 'spec.wav'
-                                stamp = spec_voice.create(first_part, target_p)
-                                wav_bytes = target_p.read_bytes()
-                            fut.set_result((stamp, wav_bytes))
-                        except Exception as exc:
-                            fut.set_exception(exc)
-
-                    t = threading.Thread(target=synth_spec, daemon=True)
-                    aux.append(t)
-                    t.start()
-
-                for delta in stream_reply('primary'):
-                    if not got_response:received(key,'gemini');got_response=True
-                    if not current():break
-                    if not isinstance(delta,str):raise ProviderError('INVALID_GENERATED_TEXT')
-                    if metrics['first_text_ms'] is None:metrics['first_text_ms']=round((self.clock()-start)*1000,2)
-                    if not spec_started and live_host and voice_turn:
-                        raw_stream.append(delta)
-                        maybe_speculate_lead()
-                    if not decoder:
-                        characters+=len(delta)
-                        if characters>self.s.max_reply_chars:raise ProviderError('REPLY_CHARACTER_LIMIT')
-                    for sentence in (decoder.feed(delta) if decoder else buffer.feed(delta)):
-                        enqueue(sentence)
-                if current():
-                    for sentence in (decoder.feed('',final=True) if decoder else buffer.feed('',final=True)):
-                        enqueue(sentence)
-                self.store.call_usage(key,getattr(self.text,'usage',{}));accepted(key,'gemini')
-                if pending and current():
-                    action, target = pending
-                    metrics['speech_language_guard'] = {'language': target, 'action': action}
-                    guard = metrics['speech_language_guard']
-                    if action == 'repair':
-                        key = prepared('gemini','generate',{'purpose':'speech_language_repair','language':target})
-                        try:
-                            self.text.usage = {}
-                            if not dispatch(key,'gemini',repair=True):return
-                            # Dispatch refreshed the retrieval context. Keep the original comment
-                            # and target voice fixed, even if the second classification differs.
-                            repair = PublicDecoder(structured=True, plan=generation_decision.get('character_plan'),
-                                                   limit=self.s.max_reply_chars, language_routing=bool(voices),
-                                                   expand_wire=getattr(self.text,'expand_studio_output',None))
-                            started = False
-                            for delta in stream_reply('language_repair', speech_repair_language=target):
-                                if not started:
-                                    received(key,'gemini')
-                                    started = True
-                                if not current():break
-                                repair.feed(delta)
-                            if not current():
-                                self.store.call_usage(key,getattr(self.text,'usage',{}))
-                                accepted(key,'gemini')
-                                return
-                            result, = repair.feed('',final=True)
-                            if call_timing is not None:
-                                call_timing['validated_speech_ms'] = round((self.clock() - start) * 1000, 3)
-                            result = normalize_name(result, target)
-                            self.store.call_usage(key,getattr(self.text,'usage',{}))
-                            if repair.unsupported_language_requested:
-                                action = 'available'
-                            elif not readable(result.speech,target):
-                                raise ProviderError('REPAIRED_SPEECH_LANGUAGE_MISMATCH')
-                            else:
-                                accepted(key,'gemini')
-                                guard['outcome'] = 'repaired'
-                                result = checked_memory_output(result, target)
-                                if result is not None:
-                                    emit_speech(apply_pace(result, content_pace or decoder.requested_pace or repair.requested_pace, target))
-                                return
-                            accepted(key,'gemini')
-                        except (ProviderError, CharacterError) as exc:
-                            guard['repair_error'] = failed(key,'gemini',exc)
-                            action = 'clarify'
-                    if current():
-                        result = select_fixed(action, target, verify_memory=True)
-                        if result is not None:
-                            emit_speech(result)
-            except Exception as exc:
-                if isinstance(exc,CharacterError):
-                    self.character.format_error()
-                    metrics['character_output_format_errors']=1
-                    exc=ProviderError(str(exc))
-                try:code=failed(key,'gemini',exc) if key else (str(exc) if isinstance(exc,ProviderError) else 'CONVERSATION_STORAGE_FAILED')
-                except Exception:code='CONVERSATION_STORAGE_FAILED'
-                producer_error.append(code)
-            finally:
-                try:
-                    if extension and current() and original_pieces and not producer_error:
-                        def review_optional():
-                            try:
-                                finish_with_extension()
-                            except Exception as exc:
-                                metrics.setdefault('extension', {}).update(outcome='error',code=type(exc).__name__)
-                        reviewer=threading.Thread(target=review_optional,daemon=True)
-                        reviewer.start()
-                        while current() and reviewer.is_alive() and not extension.skip_reason():
-                            reviewer.join(.015)
-                        if reviewer.is_alive() and extension.skip_reason():
-                            metrics.setdefault('extension', {})['outcome'] = extension.skip_reason()
-                except Exception as exc:
-                    metrics.setdefault('extension', {}).update(outcome='error',code=type(exc).__name__)
-                finally:
-                    put(None)
-        def react():
-            key=None
-            try:
-                key=prepared('jev','reaction',{'comment_characters':len(comment)})
-                if not dispatch(key,'jev'):return
-                dialogue = {'dialogue':True} if isinstance(self.reaction,JevReaction) and live_host else {}
-                if wait_for_selection and use_viewer_recall and isinstance(self.reaction,JevReaction):
-                    fresh = lookup(self.store, viewer, comment, self.s, turn_id)
-                    offered = [item for item in candidates if item in fresh]
-                    value = self.reaction.classify(comment, viewer_memories=offered, **dialogue)
-                elif session_mode and eligible and isinstance(self.reaction,JevReaction):
-                    # Fetch a wider independently scoped pool, ensuring both proposed reports are visible.
-                    fresh = lookup(self.store,viewer,comment,self.s,turn_id) if candidates else []
-                    active = [n for n in candidates if n in fresh]
-                    pool = twitch_recall.candidates(self.store,viewer,comment,self.s,turn_id)
-                    offered = (active+[n for n in pool if n not in active])[:self.s.semantic_candidate_limit]
-                    proposed = tuple(n['memory_id'] for n in active if n in offered)
-                    value=self.reaction.classify(comment,viewer_memories=offered,proposed_memory_ids=proposed,**dialogue)
-                    if not offered:
-                        value['semantic']={'reference':'none','memory_id':None}
-                elif wait_for_selection and isinstance(self.reaction,JevReaction):
-                    current_candidates=self.store.revalidate_episode_candidates(viewer,comment,self.s,candidates)
-                    value=self.reaction.classify(comment,candidates=current_candidates,previous_message=previous_message,**dialogue)
-                else:value=self.reaction.classify(comment,**dialogue)
-                received(key,'jev')
-                if not isinstance(value,dict) or value.get('reaction') not in (('joy','surprise','neutral','thinking','concerned') if dialogue else ('joy','surprise','neutral')):raise ProviderError('INVALID_REACTION')
-                if current():
-                    if self.character:self.character.react(character_epoch,value['reaction'])
-                    semantic=value.pop('semantic',None)
-                    if semantic is not None:
-                        semantic_result.update(value=semantic,reaction=value.get('reaction'),ready_at=time.monotonic())
-                        semantic_done.set()
-                        self.store.record_semantic_retrieval(turn_id,comment,candidates,semantic,call_id=key)
-                    self.store.record_reaction(turn_id,value)
-                    metrics['reaction_ms']=round((self.clock()-start)*1000,2);publish('reaction',**value)
-                self.store.call_usage(key,getattr(self.reaction,'usage',{}))
-                accepted(key,'jev')
-            except Exception as exc:
-                if key:
-                    try:failed(key,'jev',exc)
-                    except Exception:pass
-                publish('reaction_unavailable',reaction='neutral')
-            finally:semantic_done.set()
-        for function in ((generate,) if initiative else (generate,react)):
-            thread=threading.Thread(target=function,daemon=True)
-            if live_host and function is generate:
-                metrics['host_timing']['generate_start'] = time.time()
-            thread.start();aux.append(thread)
-        status='completed';code=None
-        prepared_audio = []
-        def recover_reply(reason, voice, text, index, path):
-            # Never replay an audible prefix or re-submit a request of unknown outcome.
-            backup_failed = voice is not speech and metrics.get('tts_failover', {}).get('outcome') == 'failed'
-            if (not twitch_viewer or not getattr(speech, 'local', False)
-                    or index == 0 and metrics.get('first_pcm_ms') is not None
-                    or not (backup_failed or reason.startswith('LOCAL_TTS_HTTP_')
-                            or reason in ('LOCAL_TTS_CONNECTION_FAILED', 'INVALID_TTS_RESULT'))):
-                raise ProviderError(reason)
-            from .spoken_language import split_reply_audio
-
-            def check():
-                if not current() or self.reply_playable is not None and not self.reply_playable():
-                    raise ProviderError('TURN_CANCELLED')
-
-            def render(part, target, adapter=voice, operation='synthesize'):
-                check()
-                job = prepared('tts', operation, dict(characters=len(part), chunk=index,
-                               purpose='reply_notice' if operation == 'read_recording' else 'reply_split'), voice=adapter)
-                if not dispatch(job, 'tts', voice=adapter):
-                    raise ProviderError('TURN_CANCELLED')
-                try:
-                    stamp = adapter.create(part, target)
-                except Exception as error:
-                    failed(job, 'tts', error, voice=adapter)
-                    raise
-                received(job, 'tts')
-                accepted(job, 'tts')
-                check()
-                return stamp
-
-            check()
-            language = metrics.get('tts_route', {}).get('language', fallback)
-            recovery = dict(chunk=index, reason=reason, outcome='unavailable')
-            metrics.setdefault('reply_voice_recovery', []).append(recovery)
-            if not backup_failed and reason == 'LOCAL_TTS_HTTP_500' and language == 'ja' and len(text) >= 36:
-                try:
-                    stamp = split_reply_audio(text, path, render)
-                except (ProviderError, OSError, EOFError, wave.Error) as error:
-                    if str(error) == 'TURN_CANCELLED':
-                        raise
-                    recovery['split_error'] = str(error) if isinstance(error, ProviderError) else type(error).__name__
-                else:
-                    check()
-                    recovery['outcome'] = 'split'
-                    return text, stamp, False
-            # The previous release already has a recorded clarification. It remains
-            # usable if the voice was unavailable during the new clip's warm-up.
-            for kind in ('voice_error', 'clarify'):
-                notice, recording = fixed_reply(kind, language, speech)
-                if isinstance(recording, RecordedReply):
-                    stamp = render(notice, path, recording, 'read_recording')
-                    recovery.update(outcome='recorded_notice', notice=kind)
-                    return notice, stamp, True
-            raise ProviderError(reason)
+        def book(size, limit):
+            nonlocal sent
+            if not self.current() or self.extension.skip_reason():
+                raise ProviderError('TURN_CANCELLED')
+            if controller.s.monthly_reply_llm_usd:
+                controller.store.dispatch_budgeted_reply(key, size, limit, 1, controller.s.monthly_reply_llm_usd)
+            else:
+                controller.store.call_state(key, 'dispatched', attempted=True)
+            sent = True
+            report['dispatch_after_onset_ms'] = (
+                round((time.monotonic() - self.extension.at) * 1000, 2) if self.extension.at is not None else None
+            )
+            self.calls.count_request()
 
         try:
-            while current():
-                try:sentence=sentences.get(timeout=.05)
-                except queue.Empty:continue
-                if sentence is None:
-                    if producer_error:raise ProviderError(producer_error[0])
-                    break
-                if metrics['chunks']>=self.s.max_chunks:raise ProviderError('SPEECH_CHUNK_LIMIT')
-                face = getattr(sentence, 'expression', 'neutral')
-                if self.character:
-                    if not isinstance(sentence,PublicOutput):raise ProviderError('PUBLIC_OUTPUT_TYPE_REQUIRED')
-                    sentence=sentence.speech
-                if contact_details(sentence):
-                    raise ProviderError('PUBLIC_SPEECH_REJECTED')
-                index=metrics['chunks'];name=f'{turn_id}-{index}.wav';path=self.output/name
-                stop_after_notice = False
-                if not twitch_viewer:
-                    publish('sentence',index=index,text=sentence)
-                supplemental = bool(extension and extension.base_count and index >= extension.base_count)
-                if supplemental and extension.skip_reason():
-                    metrics['extension']['outcome'] = extension.skip_reason()
-                    break
-                if supplemental and isinstance(speech,RecordedReply):
-                    speech = voices[metrics['tts_route']['language']]
-                emotions = getattr(self, 'ray_emotions', None)
-                if emotions:
-                    topic = getattr(series, 'current_topic', None)
-                    section = (topic.section or topic.phase) if topic else 'monologue' if initiative else 'reply'
-                    emotions.submit(turn_id, index, sentence, reply[-1] if reply else '', section, cancel,
-                                    news=bool(topic), playable=self.reply_playable)
-                used_voice = speech
-                recap_clip = getattr(self,'aired_reply_clip',None) if public_recap == sentence and index==0 else None
-                rendered = series.clips[index] if series else recap_clip
-                if isinstance(rendered, futures.Future):
-                    # The private reading worker renders the tail while the first chunk plays.
-                    # Only the turn worker waits. A viewer can retire this turn immediately.
-                    while not rendered.done() and current():
-                        futures.wait((rendered,), timeout=.04)
-                    if not current():
-                        break
-                    rendered = rendered.result()
-                    if rendered and series and series.article_url and getattr(speech, 'local', False):
-                        # The reading worker renders the next clip during playout. Give each
-                        # completed local clip a bounded wait for its successor. Silence,
-                        # cancellation and remote requests never renew this deadline.
-                        limit = start + min(len(series.clips), self.s.max_chunks) * self.s.turn_timeout
-                        deadline = min(limit, self.clock() + self.s.turn_timeout)
-                        metrics['reading_ready_chunks'] = index + 1
-                cached_failure = None
-                if index==0 and lead_render and sentence==lead_render[0] and speech is lead_render[1]:
-                    try:
-                        rendered = lead_render[2].result(timeout=max(.001,deadline-self.clock()))
-                    except ProviderError as exc:
-                        # The candidate's provider failure is already in the ledger.
-                        if not twitch_viewer and (str(exc)!='LOCAL_TTS_HTTP_503' or not getattr(speech,'fallback_voice',None)):
-                            raise
-                        cached_failure = exc
-                    if not current():break
-                key=rendered[0] if rendered else (None if cached_failure else
-                    prepared('tts','synthesize',{'characters':len(sentence),'chunk':index}))
-                reservation=None
+            chunks = reply_extension.review(
+                controller.text, controller.store, key, controller.s, ctx, book, twitch_viewer=self.twitch_viewer
+            )
+            # Record the verdict even if the media deadline closed the turn
+            # before the HTTP response. It may never reserve or revive audio.
+            with controller.store.connect() as db:
+                db.execute(
+                    "UPDATE provider_calls SET summary=json_set(summary,'$.editor_decision',?) WHERE id=?",
+                    ('null' if chunks is None else 'json', key),
+                )
+            controller.store.call_state(key, 'accepted')
+            report['decision'] = 'null' if chunks is None else 'json'
+            if chunks is None:
+                report['outcome'] = 'complete'
+                return
+            report['proposed'] = chunks
+            if (
+                not self.current()
+                or self.extension.skip_reason()
+                or controller.reply_playable
+                and not controller.reply_playable()
+            ):
+                report['outcome'] = 'source_changed'
+                return
+            if (subject or (self.ground and self.ram_rows)) and session_window.validated(
+                controller.store, self.binding['key'], self.ram_rows
+            ) != self.ram_rows:
+                report['outcome'] = 'source_changed'
+                return
+            room = controller.s.max_chunks - len(self.original_pieces)
+            lines = reply_extension.validated(
+                chunks,
+                original,
+                language,
+                controller.s.max_reply_chars - len(original),
+                min(1, room) if subject else room,
+                confirmation=bool(subject),
+            )
+            if self.ground:
+                lines = [
+                    line for line in lines if self.ground.check(line.speech, language, self.comment) == line.speech
+                ]
+                if not self.grounding_current():
+                    lines = []
+            if subject:
+                lines = [
+                    line
+                    for line in lines
+                    if not viewer_subject.asked_subject(line.speech)
+                    and len(SentenceBuffer(limit=len(line.speech)).feed(line.speech, final=True)) == 1
+                ]
+            if self.twitch_viewer:
+                from ravora.twitch_banter import echoed_heckle_reply
+
+                lines = [
+                    line for line in lines if echoed_heckle_reply(self.comment, line.speech, language) == line.speech
+                ]
+            if self.cooldown:
+                lines = [
+                    replace(line, speech=studio_take.without_address(line.speech, self.operator_name)) for line in lines
+                ]
+            if self.twitch_viewer and twitch_viewer_role.unsafe_speech(
+                ' '.join(line.speech for line in lines), claimed=False
+            ):
+                lines = []
+                self.metrics['twitch_viewer_role_guard'] = 'dropped_extension'
+            report['outcome'] = 'reserved' if lines else 'validation_hold'
+            for line in lines:
+                self.publish('character_action', **line.action())
+                self.put(line)
+        except Exception as exc:
+            code = str(exc) if isinstance(exc, (ProviderError, CharacterError)) else type(exc).__name__
+            controller.store.call_state(
+                key,
+                'outcome_unknown'
+                if sent and ('CONNECTION' in code or 'TIMEOUT' in code)
+                else 'failed'
+                if sent
+                else 'held',
+                code=code,
+            )
+            report.update(outcome='error', code=code)
+
+    def speak(self):
+        controller = self.controller
+        status = 'completed'
+        code = None
+        self.prepared_audio = []
+        try:
+            while self.current():
                 try:
-                    if self.s.mode=='cloud' and not getattr(speech, 'local', False):
-                        reservation=self.store.reserve(len(sentence),self.s.monthly_tts_chars)
-                    if not rendered and not cached_failure and not dispatch(key,'tts'):break
-                    tts_start=self.clock()
-                    options = {}
-                    sink = self.program_pcm
-                    if not brief and self.character and sink and getattr(speech, 'streams_program_pcm', False) and index == 0:
-                        def on_pcm(packet):
-                            if not current():
-                                raise ProviderError('TURN_CANCELLED')
-                            if metrics.get('first_pcm_ms') is None:
-                                metrics['first_pcm_ms'] = round((self.clock()-start)*1000,2)
-                                delivery = metrics.get('voice_delivery')
-                                if delivery and delivery['supported']:
-                                    delivery.update(applied=True, voice=used_voice.voice)
-                            sink(turn_id, getattr(used_voice, 'preview_caption', None) or sentence, packet)
-                        options['on_pcm'] = on_pcm
-                    try:
-                        if cached_failure:raise cached_failure
-                        if rendered:
-                            _,timing,wav,pcm = rendered
-                            path.write_bytes(wav)
-                            if pcm is not None and 'on_pcm' in options:options['on_pcm'](pcm)
-                            if recap_clip:metrics['replayed_aired_audio'] = True
-                            elif not series:metrics['parallel_lead_used'] = True
-                        elif supplemental and getattr(speech,'local',False):
-                            from concurrent.futures import Future
-                            from tempfile import TemporaryDirectory
-                            pending_audio = Future()
-                            # Only publish the result on the media worker. A late
-                            # renderer writes into its own directory, never the turn.
-                            def render_optional(future,voice,line):
-                                try:
-                                    with TemporaryDirectory(dir=self.output) as directory:
-                                        target = Path(directory)/'tail.wav'
-                                        stamp = voice.create(line,target)
-                                        result = stamp,target.read_bytes()
-                                    future.set_result(result)
-                                except Exception as exc:
-                                    future.set_exception(exc)
-                            threading.Thread(target=render_optional,args=(pending_audio,speech,sentence),daemon=True).start()
-                            result = extension.await_optional(pending_audio,current)
-                            if result is None:
-                                reason = extension.skip_reason() or 'cancelled'
-                                self.store.call_state(key,'discarded_after_cancel',code=reason)
-                                metrics['extension']['outcome'] = reason
-                                break
-                            timing,wav = result
-                            path.write_bytes(wav)
-                        else:
-                            direction = getattr(self.text, 'cohost_direction', None) if live_host else None
-                            if (direction and direction.acting and getattr(speech, 'ray_v2', False)
-                                    and (direction.blocked or not metrics.get('cohost_guard'))):
-                                from ravora.ray_acting import choose
-                                used_voice = copy(speech)
-                                used_voice.acting = choose(direction)
-                                used_voice.close_up = direction.variant == 'F' and used_voice.acting == 'aside'
-                                if not index:
-                                    from ravora.ray_acting import reply_deadline
-                                    host_end = getattr(self.text, 'cohost_speech_end', None)
-                                    used_voice.pause_deadline = reply_deadline(time.monotonic() - (self.clock() - start), host_end)
-                                    if host_end:
-                                        used_voice.quick_onset = True
-                                    if direction.variant == 'F' and direction.bit and used_voice.acting == 'proud':
-                                        used_voice.close_up = True
-                            spec_hit = (not index and spec_render is not None
-                                        and sentence == spec_render[0]
-                                        and getattr(used_voice, 'acting', 'normal') == spec_render[1]
-                                        and getattr(used_voice, 'close_up', False) == spec_render[2])
-                            timing = None
-                            if spec_hit:
-                                try:
-                                    timing, spec_wav = spec_render[3].result(timeout=max(.001, deadline - self.clock()))
-                                    path.write_bytes(spec_wav)
-                                    metrics['speculative_lead_used'] = True
-                                except Exception:
-                                    timing = None
-                            if timing is None:
-                                line = reversal_tail if index == 1 and reversal_tail else sentence
-                                timing = used_voice.create(line, path, **options)
-                    except ProviderError as exc:
-                        backup = getattr(speech, 'fallback_voice', None)
-                        if (str(exc) not in ('LOCAL_TTS_HTTP_503', 'LOCAL_TTS_CONNECTION_FAILED')
-                                or backup is None or metrics.get('first_pcm_ms') is not None and index == 0
-                                or not current() or self.reply_playable is not None and not self.reply_playable()):
-                            raise
-                        if not cached_failure:failed(key, 'tts', exc)
-                        used_voice = backup
-                        local_backup = getattr(backup, 'local', False)
-                        purpose = 'local_cpu_fallback' if local_backup else 'cloud_tts_fallback'
-                        key = prepared('tts', 'synthesize', {'characters':len(sentence), 'chunk':index,
-                                       'purpose':purpose}, voice=backup)
-                        metrics['tts_failover'] = {'reason':str(exc), 'outcome':'attempted', 'voice':backup.voice}
-                        try:
-                            if not local_backup:
-                                if self.s.mode != 'cloud' or not self.s.api_enabled:
-                                    raise ProviderError('API_DISABLED')
-                                reservation = self.store.reserve(len(sentence), self.s.monthly_tts_chars)
-                            if not dispatch(key, 'tts', voice=backup):
-                                break
-                            backup_options = options if getattr(backup,'streams_program_pcm',False) else {}
-                            timing = backup.create(sentence, path, **backup_options)
-                        except Exception:
-                            metrics['tts_failover']['outcome'] = 'failed'
-                            raise
-                        metrics['tts_failover']['outcome'] = 'synthesized'
-                    if not rendered:received(key,'tts')
-                    duration=timing.get('duration',0)
-                    if not isinstance(duration,(int,float)) or not 0<duration<=60 or not path.is_file() or path.stat().st_size>12*1024*1024:raise ProviderError('INVALID_TTS_RESULT')
-                    delivery = metrics.get('voice_delivery')
-                    if delivery and delivery['supported']:
-                        delivery.update(applied=True, voice=used_voice.voice)
-                    if reservation:self.store.usage_complete(reservation)
-                    if not rendered:accepted(key,'tts')
-                except Exception as exc:
-                    if rendered:raise
-                    if key is None and exc is not cached_failure:raise
-                    failure = str(exc) if key is None else failed(key,'tts',exc,voice=used_voice)
-                    if supplemental:
-                        metrics['extension'].update(outcome='tts_failed',code=failure)
-                        break
-                    sentence, timing, stop_after_notice = recover_reply(failure,used_voice,sentence,index,path)
-                    duration = timing['duration']
-                    if stop_after_notice and extension:
-                        extension.expired.set()
-                if twitch_viewer:
-                    publish('sentence',index=index,text=sentence)
-                if brief:
-                    if (offer := getattr(followup,'offer',None)) and not self.grounding_current(offer):
-                        metrics['initiative_hold'] = 'WORLD_TOPIC_UNAVAILABLE'
-                        path.unlink(missing_ok=True)
-                        break
-                    if not current():
-                        path.unlink(missing_ok=True)
-                        break
-                    # Validate each mini-talk segment WAV before publishing.
-                    with wave.open(str(path),'rb') as wav:
-                        seconds = wav.getnframes()/wav.getframerate()
-                    if seconds > (25 if series or desk else self.initiative_audio_limit):
-                        if index == 0 or metrics.get('world_topic_inquiry'):
-                            metrics['initiative_hold'] = 'INITIATIVE_AUDIO_TOO_LONG'
-                        path.unlink(missing_ok=True)
-                        break
-                    duration = seconds
-                metrics['chunks']+=1;metrics['characters']+=len(sentence);reply.append(sentence)
-                if not current():break
-                self.store.record_utterance(turn_id,index,sentence,path,duration)
-                if metrics['first_audio_ready_ms'] is None:metrics['first_audio_ready_ms']=round((self.clock()-start)*1000,2)
-                opening = {}
-                if brief and (series or desk or getattr(self.text.stream, 'ray_public_output', False)) and 'initiative_lines_selected' in metrics:
-                    opening['initiative_has_tail'] = index + 1 < metrics['initiative_lines_selected']
-                caption = timing.get('trend_caption',sentence) if (getattr(series,'stance','') == 'signal' or
-                    (recap_clip and public_ground.aired_revision.startswith('x-signal-'))) else sentence
-                audio_event = dict(**opening,index=index,text=caption,word_starts=utterance_word_starts(timing),audio='/conversation/audio/'+name,duration=duration,visemes=timing.get('visemes',[]),mouth_plan=timing.get('mouth_plan',[]),lip_sync=timing.get('lip_sync',timing['source']),tts_ms=round((self.clock()-tts_start)*1000,2))
-                if (index == 1 and reversal_tail and not stop_after_notice and not metrics.get('reply_voice_recovery')
-                        and timing['source'] == 'local-aivis-cuda'):
-                    audio_event['reversal_pause'] = True
-                if live_host and not stop_after_notice and timing.get('acting', 'normal') != 'normal':
-                    style = timing['acting']
-                    acting = metrics.setdefault('acting', [])
-                    if (index == 1 and acting and acting[0]['style'] == style
-                            and not acting[0]['pause_ms'] and not timing.get('pause_ms')):
-                        # 第一声の期限で省いた間のみ。送出側が既存の無音を差し引く。
-                        from ravora.ray_acting import BEATS
-                        if style in BEATS:
-                            audio_event['beat_ms'] = min(380, round(1000 * BEATS[style]))
-                    acting.append(dict(chunk=index, style=style, pause_ms=timing.get('pause_ms', 0)))
-                    if 'native_whisper' in timing:
-                        acting[-1]['native_whisper'] = timing['native_whisper']
-                    if getattr(getattr(self.text, 'cohost_direction', None), 'variant', None) == 'F':
-                        audio_event.update(acting=style, close_up=timing.get('close_up', False))
-                # Only a boolean travels with this approved audio. Never forward a stored note.
-                recall_result = metrics.get('twitch_recall', {})
-                if (recall_result.get('outcome') == 'selected' and metrics.get('memory_context_prepared')
-                        and not recall_result.get('clarified') and not stop_after_notice):
-                    audio_event['viewer_recalled'] = True
-                if emotions and stop_after_notice:
-                    # Recovery replaced the sentence. Its original pose must never reach the notice.
-                    emotions.take(turn_id, index)
-                if brief and getattr(followup,'offer',None):
-                    # Only metadata waits here. WAVs are already in the turn directory.
-                    # No partial research talk reaches the encoder, and the synthesizer
-                    # is free for a viewer throughout playout.
-                    prepared_audio.append(audio_event)
-                else:
-                    publish('audio',**audio_event)
-                if stop_after_notice:
-                    worker_stop.set()  # Drop the original tail, including any optional continuation.
+                    sentence = self.sentences.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if sentence is None:
+                    if self.producer_error:
+                        raise ProviderError(self.producer_error[0])
                     break
-            if cancel.is_set():status='cancelled'
-            elif self.clock()>=deadline:raise ProviderError('TURN_DEADLINE')
-            elif brief and metrics.get('initiative_hold') and (not reply or (metrics['initiative_hold']=='INITIATIVE_AUDIO_TOO_LONG' and metrics['first_audio_ready_ms'] is None)):
-                status,code='held',metrics['initiative_hold']
-            elif desk and brief and len(reply) != desk.chunks:
-                status,code='held','DESK_INCOMPLETE_WORDING'
-            elif (account := metrics.get('world_topic_inquiry')) and len(reply) != len(account['parts']):
-                status,code='held','WORLD_TOPIC_INCOMPLETE_WORDING'
-            elif not reply:raise ProviderError('EMPTY_GENERATED_REPLY')
-            elif prepared_audio:
-                if not self.grounding_current(followup.offer):
-                    status,code='held','WORLD_TOPIC_UNAVAILABLE'
+                if not synthesize(self, sentence):
+                    break
+            if self.cancel.is_set():
+                status = 'cancelled'
+            elif controller.clock() >= self.deadline:
+                raise ProviderError('TURN_DEADLINE')
+            elif (
+                self.brief
+                and self.metrics.get('initiative_hold')
+                and (
+                    not self.reply
+                    or (
+                        self.metrics['initiative_hold'] == 'INITIATIVE_AUDIO_TOO_LONG'
+                        and self.metrics['first_audio_ready_ms'] is None
+                    )
+                )
+            ):
+                status, code = 'held', self.metrics['initiative_hold']
+            elif self.desk and self.brief and len(self.reply) != self.desk.chunks:
+                status, code = 'held', 'DESK_INCOMPLETE_WORDING'
+            elif (account := self.metrics.get('world_topic_inquiry')) and len(self.reply) != len(account['parts']):
+                status, code = 'held', 'WORLD_TOPIC_INCOMPLETE_WORDING'
+            elif not self.reply:
+                raise ProviderError('EMPTY_GENERATED_REPLY')
+            elif self.prepared_audio:
+                if not controller.grounding_current(self.followup.offer):
+                    status, code = 'held', 'WORLD_TOPIC_UNAVAILABLE'
                 else:
-                    metrics['world_topic_audio_prepared_ms'] = round((self.clock()-start)*1000,2)
-                    for event in prepared_audio:
-                        publish('audio',**event)
-        except Exception as exc:status='failed';code=str(exc) if isinstance(exc,ProviderError) else 'SPEECH_PIPELINE_FAILED'
+                    self.metrics['world_topic_audio_prepared_ms'] = round((controller.clock() - self.start) * 1000, 2)
+                    for event in self.prepared_audio:
+                        self.publish('audio', **event)
+        except Exception as exc:
+            status = 'failed'
+            code = str(exc) if isinstance(exc, ProviderError) else 'SPEECH_PIPELINE_FAILED'
         finally:
             # Uncertain calls and partial speech are retained, never retried automatically.
             # Stop producers immediately on failure. On success let already-running
             # reaction bookkeeping finish before invalidating its current() fence.
-            if status!='completed':
-                worker_stop.set()
-                if self.character:self.character.cancel(event=turn_id)
-            for thread in aux:thread.join(timeout=self.s.timeout+.2)
-            worker_stop.set()
-            metrics['total_ms']=round((self.clock()-start)*1000,2)
-            if self.character:
-                metrics['character']=self.character.metrics()
-                with self.memory_worker.lock:metrics['character_memory']=dict(self.memory_worker.character_counts)
-            self.store.finish(turn_id,' '.join(reply),status,metrics)
-        if not cancel.is_set():emit({'kind':'complete' if status=='completed' else 'held' if status=='held' else 'error','status':status,'code':code,'metrics':metrics})
-        return metrics
-
+            if status != 'completed':
+                self.worker_stop.set()
+                if controller.character:
+                    controller.character.cancel(event=self.turn_id)
+            for thread in self.aux:
+                thread.join(timeout=controller.s.timeout + 0.2)
+            self.worker_stop.set()
+            self.metrics['total_ms'] = round((controller.clock() - self.start) * 1000, 2)
+            if controller.character:
+                self.metrics['character'] = controller.character.metrics()
+                with controller.memory_worker.lock:
+                    self.metrics['character_memory'] = dict(controller.memory_worker.character_counts)
+            controller.store.finish(self.turn_id, ' '.join(self.reply), status, self.metrics)
+        if not self.cancel.is_set():
+            self.emit(
+                {
+                    'kind': 'complete' if status == 'completed' else 'held' if status == 'held' else 'error',
+                    'status': status,
+                    'code': code,
+                    'metrics': self.metrics,
+                }
+            )
+        return self.metrics
 
 class ConversationBridge:
     """One turn worker. Old events and duplicate chunk claims cannot reach playout."""

@@ -25,12 +25,19 @@ def safe_summary(text):
 
 class MemoryRepository(Database):
     @staticmethod
-    def record_source(db,comment,now):
-        db.execute('''INSERT OR IGNORE INTO source_events
+    def record_sources(db, posts):
+        values = ','.join('(?,?,?,?,?,?,?,?,?,?)' for _ in posts)
+        params = []
+        for now, comment in posts:
+            params.extend((comment.receipt, comment.source, comment.message_id, comment.stream_id,
+                           comment.author_id, comment.viewer, comment.text, comment.published_at, now, now+86400))
+        db.execute(f'''INSERT OR IGNORE INTO source_events
             (id,platform,external_event_id,stream_id,viewer_id,viewer_key,text,published_at,received_at,expires_at)
-            VALUES(?,?,?,?,?,?,?,?,?,?)''',
-            (comment.receipt,comment.source,comment.message_id,comment.stream_id,
-             comment.author_id,comment.viewer,comment.text,comment.published_at,now,now+86400))
+            VALUES {values}''', params)
+
+    @classmethod
+    def record_source(cls, db, comment, now):
+        cls.record_sources(db, [(now, comment)])
 
     @staticmethod
     def remove_source(db,receipt,now):

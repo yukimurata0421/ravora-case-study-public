@@ -29,6 +29,15 @@ except ModuleNotFoundError:
     av = None
 
 
+class AudibleSpeech(Speech):
+    def create(self, text, output):
+        self.calls.append(text)
+        with wave.open(str(output), 'wb') as audio:
+            audio.setparams((1, 2, 48000, 0, 'NONE', ''))
+            audio.writeframes(b'\x00\x04'*480)
+        return {'duration':.01, 'source':'test', 'visemes':[]}
+
+
 def microphone_wav():
     buffer = io.BytesIO()
     with wave.open(buffer, 'wb') as wav:
@@ -637,7 +646,7 @@ class LiveTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             s = replace(ProviderSettings(), memory_enabled=False, character_initiative_enabled=False)
-            profiles = {code: (replace(s, language=locale), Text(), Speech())
+            profiles = {code: (replace(s, language=locale), Text(), AudibleSpeech())
                         for code, locale in [('ja', 'ja-JP'), ('en', 'en-US')]}
             store = MemoryStore(root/'live.db')
             bridge = ConversationBridge(s, store, root, TurnFence(), threading.RLock(),
@@ -849,7 +858,7 @@ class LiveTests(unittest.TestCase):
                 root = Path(directory)
                 s = replace(ProviderSettings(),comment_source=source,memory_enabled=False)
                 store,reply = MemoryStore(root/'test.db'),Reply()
-                bridge = ConversationBridge(s,store,root,TurnFence(),threading.RLock(),providers=(reply,Reaction(),Speech()))
+                bridge = ConversationBridge(s,store,root,TurnFence(),threading.RLock(),providers=(reply,Reaction(),AudibleSpeech()))
                 pipeline = InputPipeline(s,store,bridge,[])
                 program = LiveProgram(pipeline,root)
                 def play(count):
@@ -978,7 +987,7 @@ class LiveTests(unittest.TestCase):
                             release.wait(3)
                         yield public_fixture('I wonder what makes two notes fit together.')
                     stream.ray_public_output=True
-                bridge=ConversationBridge(s,store,root,TurnFence(),threading.RLock(),providers=(Reply(),Reaction(),Speech()))
+                bridge=ConversationBridge(s,store,root,TurnFence(),threading.RLock(),providers=(Reply(),Reaction(),AudibleSpeech()))
                 pipeline=InputPipeline(s,store,bridge,[])
                 program=LiveProgram(pipeline,root)
                 original=Comment('youtube','stream','one','one','A','I like jazz.',time.time())
@@ -987,7 +996,8 @@ class LiveTests(unittest.TestCase):
                     pipeline.inbox.put(original)
                     deadline=time.monotonic()+5
                     while program.completed<1 and time.monotonic()<deadline:
-                        program.next_frame();time.sleep(.002)
+                        program.encoded(program.next_frame()[0])
+                        time.sleep(.002)
                     ray=bridge.controller.character
                     self.assertIsNotNone(ray.thread)
                     ray.last_activity-=46
@@ -1038,7 +1048,7 @@ class LiveTests(unittest.TestCase):
             s = replace(ProviderSettings(), comment_source='youtube', memory_enabled=False,
                         character_initiative_enabled=False)
             bridge = ConversationBridge(s, MemoryStore(root/'live.db'), root, TurnFence(), threading.RLock(),
-                                        providers=(Text(), Reaction(), Speech()))
+                                        providers=(Text(), Reaction(), AudibleSpeech()))
             pipeline = InputPipeline(s, bridge.controller.store, bridge, [])
             program = LiveProgram(pipeline, root)
             try:
@@ -1595,7 +1605,7 @@ class LiveTests(unittest.TestCase):
             settings = replace(ProviderSettings(), comment_source='twitch', memory_enabled=False,
                                character_enabled=True, character_initiative_enabled=False)
             lines = {'en': 'Good morning.', 'ja': '\u304a\u306f\u3088\u3046\u3002'}
-            voices = {locale: Speech() for locale in lines}
+            voices = {locale: AudibleSpeech() for locale in lines}
             profiles = {locale: (replace(settings, language=locale + ('-US' if locale == 'en' else '-JP')),
                                  Reply(line), voices[locale]) for locale, line in lines.items()}
             s, text, speech = profiles['ja']

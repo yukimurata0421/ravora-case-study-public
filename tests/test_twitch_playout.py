@@ -4,6 +4,7 @@ import io
 from pathlib import Path
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 import wave
@@ -16,6 +17,7 @@ except ImportError as exc:
     raise unittest.SkipTest("studio extra required") from exc
 
 from ravora.aivis_voice import KanonSpeech
+from ravora.comments import Comment
 from ravora.conversation import ConversationBridge, MemoryStore, SpeechController
 from ravora.input_pipeline import InputPipeline
 from ravora.kokoro_voice import KokoroSpeech
@@ -41,6 +43,82 @@ def _wav_bytes(seconds=0.8, rate=24000):
 
 
 class PlayoutTests(unittest.TestCase):
+    def test_streaming_voice_counts_for_first_chunk_only_and_requires_writer_ack(self):
+        from ravora.live_media import Clip, SILENCE
+        from ravora.live_program import ReplyPlayback
+        voice = b'\x00\x04' * (len(SILENCE)//2)
+        playback = ReplyPlayback()
+
+        def play(index, pcm, *, written=True, tail=b''):
+            clip = Clip('Ray', 'Hello', pcm=pcm)
+            if index is not None:
+                clip.chunk_index = index
+            clip.playout_pcm += tail
+            playback.start(clip)
+            while not clip.done:
+                _, frame = clip.take()
+                if written:
+                    playback.encoded(clip, any(frame))
+            playback.finish(clip)
+
+        play(None, voice)
+        play(0, SILENCE)
+        self.assertIsNone(playback.error())
+        play(1, SILENCE, tail=voice)
+        self.assertEqual(playback.error(), 'REPLY_AUDIO_SILENT')
+        playback = ReplyPlayback()
+        play(0, voice, written=False)
+        self.assertEqual(playback.error(), 'REPLY_AUDIO_INCOMPLETE')
+
+    def test_viewer_history_requires_written_voice_in_each_sentence(self):
+        from support import Reaction, Text
+        from ravora.edge_grpc import pcm_wave
+
+        class Voice:
+            def __init__(self, levels):
+                self.levels = iter(levels)
+
+            def create(self, text, output):
+                samples = np.full(4800, next(self.levels), dtype='<i2')
+                Path(output).write_bytes(pcm_wave(samples.tobytes(), 48000))
+                return dict(duration=.1, source='test')
+
+        for levels, accepted in [((400, 400), True), ((400, 0), False), ((0, 400), False),
+                                 ((0, 0), False), ((400, 32), False), ((-33, 33), True)]:
+            with self.subTest(levels=levels), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                store = MemoryStore(root/'chat.sqlite3')
+                settings = replace(ProviderSettings(), character_enabled=False, memory_enabled=True)
+                bridge = ConversationBridge(settings, store, root, TurnFence(), threading.RLock(),
+                                            providers=(Text(), Reaction(), Voice(levels)))
+                pipe = InputPipeline(settings, store, bridge, [])
+                program = LiveProgram(pipe, root, ray_reverb_mix=0, reply_extension=levels == (0, 0))
+                comment = Comment('twitch', '42', 'msg', '42', 'Viewer', 'I like tea.', time.time())
+                try:
+                    self.assertEqual(pipe.inbox.put(comment), 'queued')
+                    program.encoded(program.next_frame()[0])
+                    bridge.worker.join(3)
+                    self.assertEqual([e['index'] for e in bridge.events if e['kind']=='audio'], [0, 1])
+                    for _ in range(20):
+                        program.encoded(program.next_frame()[0])
+                        if program.token is None:
+                            break
+                    self.assertIsNone(pipe.active_receipt)
+                    with store.connect() as db:
+                        if not accepted:
+                            self.assertEqual(db.execute('SELECT status,reason FROM comment_inbox').fetchone(),
+                                             ('cancelled', 'REPLY_AUDIO_SILENT'))
+                        self.assertEqual(db.execute('SELECT played FROM conversation_turns').fetchone(), (int(accepted),))
+                        self.assertEqual(db.execute('SELECT COUNT(playback_ack_at) FROM utterances').fetchone(),
+                                         (2 if accepted else 0,))
+                        self.assertEqual(db.execute('SELECT COUNT(*) FROM memory_jobs').fetchone(), (int(accepted),))
+                    history = store.history(settings.mode+':'+comment.viewer, verbatim=True)
+                    self.assertEqual([text for who, text in history if who == 'model'],
+                                     ['Hello there. A second sentence.'] if accepted else [])
+                    self.assertEqual(program.completed, int(accepted))
+                finally:
+                    program.close()
+
     def test_japanese_three_sentence_mini_talk_is_accepted_not_held(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v3 room and avatar, Japanese streaming recognition, guarded voice drafts and local speech synthesis.",
+  "source_state": "Per-chunk viewer playback verification, batched Twitch moderation and eligible participation metrics.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-20T21:34:10+09:00",
+  "updated_at_jst": "2026-12-21T10:58:36+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -376,8 +376,8 @@
       "path": "docs/conversation-controls.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "1417f4eccfec39bb74cd558601cbf70ebc41a5b37566565737a84cb6547e5161",
-      "note": "Portable package, configuration, public documentation or validation support."
+      "sha256": "3835f178192ee5895a8c4c17266a6bee90d1034510d5d8de42c25151e685ebdd",
+      "note": "Public documentation for playback, chat intake and reporting."
     },
     {
       "path": "docs/early-reactions.md",
@@ -591,8 +591,8 @@
       "path": "docs/studio-observations.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "ae8e734b94f4ab15d29374abc20a9820610e817fdf4b48f15f1c6cb63bd0d153",
-      "note": "Public guide, historical validation, synthetic example or portable schedule."
+      "sha256": "b0ec6a6e5ef20bdc6a9dba507bbdcaef0ac2df36a6172bbd4cfdb9ab044a6bb0",
+      "note": "Public documentation for playback, chat intake and reporting."
     },
     {
       "path": "docs/studio-operations.md",
@@ -612,8 +612,8 @@
       "path": "docs/twitch-live.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "e6cffae3b4ce8de1229c03c51b50b18a5f53893109a6e6efeea3837c83fc9c4f",
-      "note": "Public guide, settings or command for the optional Japanese participation program."
+      "sha256": "3d144d48ca88d11d5d698cde4cdc748fe77236c278ea4cccffaa1b278876cf17",
+      "note": "Public documentation for playback, chat intake and reporting."
     },
     {
       "path": "docs/twitch-local-tts.md",
@@ -825,8 +825,8 @@
       "path": "publication/README.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "f72541b58d1d2007a5b4087161098494b1724e420dc25f60cd43d6de13417b94",
-      "note": "Portable package, configuration, public documentation or validation support."
+      "sha256": "258488193bedc01609a76e7cac3faf68dc76d67d289decda46b5a65238468500",
+      "note": "Public documentation for playback, chat intake and reporting."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -1095,6 +1095,13 @@
       "kind": "generated",
       "source": "case-study",
       "sha256": "52e9456788edbb42d8f8e9f018f03b1e2e89e3d4fc048cccee80bc2f5bb60fea",
+      "note": "Previous public validation record."
+    },
+    {
+      "path": "publication/history/2026-12-20-ray-v3-voice-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "84f1f800e8b3b0238db852cb92111dc9a99d1bf4b059e18d5b00b1e6d51f8392",
       "note": "Previous public validation record."
     },
     {
@@ -1458,11 +1465,11 @@
     },
     {
       "path": "src/ravora/comments.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/comments.py",
-      "source_sha256": "e893d4bf083d105c9a847364d1138092b302b4f8be1b99a5f28a197a81867b28",
-      "sha256": "e893d4bf083d105c9a847364d1138092b302b4f8be1b99a5f28a197a81867b28",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior."
+      "source_sha256": "45b39be3601e25820d3bfbb949e3922951d43124f04603f6f8889f4f49998fc0",
+      "sha256": "a99fa3f3c53c04137d4b74b38d1307f1cbedbfb2b222b07606626e02a0c659f6",
+      "note": "Background chat admission, moderation and ordered source records."
     },
     {
       "path": "src/ravora/context_prompt.py",
@@ -1476,9 +1483,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "9813b2f6b2dd14d16d9c5c8261cc11861ee5eccd0bed06c4c5ed89b0eb4a3e4a",
-      "sha256": "194652582eb5450a1332334f0235e90f2662d49f46c735e70e6af460e161a252",
-      "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+      "source_sha256": "0d1a0e4ca40206a04bfa4fc4424fd65b6f8ffc451448a922a510aa40731162df",
+      "sha256": "5b7ee92b242086f988af64c61b3091f3a4135a6b25611fbb82723e8f87d763fa",
+      "note": "Per-turn generation, provider accounting, synthesis and playback verification."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -2108,9 +2115,9 @@
       "path": "src/ravora/live_program.py",
       "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "35ac123facb2cbc152d24976f4626593c291e523ce7bb47c27eac2907b8293ec",
-      "sha256": "ccc3d99ae554855d55b0e8a4c9790c7efd9ca4dab883048b36b6609c41f24730",
-      "note": "Japanese co-host dialogue, local speech processing and performance controls."
+      "source_sha256": "436e0cafbec12c6b0c169d177bb989ec269c630e330d2265dbf911b0bb1e2c4e",
+      "sha256": "9f57305f234cd2c634c9ea63a078f4e6cc6fad809f68eaff2038f0cf94db8fd6",
+      "note": "Per-turn generation, provider accounting, synthesis and playback verification."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -2179,9 +2186,9 @@
       "path": "src/ravora/memory.py",
       "kind": "copied",
       "source": "src/ravora/memory.py",
-      "source_sha256": "5ba346ef646fb8d5edaeb1f8012804820335a35751886d027170784b04debcfc",
-      "sha256": "5ba346ef646fb8d5edaeb1f8012804820335a35751886d027170784b04debcfc",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "b5bc1f6792416360086c1a4c27ab08dd1ac7745f5e94ab233599b8faeabd94fa",
+      "sha256": "b5bc1f6792416360086c1a4c27ab08dd1ac7745f5e94ab233599b8faeabd94fa",
+      "note": "Background chat admission, moderation and ordered source records."
     },
     {
       "path": "src/ravora/memory_extraction.py",
@@ -2751,11 +2758,11 @@
     },
     {
       "path": "src/ravora/ray_public.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/ray_public.py",
-      "source_sha256": "a6de02bfd71c419c576e2b414a3062e83f6e4e81cb222b5a1d7e84b13f8fe421",
-      "sha256": "a6de02bfd71c419c576e2b414a3062e83f6e4e81cb222b5a1d7e84b13f8fe421",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "9d499be1f48aae4ba06773d743d3d4e91834ef9eb682f2d36e7b4985fb2a838d",
+      "sha256": "1c0c4af765bccb34ffa97a9e06b65e5593ba205b8e58dac5f5d8e9e3d333e757",
+      "note": "Shared eligibility rules for response and participation metrics."
     },
     {
       "path": "src/ravora/ray_public_cli.py",
@@ -2826,6 +2833,14 @@
       "source_sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
       "sha256": "a54bb658ce1772fb13a3ca8eb3bf6556788aff7e2ee6e55adfb96d127139cad4",
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
+    },
+    {
+      "path": "src/ravora/reply_generation.py",
+      "kind": "adapted",
+      "source": "src/ravora/reply_generation.py",
+      "source_sha256": "35038fd24f2c7a9443dc7fcb9d880f726b727011187d3881ca7d56d98a137c50",
+      "sha256": "595cd6ac840f741b4295394349c95c75801e08fb87c9b2b0142c63196caa2930",
+      "note": "Per-turn generation, provider accounting, synthesis and playback verification."
     },
     {
       "path": "src/ravora/room_overlay.py",
@@ -2972,11 +2987,11 @@
     },
     {
       "path": "src/ravora/studio_report.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/studio_report.py",
-      "source_sha256": "88babb46212e80eca0523c3df4410fdae3feb1a2f22a5b092dcc45d5a1be2c44",
-      "sha256": "88babb46212e80eca0523c3df4410fdae3feb1a2f22a5b092dcc45d5a1be2c44",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "21b36dc625f88311bc8f655005fcc2279c2a8177c022ec723773de263ea2437f",
+      "sha256": "c75cc68318de6b1ede9296b8f21637bef5ea3733122fb5f636909faaddc6f1d6",
+      "note": "Shared eligibility rules for response and participation metrics."
     },
     {
       "path": "src/ravora/studio_report_cli.py",
@@ -3035,6 +3050,22 @@
       "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
+      "path": "src/ravora/turn_audio.py",
+      "kind": "adapted",
+      "source": "src/ravora/turn_audio.py",
+      "source_sha256": "6014bb3dbbc342c59f5ee95475ba0760ade2c9bcb8f126aac1239f3efdd0cdd6",
+      "sha256": "1e07ed6c65e1663bf653dbf44233514b2c242a150b7b8caefe7cb17edbfef058",
+      "note": "Per-turn generation, provider accounting, synthesis and playback verification."
+    },
+    {
+      "path": "src/ravora/turn_providers.py",
+      "kind": "copied",
+      "source": "src/ravora/turn_providers.py",
+      "source_sha256": "164520e5db4d4d158f2204ae50ebab81313da51e0f5c162b047194a50bcc7fb8",
+      "sha256": "164520e5db4d4d158f2204ae50ebab81313da51e0f5c162b047194a50bcc7fb8",
+      "note": "Per-turn generation, provider accounting, synthesis and playback verification."
+    },
+    {
       "path": "src/ravora/twitch_ack.py",
       "kind": "copied",
       "source": "src/ravora/twitch_ack.py",
@@ -3078,9 +3109,9 @@
       "path": "src/ravora/twitch_intake.py",
       "kind": "adapted",
       "source": "src/ravora/twitch_intake.py",
-      "source_sha256": "229ab13e8ba5dbd5ee004dfeb92743978dd3778f731d3d30069016caa512a0fc",
-      "sha256": "eba451c917a8a055823f72e643b8e1844566c388e0d188ba0c32c4633cc3c9a4",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "source_sha256": "f252ced02c4f96998bb05b8c660e160b929485d75d601a08d9d6574645d51d41",
+      "sha256": "cdf1a5ab0997f3e076ef9e08a5b3035d6b016f48417fdc9897931a8389a4ecf2",
+      "note": "Background chat admission, moderation and ordered source records."
     },
     {
       "path": "src/ravora/twitch_irc.py",
@@ -3108,11 +3139,11 @@
     },
     {
       "path": "src/ravora/twitch_moderation.py",
-      "kind": "copied",
+      "kind": "adapted",
       "source": "src/ravora/twitch_moderation.py",
-      "source_sha256": "8a03c56e2485be437f0c5db2586fbb0744df00cce4527aa3ac86fefe1d8cf0c6",
-      "note": "Public studio conversation, memory, playout or scheduled channel behavior.",
-      "sha256": "8a03c56e2485be437f0c5db2586fbb0744df00cce4527aa3ac86fefe1d8cf0c6"
+      "source_sha256": "4fa02073c942e5908b637d5dd575e065c9a85eaa144c132ead511887ce7e0482",
+      "sha256": "9bf0a400b493114379a7c71beaf29539c09ed55f975d5ab88ba2819bb268c357",
+      "note": "Background chat admission, moderation and ordered source records."
     },
     {
       "path": "src/ravora/twitch_playback_recovery.py",
@@ -4312,9 +4343,9 @@
       "path": "src/ravora/world_report.py",
       "kind": "copied",
       "source": "src/ravora/world_report.py",
-      "source_sha256": "b0d49a1fb7da8538a35d836b24e0a73fa02de969cc4ef8f819589553eed7961c",
-      "sha256": "b0d49a1fb7da8538a35d836b24e0a73fa02de969cc4ef8f819589553eed7961c",
-      "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
+      "source_sha256": "ee4162a55d20a6b8fab1b454d4562ff89ec236d999271aa36dce32430d2b5656",
+      "sha256": "ee4162a55d20a6b8fab1b454d4562ff89ec236d999271aa36dce32430d2b5656",
+      "note": "Shared eligibility rules for response and participation metrics."
     },
     {
       "path": "src/ravora/world_sources.py",
@@ -5000,9 +5031,9 @@
       "path": "tests/test_ray_public.py",
       "kind": "adapted",
       "source": "tests/test_ray_public.py",
-      "source_sha256": "70f040e209be68427c44c7cb74a7500e640910d9385d4f3ce26d86396a141848",
-      "sha256": "267cc2a5b625b7b96d875c00a35743e008812e1a18c0db96bfcc9da37601bfe9",
-      "note": "Offline studio regression using synthetic inputs."
+      "source_sha256": "620c66a491cc8eb62cb57fc8d1eb018b3cb3413fbdb6d7f5a0dfefacf31f7b5e",
+      "sha256": "612b2b446078b6fd57b2a30f4979c398d88f0d0ff55679303228a9d445ba5661",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_ray_self_disclosure.py",
@@ -5094,9 +5125,9 @@
       "path": "tests/test_studio_observations.py",
       "kind": "adapted",
       "source": "tests/test_studio_observations.py",
-      "source_sha256": "b385b098fd38331c381d0f55bf6bab909c62619c426b6f3520e918ae59f16216",
-      "sha256": "ebeefbe740419342c11b308e4a47aec4d221018f1bdfeaef8f15be171d116406",
-      "note": "Bounded retries when the program observation database is busy."
+      "source_sha256": "7460c0b959960fdfa5ab35ab3a8b2663f33108edbf6927f9c3b3b089393943e6",
+      "sha256": "6781d7a0d589a26b8f2d3b24822f0cdb9c41c06511311342dd6ea1240dc13a1b",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_studio_operator.py",
@@ -5174,9 +5205,9 @@
       "path": "tests/test_twitch_intake.py",
       "kind": "adapted",
       "source": "tests/test_twitch_intake.py",
-      "source_sha256": "b90e14b743d5e90a863703816a622daeee9aae037b5ddc760f66e24329a141f0",
-      "sha256": "76fa7b1c0b4da27a964c19fe6a8d11ae9fc650a9dafad5b86cef14a2461d5f9c",
-      "note": "Offline studio regression using synthetic inputs."
+      "source_sha256": "df5a071643e1cc6ae94ea88e53bd3fd8c029d3d23ec1676ae7f53a94b3065ad8",
+      "sha256": "fd6d64371075894e94f27253b2f210eed5974bf90badf80c6dc7cbdac5c4dbd5",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_twitch_irc.py",
@@ -5214,9 +5245,9 @@
       "path": "tests/test_twitch_playout.py",
       "kind": "adapted",
       "source": "tests/test_twitch_playout.py",
-      "source_sha256": "45d7b3ee875930c96e020814c0683295bb20cdeefff7c696eb0683e032c47bcb",
-      "note": "Synthetic regression checks for the portable studio.",
-      "sha256": "c24aa3f1350807b63126af786458a2dd3c051f93d49bec886bdd9463cb2fe6dd"
+      "source_sha256": "6e6bc4da99eea6a3b443988fc6ea03a8218208432ba9fbb3df1d01908095cb30",
+      "sha256": "61e7ec64d0d2f3702afb764a0c8377077d06dac166d8e078f2969140787fd228",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_twitch_prestart.py",
@@ -5349,9 +5380,9 @@
       "path": "tests/test_world_topics.py",
       "kind": "adapted",
       "source": "tests/test_world_topics.py",
-      "source_sha256": "97ebaccfdd971119f1c740c7fe4296f93d760edfc7f01bec905c73241e397400",
-      "sha256": "2b8a01661e5533fa0000ee986492e4ba2b52b35a3b2946885bcfe11c98deaf72",
-      "note": "Offline regression coverage for the portable studio."
+      "source_sha256": "2f0952026c6469b9038b6e6d752fe29b5975a97a647db246aa41d85ee150a7e2",
+      "sha256": "71f9e91b4966c30319255f5c96662eb94417fb7ea3c6d4b103f43909fc444ded",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_youtube_broadcast.py",
@@ -5365,9 +5396,9 @@
       "path": "tests/test_youtube_live.py",
       "kind": "adapted",
       "source": "tests/test_youtube_live.py",
-      "source_sha256": "a23a57c928c55afd09546b652321f773bb5baab7bb981c9b61f8a927cbb447c2",
-      "sha256": "69621f2278683c0649e7232af7685fb220e335020eee454731fec60c7995c7fd",
-      "note": "Offline regression coverage for the portable studio."
+      "source_sha256": "e75ae8b5f44c8418475946c6593a1b738c714a9c6802467861131977412c85e8",
+      "sha256": "265fcaeaa5d58915dad5173a40100da30a50b69c467ee8eb2ce3ebc59b93f9e5",
+      "note": "Synthetic regression coverage for viewer audio, chat intake and reports."
     },
     {
       "path": "tests/test_youtube_stream.py",

@@ -140,6 +140,26 @@ analysis supplies tentative delivery cues. A stop request takes priority over
 playful delivery. No trained voice weights, speaker recordings or personal
 profiles are included. See the [studio controls](studio-operations.md).
 
+## When a viewer reply enters history
+
+The [speech controller](../src/ravora/conversation.py) gives each turn its own
+history, cancellation state and queue. [Text generation](../src/ravora/reply_generation.py),
+[provider accounting](../src/ravora/turn_providers.py) and [sentence synthesis](../src/ravora/turn_audio.py)
+use that turn until it completes or is cancelled.
+
+For a live viewer reply, the [program](../src/ravora/live_program.py) checks each
+audio chunk accepted for playback. The writer must acknowledge all its frames.
+At least one frame with a Ray signal must also contain a dry 16-bit sample with
+absolute value 33 or more. Host audio, music and reverb alone cannot qualify.
+A streaming prefix belongs to the first sentence only.
+
+A silent chunk cancels the reply with `REPLY_AUDIO_SILENT`. A missing write
+acknowledgement gives `REPLY_AUDIO_INCOMPLETE`. The cancelled turn can retain
+diagnostic text, but the exchange stays out of played history and creates no
+memory extraction job. The check ends at the program writer. Independent
+[player matching](studio-observations.md#import-independent-evidence) measures delivery.
+[Playback tests](../tests/test_twitch_playout.py)
+
 ## Topic changes and recall
 
 Ray can offer a brief impression of a co-host's news or take the first step in

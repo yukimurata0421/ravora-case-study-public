@@ -77,6 +77,44 @@ def normalize_youtube(item,chat_id,source='youtube'):
                    timestamp(snippet.get('publishedAt')))
 
 
+class TwitchBatch:
+    """One transaction segment between deletions. Nothing here survives a retry."""
+
+    def __init__(self, inbox, db, posts):
+        self.inbox, self.db = inbox, db
+        self.posts = posts
+        self.seen = None
+        self.moderation = None
+        self.rejected = []
+        self.audit_changes = 0
+
+    def prior(self, receipt):
+        if self.seen is None:
+            ids = json.dumps([c.receipt for _, c in self.posts])
+            self.seen = dict(self.db.execute("""SELECT s.id,i.reason FROM source_events s
+                LEFT JOIN comment_inbox i ON i.receipt=s.id WHERE s.id IN (SELECT value FROM json_each(?))""", (ids,)))
+        return (self.seen[receipt],) if receipt in self.seen else None
+
+    def suppress(self, comment, received):
+        if self.moderation is None:
+            from ravora.twitch_moderation import ModerationBatch
+            self.moderation = ModerationBatch(self.db, self.inbox.session, self.posts)
+        return self.moderation.suppress(comment, received)
+
+    def flush(self):
+        if not self.rejected:
+            return
+        # Retain the original, ordered evidence and studio triggers without a
+        # read or a pair of INSERT statements for every suppressed message.
+        before = self.db.total_changes
+        values = ','.join('(?,?,?,?,?,?,?,?,?,?,?,?,?,?)' for _ in self.rejected)
+        params = [value for _, _, row in self.rejected for value in row]
+        self.db.execute(f'INSERT INTO comment_inbox VALUES {values}', params)
+        self.inbox.store.record_sources(self.db, [(t, c) for t, c, _ in self.rejected])
+        self.rejected.clear()
+        self.audit_changes += self.db.total_changes - before
+
+
 class CommentInbox:
     def __init__(self,store:MemoryStore,*,capacity=5,ttl=45,session=None,clock=time.time,scope='offline',relationships_enabled=True):
         if scope not in ('offline','cloud'):raise ValueError('INVALID_RELATIONSHIP_SCOPE')
@@ -96,32 +134,46 @@ class CommentInbox:
             db.execute('DELETE FROM comment_inbox WHERE received<?',(clock()-86400,))
             db.execute('DELETE FROM youtube_cursors WHERE updated<?',(clock()-86400,))
 
-    def _put(self,db,comment,*,warm_start=None,relationship_evidence=None,received_at=None):
+    def _put(self,db,comment,*,warm_start=None,relationship_evidence=None,received_at=None,twitch_batch=None):
         now=self.clock();status='queued';reason=None
         received = now if received_at is None else received_at
         candidate = None
         suppressed = None
-        if db.execute('SELECT 1 FROM source_events WHERE id=?',(comment.receipt,)).fetchone():
+        if twitch_batch:
+            prior = twitch_batch.prior(comment.receipt)
+        else:
+            prior = db.execute("""SELECT i.reason FROM source_events s LEFT JOIN comment_inbox i
+                ON i.receipt=s.id WHERE s.id=?""", (comment.receipt,)).fetchone()
+        if prior:
             if self.viewer_names and comment.source in VIEWER_PLATFORMS:
-                prior = db.execute('SELECT reason FROM comment_inbox WHERE receipt=?', (comment.receipt,)).fetchone()
-                if not (prior and (prior[0] or '').startswith('twitch_')):
+                if not (prior[0] or '').startswith('twitch_'):
                     viewer_recognition.fill_missing_name(db,comment,self.scope,now)
             return 'duplicate'
         if comment.source in VIEWER_PLATFORMS and not comment.author_id.strip():
             raise ValueError('INVALID_COMMENT_FIELD')
-        self._expire(db,now)
+        if not twitch_batch or not twitch_batch.moderation:
+            self._expire(db,now)
         if comment.published_at>received+30:status,reason='dropped','future_timestamp'
         elif now-min(received,comment.published_at)>=self.ttl:status,reason='expired','comment_too_old'
         elif warm_start is not None and comment.published_at<warm_start:status,reason='dropped','startup_history'
         elif (comment.source=='twitch' and self.twitch_moderation
-              and (suppressed := self.twitch_moderation(db,self.session,comment,received))):
+              and (suppressed := (twitch_batch.suppress(comment, received) if twitch_batch else
+                                  self.twitch_moderation(db,self.session,comment,received)))):
             status,reason='dropped',suppressed
         elif self.speaker_rotation and comment.source in VIEWER_CHAT_SOURCES:
             status,reason,candidate = chat_selection.admission(db,self,comment,received)
         elif db.execute("SELECT COUNT(*) FROM comment_inbox WHERE session=? AND status='queued'",(self.session,)).fetchone()[0]>=self.capacity + (comment.source=='live-host'):status,reason='dropped','queue_full'
         elif db.execute("SELECT 1 FROM comment_inbox WHERE session=? AND viewer=? AND status IN ('queued','claimed','processing')",(self.session,comment.viewer)).fetchone():status,reason='dropped','viewer_already_pending'
-        row=db.execute('INSERT OR IGNORE INTO comment_inbox VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-            (comment.receipt,self.session,comment.source,comment.stream_id,comment.message_id,comment.viewer,comment.display_name,comment.text,comment.published_at,received,min(received+self.ttl,comment.published_at+self.ttl),status,reason,None))
+        values = (comment.receipt,self.session,comment.source,comment.stream_id,comment.message_id,
+                  comment.viewer,comment.display_name,comment.text,comment.published_at,received,
+                  min(received,comment.published_at)+self.ttl,status,reason,None)
+        if twitch_batch:
+            twitch_batch.seen[comment.receipt] = reason
+            if suppressed:
+                twitch_batch.rejected.append((received, comment, values))
+                return status
+            twitch_batch.flush()
+        row=db.execute('INSERT OR IGNORE INTO comment_inbox VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', values)
         if row.rowcount:
             if candidate and status=='queued':
                 db.execute("""INSERT INTO chat_candidates(receipt,waiting_since,ticket,reply_parent)

@@ -186,6 +186,19 @@ class ProjectionTests(unittest.TestCase):
         slot = next(s for s in v['slots'] if s['id']=='en-11')
         self.assertEqual((slot['broadcasts'],slot['eligible'],slot['unique_viewers']), (0,0,None))
 
+    def test_moderation_excluded_from_public_cohort_and_repeat_days(self):
+        start = datetime(2026,11,29,20,tzinfo=JST).timestamp()
+        self.broadcast(start, [('a',1),('a',6),('b',7)])
+        self.broadcast(start+86400, [('a',1)])
+        with self.store.connect() as db:
+            db.execute("""UPDATE studio_inputs SET status='dropped',played_at=NULL,
+                        intake_reason='twitch_blocked' WHERE received>?""", (start+6,))
+            db.execute("""UPDATE studio_inputs SET status='cancelled',played_at=NULL,
+                        reason='twitch_flood_pending' WHERE received=?""", (start+6,))
+            result = project(db,start+86500)
+        self.assertEqual(result['totals']['cohort'], dict(first_seen=1, replied=1, spoke_again=0))
+        self.assertEqual(result['totals']['repeat_viewers'], dict(speakers=1, on_two_or_more_days=0))
+
     def test_cohort_uses_first_observed_broadcast_and_own_reply(self):
         start = datetime(2026,11,29,20,tzinfo=JST).timestamp()
         self.broadcast(start, [('a',1),('b',2),('b',5),('a',6),('c',8)])

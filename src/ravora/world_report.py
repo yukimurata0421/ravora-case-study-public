@@ -4,7 +4,7 @@ import json
 import sqlite3
 import time
 
-from ravora.studio_report import elapsed, estimate, jst, timing
+from ravora.studio_report import elapsed, eligible_comment, estimate, jst, timing
 
 
 def report(main, cache, session, *, excluded=(), now=None):
@@ -32,7 +32,7 @@ def report(main, cache, session, *, excluded=(), now=None):
             reason = 'test'
         elif r['viewer'] in excluded:
             reason = 'known_operator_or_bot'
-        elif r['status'] == 'removed' or r['intake_reason'] in ('startup_history','future_timestamp','comment_too_old'):
+        elif not eligible_comment(r['status'], r['intake_reason'], r['reason']):
             reason = 'removed_or_ineligible'
         elif any(r['viewer']==v and a<=r['received']<=b for v,a,b in spam):
             reason = 'reviewed_spam_window'

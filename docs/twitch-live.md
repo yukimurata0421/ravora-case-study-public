@@ -97,6 +97,20 @@ interval may be lost. The operator status identifies which route is reading.
 
 ## Chat review and playback recovery
 
+EventSub and IRC put chat and deletions into a shared queue of up to 64 events.
+When the queue fills, the readers wait for space. The
+[background writer](../src/ravora/twitch_intake.py) reuses a SQLite connection
+and waits up to 4 ms to group up to eight events before taking a write lock.
+With the built-in moderation policy it reads duplicate IDs, blocks and recent
+activity in batches, applies decisions in order and writes consecutive
+rejections together. A deletion splits the batch so subsequent decisions use
+the updated history. Accepted messages still need individual queue and viewer
+updates on the worker.
+
+The program can pick up a reply after the transaction commits. A batch that
+only records blocked posts leaves the on-screen chat alone.
+[Queue tests](../tests/test_twitch_intake.py) · [Response rates](studio-observations.md#read-a-studio-database)
+
 Ray screens incoming messages for short bursts from the same account. A sustained incident can enter the review queue. To send bounded, redacted excerpts to the configured review provider, enable `chat_provider_review = true` under `[twitch_live]` in the studio TOML and enable cloud calls. Review dispatch uses the scheduled budget. The operator can inspect an incident with `ravora-twitch-schedule moderation-list` and `moderation-show --incident ID`. A durable local block requires `moderation-approve --incident ID`, a spam verdict and matching, unexpired evidence. These commands affect Ray's intake for that channel. [Review tests](../tests/test_twitch_moderation.py)
 
 Scheduled startup retries transient preflight failures under the original slot claim. Opening the media writer ends eligibility for a startup retry. During an established slot, a reconnect can leave the sender writing while the public player stays offline. Set `RAVORA_TWITCH_PLAYER_CLIENT_ID` to a public web-player client identifier in the environment or the private studio `.env` to enable the playlist check. The studio checks the configured channel, the media generation and repeated offline observations before reopening the writer. Unknown player responses leave the current writer running. [Preflight tests](../tests/test_twitch_prestart.py) and [playback recovery tests](../tests/test_twitch_playback_recovery.py)

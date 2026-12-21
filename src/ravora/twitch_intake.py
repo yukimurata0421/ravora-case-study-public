@@ -1,12 +1,19 @@
 """Bounded Twitch ingress. A single writer publishes only committed admissions."""
 from collections import Counter, deque
+from contextlib import ExitStack
 from dataclasses import dataclass
+from itertools import groupby
 import logging
 import sqlite3
 import threading
 
 from ravora.twitch_language_hint import remember_language
-from ravora.comments import Comment, clean, provider_name, timestamp
+from ravora.comments import Comment, TwitchBatch, clean, provider_name, timestamp
+from ravora.twitch_moderation import suppress
+
+
+BATCH_SIZE = 8
+COALESCE_SECONDS = .004
 
 
 @dataclass(frozen=True)
@@ -40,9 +47,10 @@ def chat_event(reader, metadata, payload, identity):
 
 
 class TwitchIntake:
-    def __init__(self, reader, insert):
+    def __init__(self, reader, insert, *, batch_moderation=False):
         self.reader = reader
         self.insert = insert
+        self.batch_moderation = batch_moderation
         self.pending = deque()
         self.changed = threading.Condition()
         self.closing = False
@@ -73,23 +81,37 @@ class TwitchIntake:
         self.worker.join()
 
     def _run(self):
+        with ExitStack() as stack:
+            self._drain(stack)
+
+    def _drain(self, stack):
+        # The writer thread owns the handle. Never hold a transaction while
+        # waiting for input, doing language detection or notifying the studio.
+        db = None
         while True:
             with self.changed:
                 self.changed.wait_for(lambda: self.pending or self.closing)
                 if not self.pending:
                     return
-                # Never wait for a second comment; take only what is already available.
-                batch = [self.pending.popleft() for _ in range(min(8, len(self.pending)))]
+                if self.batch_moderation:
+                    # Group socket bursts before acquiring the writer lock. Do not delay deletions.
+                    self.changed.wait_for(lambda: self.closing or len(self.pending) >= BATCH_SIZE
+                                          or any(isinstance(e, Deletion) for _, e in self.pending),
+                                          timeout=COALESCE_SECONDS)
+                batch = [self.pending.popleft() for _ in range(min(BATCH_SIZE, len(self.pending)))]
                 self.changed.notify_all()
             committed = False
             try:
+                if db is None:
+                    db = stack.enter_context(self.reader.inbox.store.connect())
                 try:
-                    removed = self._persist(batch)
+                    removed = self._persist(db, batch)
                 except sqlite3.OperationalError as exc:
-                    # A busy/locked transaction has rolled back on connection close.
-                    if (getattr(exc, 'sqlite_errorcode', 0) & 255) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    # Retry only after the SQLite transaction context has rolled back.
+                    if db.in_transaction or (getattr(exc, 'sqlite_errorcode', 0) & 255) not in (
+                            sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                         raise
-                    removed = self._persist(batch)
+                    removed = self._persist(db, batch)
                 committed = True
                 if removed and self.reader.on_removed:
                     self.reader.on_removed()
@@ -102,23 +124,37 @@ class TwitchIntake:
                 logging.getLogger(__name__).exception('TWITCH_INBOX_WRITE_FAILED')
                 return
 
-    def _persist(self, batch):
+    def _persist(self, db, batch):
         reader = self.reader
         inbox = reader.inbox
         counts = Counter()
         removed = {}
+        audit_changes = 0
         with reader.event_lock:
-            with inbox.store.connect() as db:
+            with db:
                 db.execute('BEGIN IMMEDIATE')
-                for received, event in batch:
-                    if event.message_id in reader.deleted_ids or event.message_id in removed:
+                before = db.total_changes
+                # A deletion changes both the recent window and the duplicate tombstones.
+                for deleting, group in groupby(batch, lambda pair: isinstance(pair[1], Deletion)):
+                    events = [(t, e) for t, e in group
+                              if e.message_id not in reader.deleted_ids and e.message_id not in removed]
+                    if deleting:
+                        for _, event in events:
+                            if event.message_id not in removed:
+                                inbox._remove(db, 'twitch', event.channel, event.message_id)
+                                removed[event.message_id] = None
                         continue
-                    if isinstance(event, Deletion):
-                        inbox._remove(db, 'twitch', event.channel, event.message_id)
-                        removed[event.message_id] = None
-                    else:
-                        counts[self.insert(db, event, received_at=received)] += 1
-                display_changed = bool(db.total_changes or removed)
+                    context = TwitchBatch(inbox, db, events) if events and self.batch_moderation else None
+                    options = dict(twitch_batch=context) if context else {}
+                    for received, event in events:
+                        status = self.insert(db, event, received_at=received, **options)
+                        counts[status] += 1
+                    if context:
+                        context.flush()
+                        audit_changes += context.audit_changes
+                        if context.moderation:
+                            audit_changes += context.moderation.audit_changes
+                display_changed = bool(db.total_changes - before > audit_changes or removed)
             reader.deleted_ids.update(removed)
             while len(reader.deleted_ids) > 4096:
                 reader.deleted_ids.popitem(last=False)
@@ -145,7 +181,8 @@ def attach_intake(program, reader):
     """Install the commit-before-playout writer before starting either reader."""
     if getattr(reader, 'intake', None) is not None:
         return True
-    intake = TwitchIntake(reader, reader.inbox._put)
+    inbox = reader.inbox
+    intake = TwitchIntake(reader, inbox._put, batch_moderation=inbox.twitch_moderation is suppress)
     with reader.event_lock:
         intake.worker.start()
         reader.intake = intake

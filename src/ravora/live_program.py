@@ -58,6 +58,44 @@ class MonitorClip:
     wav: bytes
 
 
+class ReplyPlayback:
+    """Only frames accepted by the program writer can complete a viewer reply."""
+
+    def __init__(self):
+        self.claimed = set()
+        self.voiced = set()
+        self.written = 0
+        self.incomplete = False
+
+    def start(self, clip):
+        # Streaming prefixes belong to sentence zero. An optional extension that
+        # missed its deadline is never claimed and needs no acknowledgement.
+        if hasattr(clip, 'chunk_index'):
+            self.claimed.add(clip.chunk_index)
+        self.written = clip.position
+
+    def encoded(self, clip, signal):
+        if self.written != clip.frame_start:
+            self.incomplete = True
+        self.written = clip.position
+        index = getattr(clip, 'chunk_index', 0)
+        if signal and index not in self.voiced:
+            # Exclude the reverb tail, frame padding and any host/BGM audio.
+            dry = np.frombuffer(clip.pcm[clip.frame_start:clip.position], dtype='<i2')
+            if np.any(np.abs(dry.astype(np.int32)) >= 33):
+                self.voiced.add(index)
+
+    def finish(self, clip):
+        if self.written < len(clip.pcm):
+            self.incomplete = True
+
+    def error(self):
+        if self.incomplete or not self.claimed:
+            return 'REPLY_AUDIO_INCOMPLETE'
+        if self.claimed - self.voiced:
+            return 'REPLY_AUDIO_SILENT'
+
+
 class LiveProgram:
     def __init__(self, pipeline, audio_directory, *, host_language=None, reply_profiles=None,
                  onset_dbfs=None, silence_ms=800, host_trim_db=0.0, host_mic_cleanup=True,
@@ -138,6 +176,7 @@ class LiveProgram:
         self.prefetch_revision = None
         self.prefetched_comment = None
         self.viewer_receipt = None
+        self.reply_playback = None
         self.frame_signal = self.last_signal = self.last_audible_turn = None
         self.on_air_opening = None
         self.series_caption = None
@@ -477,6 +516,7 @@ class LiveProgram:
             self.drain_host = False
         self.prefetched_comment = comment if pending else None
         self.viewer_receipt = receipt if viewer_comment else None
+        self.reply_playback = ReplyPlayback() if viewer_comment else None
         self.prefetch_revision = None
         if pending:
             self.turn_started = pending.started
@@ -638,6 +678,7 @@ class LiveProgram:
         self.history_until = self.frame + 6 * FPS if played else 0
         self.history_receipt = self.viewer_receipt if played else None
         self.viewer_receipt = None
+        self.reply_playback = None
         if self.host_turn:
             adapter = getattr(self.bridge.controller, 'text', None)
             if hasattr(adapter, 'cohost_features'):
@@ -908,6 +949,8 @@ class LiveProgram:
                            **extra), mixed
 
     def _prepare_ray_audio(self, name, *, final):
+        if self.reply_playback:
+            self.reply_playback.start(self.clip)
         start = self.clip.position
         if getattr(self.clip, 'close_up', False):
             self.reverb.reset()
@@ -987,11 +1030,17 @@ class LiveProgram:
         if self.clip and self.clip.done:
             if self.host_turn and getattr(self.clip, 'chunk_index', None) == 0 and self.last_signal:
                 self.host_lead_end = self.frame * SAMPLES
+            if self.reply_playback:
+                self.reply_playback.finish(self.clip)
             if self.emotion_turn:
                 self.emotion_turn.finish_clip()
             extension = getattr(self.bridge.controller, 'extension_turn', None)
             if extension is not None and extension.current_chunk is not None:
-                extension.completed.add(extension.current_chunk)
+                if self.reply_playback and self.reply_playback.error():
+                    # No optional review should wait for the onset of a silent base sentence.
+                    extension.expired.set()
+                else:
+                    extension.completed.add(extension.current_chunk)
                 extension.current_chunk = None
             self.clip = self.monitor = None
         extension = getattr(self.bridge.controller, 'extension_turn', None)
@@ -1143,8 +1192,18 @@ class LiveProgram:
             caption, pcm = self.clip.take()
             return Stage(self.clip.speaker, caption, expression, motion,
                          highlight=self.clip.highlight, mouth=self.clip.mouth, caption_font=self.clip.caption_font), pcm
+        if self.reply_playback and self.clip:
+            # A streaming prefix may already have filled the entire claimed WAV.
+            # Close the clip through the same completion path on the next frame.
+            return Stage(), SILENCE
         if self.generated and not self.bridge.worker.is_alive():
             opening = self.pipeline.active_followup
+            if self.reply_playback and (error := self.reply_playback.error()):
+                self.failed += 1
+                self.last_error = error
+                self.pipeline.cancel(error)
+                self._end()
+                return Stage(), SILENCE
             played = self.pipeline.played(self.token, program_latency=self.latency)
             if played:
                 if self.last_signal:
@@ -1219,6 +1278,9 @@ class LiveProgram:
 
     def encoded(self, stage):
         with self.lock:
+            if (getattr(self, 'reply_playback', None) and self.clip and stage.speaker == 'Ray'
+                    and self.bridge.fence.current(self.token)):
+                self.reply_playback.encoded(self.clip, self.frame_signal)
             turn = getattr(self, 'desk_turn', None)
             if (turn and (turn.closing or turn.decision) and not turn.announced and stage.speaker == 'Ray' and self.clip
                     and getattr(self.clip, 'chunk_index', None) == turn.stamp_index
