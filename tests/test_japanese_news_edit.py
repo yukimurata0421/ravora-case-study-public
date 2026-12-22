@@ -20,6 +20,25 @@ spoken_minutes = ready.spoken_minutes
 
 
 class EditingTests(TestCase):
+    def test_optional_questions_cannot_fill_a_short_mixed_news_slot(self):
+        a = article()
+        report = Line('discussion', 0, '試験運行が始まるよ。', a.edition.url, a.edition.title,
+                      'ja-news/report/0', 'a'*64, a.expires)
+        q = replace(report, check='ja-news/question/hook-radio', text='どっちがいい？')
+        answer = replace(report, check='ja-news/view/answer-radio', text='私は電車で行きたいな。')
+        timing = {}
+        known = {prep.duration_key(SLOT, l.text): sec for l,sec in ((report,11.8),(q,4),(answer,8))}
+        with (patch.object(Desk, '__init__', return_value=None),
+              patch.object(Desk, 'edition', return_value=(replace(a, planned_minutes=10), a,
+                                                         replace(a, edition=replace(a.edition,subject='別の題材'),
+                                                                 discovery='unsupported'))),
+              patch('ravora.japanese_news_desk.paragraphs', return_value=[(report,), (q,answer)])):
+            minutes, stories, missing = spoken_minutes(None, SLOT, mixed=True, measured=known, breakdown=timing)
+        self.assertEqual((minutes, stories['deep'],stories['news'], missing), (.1, 1, 0, 0))
+        self.assertEqual((timing['measured_chunks'], timing['total_chunks']), (1, 1))
+        self.assertEqual(timing['optional_exchange_minutes'], .2)
+        self.assertEqual(timing['planned_features'],[dict(body_seconds=11, estimated_chunks=0)])
+
     def test_fix_only_supported_digits(self):
         date = '2026-12-09'
         raw = '定年の一次年前から二〇六年度まで。'

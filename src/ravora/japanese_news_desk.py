@@ -400,6 +400,10 @@ class Desk:
         removed = superseded(stories)
         return tuple(a for a in stories if a.edition.url not in removed)
 
+    def due_features(self, now, start):
+        return {a for i, a in enumerate(self.deep)
+                if now >= start + DEEP_AT[min(i, len(DEEP_AT)-1)]*60}
+
     def items(self, now, start, done=(), *, include_future=False, unavailable=()):
         """Short news in listing order, with each deep dive ahead of them once it is due.
 
@@ -409,7 +413,8 @@ class Desk:
         eligible = {id(a) for a in self.edition(now) if a.topic_key not in done and a.edition.url not in unavailable}
         shorts = [a for a in self.rows.values() if id(a) in eligible]
         waiting = [(i, a) for i, a in enumerate(self.deep) if id(a) in eligible]
-        due = [a for i, a in waiting if now >= start + DEEP_AT[min(i, len(DEEP_AT)-1)]*60]
+        scheduled = self.due_features(now, start)
+        due = [a for _, a in waiting if a in scheduled]
         if not due and not shorts and waiting:
             due = [waiting[0][1]]
         # Alternate a trend with a news story so neither half of the show runs dry first.

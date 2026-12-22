@@ -1,5 +1,5 @@
 """日本語の参加企画。進行と画面の書き込みは LiveProgram の送出スレッドだけが行う。"""
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass
 import logging
 import sqlite3
@@ -9,6 +9,7 @@ import unicodedata
 
 from ravora.desk_decision import Cue, Decision, DeskTurn, RANKS, VERDICTS, eligible
 from ravora.desk_bank import DB_NAME, History, lineup, plan
+from ravora.japanese_speech import style_marks
 from ravora.ray_character import CharacterOpening
 from ravora.settings import SettingsError
 
@@ -88,6 +89,19 @@ def grade_options(items, placed, item):
     return tuple(options)
 
 
+def editorial_options(items, placed, item, options):
+    """通常判定が予備判定から三段以上逆転するのを防ぐ。異議・持ち込みは別に審議する。"""
+    # S と F を最後に無理やり付けずに済むよう、残りの品で両端を埋められるかも見る。
+    def fits(name, rank):
+        return abs(RANKS.index(items[name][0]) - RANKS.index(rank)) <= 2
+
+    missing = {'S','F'} - {v for k,v in placed.items() if k in items}
+    remaining = items.keys() - placed.keys() - {item}
+    possible = {r for r in missing if any(fits(k,r) for k in remaining)}
+    nearby = tuple(r for r in options if fits(item,r))
+    return tuple(r for r in nearby if missing - {r} <= possible) or nearby or options
+
+
 class DeskShow:
     @classmethod
     def for_slot(cls, stack, state, mode, window):
@@ -116,6 +130,8 @@ class DeskShow:
         self.judge_seconds = deck.judge_seconds
         self.judge_started = None
         self.news_waiting = None
+        self.last_reply = self.last_question = -float('inf')
+        self.styles = deque(maxlen=3)
         self.closing = False
         self.case_index = 0
         self.appeals = {}
@@ -129,6 +145,21 @@ class DeskShow:
     @property
     def now(self):
         return max(0., self.clock() - self.start)
+
+    @property
+    def participating(self):
+        return self.now - self.last_reply < 180
+
+    def wants_question(self, *, news=False):
+        if self.mode != 'news_tier':
+            return True
+        # 一問ごとに自己回答と待ち時間が伴う。反応のない間も参加の入口は定期的に残す。
+        interval = (60 if news else 45) if self.participating else (180 if news else 120)
+        return self.now - self.last_question >= interval
+
+    def question_played(self):
+        self.last_question = self.now
+        return 15 if self.participating else 6
 
     def news_end_reason(self, series, *, preparing=False):
         """送出中の発話は切らない。読み始めた記事には最大3分の猶予をとる。"""
@@ -210,6 +241,7 @@ class DeskShow:
             if inbox.removed_turn(origin):
                 del self.additions[item], self.placed[item]
                 self.recent.clear()
+                self.styles.clear()
                 self.question = ''
                 self.history = [move for move in self.history if move.item != item]
                 if self.focus == item:
@@ -218,12 +250,16 @@ class DeskShow:
     def _tier(self, item, *, kind='tier', owner='', comment='', proposed=''):
         before = self.placed.get(item, '')
         options = grade_options(self.items, self.placed, item)
+        if kind == 'tier':
+            options = editorial_options(self.items, self.placed, item, options)
         rank, reason = self.items.get(item, ('B', '途中からでもこの表に割り込める意外性は好き'))
         if kind == 'objection':
             rank = proposed or before or rank
+            if item in self.items and rank != self.items[item][0]:
+                reason = f'「{item}」の見方を、{self.rule}という点でもう一度考えたよ'
         if rank not in options:
-            rank = before or options[0]
-            reason = 'ほかの候補と比べると、この基準では差をつけたい'
+            rank = before or min(options, key=lambda r: abs(RANKS.index(r) - RANKS.index(rank)))
+            reason = f'「{item}」は今の顔ぶれで、{self.rule}を重視して考えたよ'
         if kind == 'objection':
             options = tuple(r for r in options if r in (rank, before)) if proposed else options
             lead = f'{item}の異議、聞こう！'
@@ -242,9 +278,12 @@ class DeskShow:
         remaining = tuple(k for k in self.remaining if k != item)
         question = ('これで表が完成！一番動かしたいのはどれ？' if not remaining and item in self.remaining
                     else 'みんななら何ランクにする？' if kind == 'tier' else '')
+        ask_listener = kind == 'tier' and self.wants_question()
         return Cue(kind, item, lead, options, Decision(rank, (reason+'。', second)),
                    theme=self.theme, rule=self.rule, board=tuple(self.placed.items()), remaining=remaining,
-                   before=before, comment=comment, owner=owner, origin=self.additions.get(item, ''), question=question,
+                   before=before, comment=comment, owner=owner, origin=self.additions.get(item, ''),
+                   question=question if ask_listener else '', ask_listener=ask_listener,
+                   recent_style=tuple(mark for marks in self.styles for mark in marks),
                    recent=tuple((key, self.placed[key], remark) for key, remark in list(self.recent.items())[-3:]))
 
     def _case(self, item, verdict, reason, tip, *, owner='', appeal='', origin=''):
@@ -370,7 +409,7 @@ class DeskShow:
             self.last_case = None
         if turn and not turn.cue.owner:
             self.offered = turn.cue.item
-            self.next_auto = self.now + (50 if turn.cue.judge else 12)
+            self.next_auto = self.now + (50 if turn.cue.judge else 0 if self.mode == 'news_tier' else 12)
             self.music_at = float('inf')
         if turn and not turn.cue.judge:
             self.focus = turn.cue.item
@@ -434,10 +473,23 @@ class DeskShow:
         if turn and turn.announced:
             # 声の終端を起点にする。完走した表は少し長く残す。
             completed = not turn.cue.judge and not self.remaining
-            self.wait_until = self.now + (30 if completed else 12)
+            pause = 30 if completed else 12
+            asked = played and bool(turn.question)
+            if not turn.cue.judge and self.mode == 'news_tier':
+                if completed:
+                    pause = 24 if self.participating else 10
+                elif asked:
+                    pause = 12 if self.participating else 6
+                else:
+                    pause = 6 if self.participating else 3
+            self.wait_until = self.now + pause
             self.music_at = self.now + (12 if turn.cue.judge else 0)
             if not turn.cue.judge and played and turn.cue.item == self.focus:
-                self.question = turn.decision.question
+                self.question = turn.question
+                if asked:
+                    self.question_played()
+                if turn.cue.kind == 'tier' and not self.additions:
+                    self.styles.append(style_marks(''.join((*turn.decision.lines, *turn.decision.after))))
         elif turn and not turn.cue.owner:
             self.next_auto = self.now + (12 if not played else 40)
 

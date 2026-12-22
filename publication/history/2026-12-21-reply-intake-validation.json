@@ -1,0 +1,79 @@
+{
+  "status": "PASS_VIEWER_REPLIES_AND_CHAT_INTAKE",
+  "validated_at_jst": "2026-12-21T11:00:52+09:00",
+  "scope": "Offline installed package, temporary SQLite databases, synthetic chat, generated PCM fixtures and local playback callbacks.",
+  "checks": {
+    "python_version": "3.14.4",
+    "installed_with_media": {
+      "discovered": 1561,
+      "passed": 1551,
+      "skipped": 10,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_without_media": {
+      "discovered": 1353,
+      "passed": 1151,
+      "skipped": 202,
+      "errors": 0,
+      "failures": 0
+    },
+    "additional_grpc_subset": {
+      "discovered": 12,
+      "passed": 12,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
+    "browser_timing_tests": 14,
+    "cli": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "viewer_playback": {
+      "two_sentence_cases": 4,
+      "fully_audible_played": 1,
+      "partly_or_fully_silent_played": 0,
+      "history_entries_from_silent_replies": 0,
+      "extraction_jobs_from_silent_replies": 0
+    },
+    "response_rate": {
+      "messages": 4,
+      "moderated": 3,
+      "eligible": 1,
+      "within_five_seconds": 1,
+      "returned_after_reply": 0,
+      "rate_with_one_additional_queue_miss": 0.5
+    },
+    "chat_burst": {
+      "repetitions": 3,
+      "messages_per_run": 124,
+      "block_table_reads_per_run": 16,
+      "eligible_per_run": 12,
+      "scope": "Two busy senders and four single posts via alternating local EventSub and IRC callbacks. Counts depend on batch composition."
+    },
+    "external_socket_guard_rejections_in_passing_runs": 0,
+    "publication": {
+      "files": 695,
+      "hashes": 693,
+      "unexpected_files": 0,
+      "private_defaults": 0,
+      "broken_local_links": 0,
+      "secret_scan_findings": 0
+    }
+  },
+  "limits": [
+    "Independent player reception and live service latency",
+    "Actual speech synthesis and external inference providers",
+    "GPU composition, optional browser rendering, alignment and extra audio packages",
+    "Remote CI is recorded separately for each commit."
+  ],
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "started_broadcast": false,
+  "production_deployment": false,
+  "previous_validation": "publication/history/2026-12-20-ray-v3-voice-validation.json"
+}

@@ -45,6 +45,25 @@ def estimated_seconds(lines, language):
     return 60*units/WORDS_OR_CHARS_PER_MINUTE[language]
 
 
+def news_reading_seconds(reading, audio, max_chunks, *, voice_only=False):
+    """終了判定は待機込みの上限、次の特集の準備には計測済み音声だけを使う。"""
+    from ravora.article_reading import speech_parts
+    seconds = 0.
+    for line in reading.lines:
+        if not voice_only:
+            seconds += .6
+            if line.check.startswith('ja-news/question/'):
+                seconds += 15
+        for part in speech_parts(line.text, 'ja', max_chunks=max_chunks):
+            clip = audio.get(part)
+            measured = clip[1].get('duration') if clip and not isinstance(clip, Future) else None
+            if isinstance(measured, (float, int)) and 0 < measured <= 25:
+                seconds += measured
+            elif not voice_only:
+                seconds += max(1., estimated_seconds([part], 'ja') * 1.25)
+    return seconds
+
+
 def read_outline(items, checks, opening_question):
     if not isinstance(items,list) or len(items)>8:
         raise ProviderError('SERIES_INVALID_DRAFT')
@@ -587,6 +606,11 @@ class ConversationSeries:
     def peek(self):
         self.demand()
         with self.lock:
+            # 初期化中に先読みされた短いトレンド紹介が記事の先頭を塞がないようにする。
+            if getattr(self.pipe, 'upcoming_desk', None):
+                while self.ready and not getattr(self.ready[0], 'article_url', ''):
+                    self.ready.popleft()
+                    self.lock.notify()
             if self.clock() < self.after or self.active or not self.ready:
                 return None
             beat = self.ready[0]
@@ -712,7 +736,8 @@ class ConversationSeries:
                 # pause. The already reviewed next sentence needs no live generation.
                 check = (getattr(beat, 'article_citation', None) or {}).get('check', '')
                 if check.startswith('ja-news/question/'):
-                    self.after += .65
+                    desk = getattr(self.pipe, 'upcoming_desk', None)
+                    self.after += desk.question_played() if desk else .65
                 self.lock.notify()
 
     def news_exhausted(self):
@@ -742,6 +767,8 @@ class ConversationSeries:
                 return False
             if self.clock() >= self.article_backoff and self._available_articles(world):
                 return True
+            if getattr(self.pipe, 'upcoming_desk', None):
+                return False
             if self._available_signals(world):
                 return True
             selected = {revision for revision, *_ in self.round_choices if self.held_revisions[revision] < 3}
@@ -749,7 +776,7 @@ class ConversationSeries:
             return any(o.revision in selected and o.revision not in world.taken and o.topic_key not in covered and world.current(o)
                        for o in world.snapshot)
 
-    def _available_articles(self, world):
+    def _available_articles(self, world, *, lookahead=0.):
         if self.in_depth() and not world.needs_topics():
             return ()
         from ravora.world_topics import recorded_trend_feature
@@ -762,6 +789,15 @@ class ConversationSeries:
                      and (self.lang != 'ja' or not self.in_depth()
                           or recorded_trend_feature(a.citation(0), world.opts)))
         mix = getattr(self, 'news_airtime', None)
+        desk = getattr(world, 'japanese_news_desk', None)
+        if candidates and desk and getattr(self.pipe, 'upcoming_desk', None):
+            # 準備済みの特集を時刻どおり選ぶ。ジャンル調整で特集を後送り・先取りしない。
+            deep = tuple(desk.deep)
+            due = desk.due_features(now + lookahead, world.slot.start)
+            first = tuple(a for a in candidates if a in due)
+            shorts = tuple(a for a in candidates if a not in deep and a not in due)
+            reserve = tuple(a for a in candidates if a in deep and a not in due)
+            return (*first, *(mix.order(shorts) if mix else shorts), *reserve)
         return mix.order(candidates) if mix else candidates
 
     def article_current(self, url):
@@ -1370,6 +1406,14 @@ class ConversationSeries:
         from ravora.article_reading import measure_feature
         world = self.pipe.world_topics
         with self.lock:
+            desk = getattr(self.pipe, 'upcoming_desk', None)
+            if desk and self.lang == 'ja' and article.discovery == 'yahoo_jp_news':
+                from ravora.japanese_news_quality import exchange_line, without_exchange
+                # 前の記事の問いがまだ送出待ちなら次に重ねない。除外分は合成秒・完了判定に含めない。
+                pending = (self.reading and self.reading.article != article and
+                           any(exchange_line(l) for l in self.reading.lines[self.read_index:]))
+                if pending or not desk.wants_question(news=True):
+                    chapters = without_exchange(chapters)
             heard = self.feature_sentences | world.heard_feature_sentences
             if self.reading and self.reading.article.topic_key != article.topic_key:
                 for line in self.reading.lines:
@@ -1459,7 +1503,16 @@ class ConversationSeries:
         current = self.reading.article
         if len(world.completed_topics) + 1 >= world.opts.slot_topic_goal:
             return
-        candidate = next((a for a in self._available_articles(world) if a.topic_key != current.topic_key),None)
+        if getattr(self.pipe, 'upcoming_desk', None) and getattr(world, 'japanese_news_desk', None):
+            # 現在の記事を読み終えた時点で特集の時刻になる場合、先に別の短報を合成しない。
+            # 再生を始めた一文、未計測の音声、問いの待機は先取りの根拠にしない。
+            start = self.read_index + bool(self.active)
+            rest = replace(self.reading, lines=self.reading.lines[start:])
+            left = news_reading_seconds(rest, self.feature_audio, self.settings.max_chunks, voice_only=True)
+            choices = self._available_articles(world, lookahead=left)
+        else:
+            choices = self._available_articles(world)
+        candidate = next((a for a in choices if a.topic_key != current.topic_key),None)
         if not candidate or not self._valid(self.epoch):
             return
         if not self.feature_worker:
@@ -1758,7 +1811,8 @@ class ConversationSeries:
                     self.research_article = None
             if self.prepared_only and not self.reading:
                 raise ProviderError('SERIES_WAITING_FOR_REVIEWED_READING')
-        if (self.in_depth() and not self.reading and world.completed_topics and world.signal_readings
+        if (not getattr(self.pipe, 'upcoming_desk', None) and self.in_depth()
+                and not self.reading and world.completed_topics and world.signal_readings
                 and getattr(parent,'stance','') != 'signal'):
             signal = self._available_signal(world,parent,epoch)
             if signal:

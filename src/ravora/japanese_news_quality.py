@@ -17,6 +17,84 @@ DECIMAL_ERROR = re.compile(r'([〇零一二三四五六七八九\d]+)端([〇零
 QUOTED = re.compile(r'「[^」]*」|『[^』]*』|“[^”]*”')
 
 
+def exchange_line(line):
+    """単独で外すと問いか答えだけが残る、日本語記事末の参加部分。"""
+    return line.check.startswith(('ja-news/question/', 'ja-news/view/answer-', 'ja-news/view/choice-'))
+
+
+def without_exchange(chapters):
+    for chapter in chapters:
+        if chapter is None:
+            yield None
+        elif kept := tuple(line for line in chapter if not exchange_line(line)):
+            yield kept
+
+
+def incomplete_exchange(lines):
+    """短報は問いと答えが別段落のこともある。特集の単独の問いは対象外。"""
+    question = answer = False
+    for line in lines:
+        if re.fullmatch(r'ja-news/question/(?:hook-.+|choice-.+|[0-9]+)', line.check):
+            question = True
+        if line.check.startswith('ja-news/view/answer-') or (question and line.check.startswith('ja-news/view/choice-')):
+            answer = True
+    return question != answer
+
+
+SEAT = r'最前列|最後列|[前後]方席|窓側|通路側|特等席|指定席|自由席|一般席|普通の席|通常席|[一二三四\d]階(?:席)?'
+SEAT_PRICE = re.compile(r'(' + SEAT + r')[」』]?(?:の料金|の値段)?[はがの、で]?\s*'
+                        r'([〇零一二三四五六七八九十百千\d,万]{1,16})円')
+
+
+def seat_prices(text):
+    """席ごとの明示された価格だけを比較する。一万六千円と16,000円は同額。"""
+    for seat, price in SEAT_PRICE.findall(text):
+        high, _, low = price.rpartition('万')
+        value = 0
+        for amount, multiplier in ((high,10000), (low,1)):
+            if amount:
+                n = numbers(amount+'円')[:-1]
+                if not n.isdecimal():
+                    break
+                value += int(n) * multiplier
+        else:
+            yield seat, value
+
+
+def unsupported_premise(text, reference):
+    """好みや仮定の中でも、座席からの見え方や付帯サービスは報道内で関係を確認する。"""
+    # かぎ括弧で囲った席名、特典名も判断に使う。
+    text = unicodedata.normalize('NFKC', text)
+    # 価格や席名が一致しても、その場所から何が見えるかは別の事実。
+    sight = r'見(?:え|られ|ることができ)|眺められ|観られ|見学でき|一望でき'
+    detail = r'手さばき|手捌き|手元|実演|職人|調理|厨房|ステージ|舞台|景色|夜景'
+    benefit = r'無料|割引|優先入場|乗り放題|食べ放題|飲み放題|送迎付き|お土産付き'
+    features = set(re.findall(benefit, text))
+    location = set(re.findall(SEAT, text))
+    if location and '円' in text:
+        # 価格が両方とも実在していても、席との組み合わせを逆にはできない。
+        prices = set(seat_prices(unicodedata.normalize('NFKC', reference)))
+        if any(pair not in prices for pair in seat_prices(text)):
+            return True
+    if location and '特典' in text and not features:
+        features.add('特典')
+    view = re.search(sight, text) and (location or '目の前' in text or '間近' in text or re.search(detail, text))
+    if view:
+        features.update(re.findall(detail, text))
+    if not features and not (view and location):
+        return False
+    negative = (r'(?:' + sight + r')(?:ない|ません|ず|なく|なかっ)' if view else
+                r'対象外|ではない|じゃない|付かない|なし|ありません')
+    for sentence in re.split(r'[。!?\n]|(?:けれど|だが|一方で|ではなく)', unicodedata.normalize('NFKC', reference)):
+        if re.search(r'未定|不明|とは限ら|かどうか', sentence) or (view and not re.search(sight, sentence)):
+            continue
+        if bool(re.search(negative, sentence)) != bool(re.search(negative, text)):
+            continue
+        if all(k in sentence for k in features | location):
+            return False
+    return True
+
+
 def sequence_exchange(rows, chosen, pair, why):
     from ravora.japanese_news_edit import compact, information
     question, answer = sorted(pair)
@@ -216,13 +294,15 @@ def finish_script(article, chapters):
     result = []
     for chapter in chapters:
         # ラジオ用の校正済み原稿がない短報・特集でも、根拠のない責任追及は読まない。
-        if any(('/view/' in l.check or '/question/' in l.check)
-               and unsupported_blame(l.text, sources.get(l.source, '')) for l in chapter):
+        def unsafe(line):
+            source = sources.get(line.source, '')
+            return (not persona_ok(line.text) or unsupported_blame(line.text, source)
+                    or unsupported_premise(line.text, source))
+
+        if any(exchange_line(l) and unsafe(l) for l in chapter):
+            chapter = tuple(l for l in chapter if not exchange_line(l))
+        if any(('/view/' in l.check or '/question/' in l.check) and unsafe(l) for l in chapter):
             if any('/report/' in l.check for l in chapter):
-                raise EditionHeld(article)
-            continue
-        if any('/view/' in l.check and not persona_ok(l.text) for l in chapter):
-            if any('/question/' in l.check or '/report/' in l.check for l in chapter):
                 raise EditionHeld(article)
             continue
         revised = []
@@ -261,5 +341,7 @@ def finish_script(article, chapters):
             revised.append(line)
         if revised:
             result.append(tuple(revised))
+    if incomplete_exchange(l for ch in result for l in ch):
+        result = list(without_exchange(result))
     check_reports(article, [l for ch in result for l in ch])
     return result

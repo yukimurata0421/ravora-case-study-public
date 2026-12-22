@@ -176,6 +176,7 @@ class LiveProgram:
         self.prefetch_revision = None
         self.prefetched_comment = None
         self.viewer_receipt = None
+        self.individual_reply = False
         self.reply_playback = None
         self.frame_signal = self.last_signal = self.last_audible_turn = None
         self.on_air_opening = None
@@ -517,6 +518,8 @@ class LiveProgram:
         self.prefetched_comment = comment if pending else None
         self.viewer_receipt = receipt if viewer_comment else None
         self.reply_playback = ReplyPlayback() if viewer_comment else None
+        self.individual_reply = (comment['source'] == 'twitch' and bool(comment.get('viewer'))
+                                 and comment.get('reply_kind') != 'group')
         self.prefetch_revision = None
         if pending:
             self.turn_started = pending.started
@@ -678,6 +681,7 @@ class LiveProgram:
         self.history_until = self.frame + 6 * FPS if played else 0
         self.history_receipt = self.viewer_receipt if played else None
         self.viewer_receipt = None
+        self.individual_reply = False
         self.reply_playback = None
         if self.host_turn:
             adapter = getattr(self.bridge.controller, 'text', None)
@@ -1206,6 +1210,11 @@ class LiveProgram:
                 return Stage(), SILENCE
             played = self.pipeline.played(self.token, program_latency=self.latency)
             if played:
+                desk = self.desk_show or self.pipeline.upcoming_desk
+                # キュー件数や同接は参加実績にしない。削除・無音・中断を除き、個別返信の送出後だけ。
+                if (desk and self.last_signal and self.viewer_receipt and self.individual_reply
+                        and not self.pipeline.inbox.removed_turn(self.token['turn_id'])):
+                    desk.last_reply = desk.now
                 if self.last_signal:
                     self.unit_complete = (bool(self.desk_turn and self.desk_turn.announced)
                         or self.finished_article_turn == self.token['turn_id'] or bool(

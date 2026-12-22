@@ -202,7 +202,10 @@ def spoken_ending(text, recent):
 
 def spoken_view(line, history):
     """独白の冗長な語尾を整理する。報道、引用、他人の発言には適用しない。"""
+    from ravora.japanese_speech import style_marks, vary_aside
     text = line.text
+    if line.check.startswith(('ja-news/view/radio-', 'ja-news/view/answer-')):
+        text = vary_aside(text, style_marks(''.join(history[-3:])))
     if line.check == 'ja-news/view/answer-radio':
         if text.startswith('私なら') and any(s.startswith('私なら') for s in history):
             # 一人称がなくても自身の選択と分かる場合だけ省く。

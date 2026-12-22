@@ -61,6 +61,107 @@ class SeriesTests(unittest.TestCase):
         self.series = ConversationSeries(self.pipe,(self.settings,None,LocalVoice()),model=self.model,clock=lambda:10)
         self.addCleanup(self.series.close)
 
+    def test_mixed_slot_after_a_finished_feature_cannot_queue_a_signal_ahead_of_news(self):
+        from unittest.mock import patch
+        from ravora.desk_show import DeskShow
+        from ravora.article_reading import Reading
+        from test_japanese_news_bank import article, SLOT
+        a = article()
+        world = self.pipe.world_topics = SimpleNamespace(
+            articles=(a,), clock=lambda:SLOT, opts=SimpleNamespace(in_depth=True),
+            completed_topics={'a-played-feature'}, signal_readings={'trend':object()}, needs_topics=lambda:True)
+        self.pipe.upcoming_desk = DeskShow('news_tier',SLOT,SLOT+7200,clock=lambda:SLOT+19*60)
+        s = self.series
+        s.lang = 'ja'
+        stale = SeriesOpening('learning',stance='signal',lines=('未解説のトレンド名',))
+        actual = SeriesOpening('learning',article_url=a.edition.url,article_index=0,lines=('次の報道だよ。',))
+        with s.lock, patch.object(s,'_available_signal',side_effect=AssertionError('signal')), \
+                patch.object(s,'_available_articles',return_value=(a,)), \
+                patch.object(s,'_prepare_reading',return_value=actual) as read, \
+                patch.object(s,'reading_current',return_value=True):
+            s.until = 20
+            self.assertIs(s._prepare(None,0),actual)
+            read.assert_called_once()
+            s.reading = Reading(a,())
+            s.ready.extend([stale, actual])
+            self.assertIs(s.peek(),actual)
+            self.assertEqual(list(s.ready),[actual])
+            self.assertEqual(s.read_index,0)
+            self.assertEqual(world.completed_topics,{'a-played-feature'})
+            s.until = 0
+
+    def test_mixed_slot_does_not_displace_a_due_feature_for_genre_balance(self):
+        from unittest.mock import Mock,patch
+        from ravora.desk_show import DeskShow
+        from ravora.japanese_news_desk import Desk
+        from test_japanese_news_bank import article, deep_article, SLOT
+        deep, short = replace(deep_article(), planned_minutes=10),article()
+        desk = Desk()
+        desk.deep = [deep]
+        world = self.pipe.world_topics = SimpleNamespace(
+            japanese_news_desk=desk, slot=SimpleNamespace(start=SLOT), articles=(deep,short),
+            opts=SimpleNamespace(in_depth=True), needs_topics=lambda:True,clock=lambda:SLOT+599)
+        self.pipe.upcoming_desk = DeskShow('news_tier',SLOT,SLOT+7200,clock=world.clock)
+        s = self.series
+        s.lang='ja'
+        s.news_airtime=Mock()
+        s.news_airtime.order.side_effect=lambda rows:tuple(reversed(rows))
+        with patch('ravora.world_topics.recorded_trend_feature',return_value=True), s.lock:
+            self.assertEqual(s._available_articles(world),(short,deep))
+            self.assertEqual(s._available_articles(world,lookahead=1),(deep,short))
+            world.clock=lambda:SLOT+600
+            self.assertEqual(s._available_articles(world),(deep,short))
+            s.held_articles[deep.edition.url]=deep.sentences
+            self.assertNotIn(deep,s._available_articles(world))
+
+    def test_mixed_news_pause_uses_last_completed_reply(self):
+        from ravora.desk_show import DeskShow
+        self.now = 0
+        series = self.series
+        self.pipe.upcoming_desk = desk = DeskShow('news_tier', 0, 7200, clock=lambda: self.now)
+        for self.now, active, expected in ((100, False, 6), (350, True, 15), (530, False, 6)):
+            if active:
+                desk.last_reply = self.now
+            beat = SeriesOpening('learning', article_url='https://example.org/rail',
+                                 article_citation=dict(check='ja-news/question/hook-radio'),
+                                 lines=('駅まで歩く？',))
+            series.active = beat
+            series.finish(beat)
+            self.assertEqual(series.after, series.clock()+expected)
+            self.assertEqual(desk.last_question, self.now)
+            self.assertFalse(desk.wants_question(news=True))
+
+    @skipUnless(find_spec('numpy'), 'Audio fixture requires numpy.')
+    def test_mixed_slot_skips_a_whole_exchange_before_voice_and_timing(self):
+        from unittest.mock import patch
+        from ravora.desk_show import DeskShow
+        from test_japanese_news_quality import line
+        from test_japanese_news_bank import article, SLOT
+        from test_twitch_playout import _wav_bytes
+        a=article()
+        self.pipe.world_topics=SimpleNamespace(heard_feature_sentences=set(),feature_units={})
+        desk=self.pipe.upcoming_desk=DeskShow('news_tier',SLOT,SLOT+7200,clock=lambda:SLOT+100)
+        s=self.series
+        s.lang='ja'
+        fact=line('週末の試験運行を始めたよ。')
+        view=line('平日にも走ると使い道が変わりそうだね。','view/radio-0-0')
+        pair=(line('朝と夕方ならどっち？','question/hook-radio'),line('私は夕方の便が好き。','view/answer-radio'))
+        chapters=[(fact,), (view,), pair]
+        def synthesize(turn,text,epoch):
+            return text,{'duration':1},_wav_bytes(1),b''
+        with s.lock,patch.object(s,'_synthesize_chunk',side_effect=synthesize):
+            admitted,voice=s._measure_reading(a,chapters,'trial',0)
+            self.assertEqual(admitted.lines,(fact,view,*pair))
+            desk.question_played()
+            quiet,voice=s._measure_reading(a,chapters,'trial',0)
+            self.assertEqual(quiet.lines,(fact,view))
+            self.assertEqual(set(voice),{fact.text,view.text})
+            self.assertFalse(s.finished_articles)
+            from ravora.conversation_series import news_reading_seconds
+            self.assertEqual(news_reading_seconds(quiet,voice,8,voice_only=True),2)
+            self.assertEqual(news_reading_seconds(admitted,voice,8,voice_only=True),2)
+            self.assertGreater(news_reading_seconds(admitted,voice,8),17)
+
     @skipUnless(find_spec('numpy'), 'Install the youtube-live extras for audio and video tests.')
     def test_news_opening_rejects_a_silent_wav(self):
         with self.series.lock:

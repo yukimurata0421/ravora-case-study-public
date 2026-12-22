@@ -5,6 +5,7 @@ import time
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+from ravora import japanese_news_radio as radio
 from ravora.article_reading import EditionHeld, Line
 from ravora.japanese_news_bank import Bank
 from ravora.japanese_news_desk import grave, paragraphs
@@ -207,6 +208,16 @@ class RadioTests(TestCase):
             script, notes = assemble(self.a, self.facts, story, self.decision, [])
             self.assertFalse(notes)
             self.assertTrue(script[0][0].check.endswith('/bulletin'))
+
+    def test_a_thousand_characters_is_not_a_five_minute_feature(self):
+        a = replace(self.a, planned_minutes=10)
+        data = dict(blocks=[])
+        body = replace(self.fact, text='異なる事実。'*200)
+        self.assertTrue(radio.feature_sources(a,self.facts,data,[(body,)]))
+        self.assertFalse(radio.feature_sources(a,self.facts,data,[(body,)*3]))
+        self.assertFalse(radio.feature_sources(self.a,self.facts,data,[(body,)]))
+        pair = replace(body,check='ja-news/view/answer-radio')
+        self.assertTrue(radio.feature_sources(a,self.facts,data,[(body,pair,pair)]))
 
     def test_feature_addition_must_pass_its_own_review_and_cannot_restore_the_question(self):
         feature = replace(self.a, planned_minutes=10)

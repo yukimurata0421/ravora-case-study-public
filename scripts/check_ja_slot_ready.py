@@ -20,7 +20,7 @@ def readiness(minutes):
             'top_up' if minutes >= 90 else 'short')
 
 
-def spoken_minutes(bank, slot, *, measured=None, breakdown=None):
+def spoken_minutes(bank, slot, *, measured=None, breakdown=None, mixed=False):
     from prepare_japanese_news import duration_key
     from ravora.article_reading import speech_parts
     from ravora.settings import ProviderSettings
@@ -29,33 +29,59 @@ def spoken_minutes(bank, slot, *, measured=None, breakdown=None):
     verified = counted = total = 0
     from ravora.conversation_series import estimated_seconds
     from ravora.japanese_news_desk import paragraphs, Desk
+    from ravora.japanese_news_quality import exchange_line
     from ravora.article_reading import EditionHeld
+    if mixed:
+        from ravora.world_topics import Options, recorded_trend_feature
+        opts = Options('ja', 'JP', 'JP', 0, '')
 
     def refuse(*_):
         raise Uncached
     seconds, stories, missing = 0.0, dict(news=0, trend=0, deep=0), 0
+    optional = 0.
+    topics = set()
+    features = []
     for article in Desk(bank, slot, slot).edition(slot):
+        if mixed and (article.topic_key in topics
+                      or not recorded_trend_feature(article.citation(0), opts)):
+            continue
         kind = 'deep' if article.planned_minutes else 'short'
         try:
-            lines = [line.text for chapter in paragraphs(article, refuse, bank) for line in chapter]
+            lines = [line for chapter in paragraphs(article, refuse, bank) for line in chapter]
         except (Uncached, EditionHeld):
             missing += 1
             continue
+        if mixed:
+            topics.add(article.topic_key)
+        start = seconds
+        unmeasured = total - counted
         for line in lines:
-            for text in speech_parts(line,'ja',max_chunks=max_chunks):
+            for text in speech_parts(line.text,'ja',max_chunks=max_chunks):
+                duration = measured.get(duration_key(slot, text))
+                valid = type(duration) in (int,float) and 0 < duration <= 25
+                if not valid:
+                    duration = estimated_seconds([text], 'ja')
+                # 問いと自己回答は参加状況によって省く。50分の準備量には加えない。
+                if mixed and exchange_line(line):
+                    optional += duration
+                    continue
                 total += 1
-                duration = measured.get(duration_key(slot, text)) if measured else None
-                if type(duration) in (int,float) and 0 < duration <= 25:
+                seconds += duration
+                if valid:
                     verified += duration
                     counted += 1
-                    seconds += duration
-                else:
-                    seconds += estimated_seconds([text], 'ja')
         stories['deep' if kind == 'deep' else 'trend' if article.trend_observation else 'news'] += 1
+        if mixed and kind == 'deep':
+            # 特集の予約数や上限の分数から、5分以上話せるとは判断できない。
+            features.append(dict(body_seconds=int(seconds-start), estimated_chunks=total-counted-unmeasured))
     if breakdown is not None:
         breakdown.update(measured_minutes=round(verified/60, 1), estimated_minutes=round((seconds-verified)/60, 1),
                          measured_chunks=counted, total_chunks=total, level=readiness(seconds/60))
-    return round(seconds/60, 1), stories, missing
+        if mixed:
+            breakdown['optional_exchange_minutes'] = round(optional/60, 1)
+            breakdown['planned_features'] = features
+    # 原稿不足を四捨五入で充足扱いにしない。
+    return (int(seconds/6)/10 if mixed else round(seconds/60, 1)), stories, missing
 
 
 def main():
@@ -117,7 +143,8 @@ def main():
         timing['unavailable'] = type(exc).__name__
     path = args.state/'ja-news-bank.sqlite3'
     if path.is_file():
-        minutes, stories, missing = spoken_minutes(Bank(path), slot, measured=measured, breakdown=timing)
+        minutes, stories, missing = spoken_minutes(Bank(path), slot, measured=measured, breakdown=timing,
+                                                   mixed=mode == 'news_tier')
     else:
         minutes, stories, missing = 0., dict(news=0, trend=0, deep=0), 0
     minimum = args.min_minutes if args.min_minutes is not None else (NEWS_MINUTES if mode else MIN_MINUTES)

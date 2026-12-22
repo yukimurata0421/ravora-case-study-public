@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from ravora.gemini_memory import INSTRUCTION_LIKE, source_block_reason
+from ravora.japanese_speech import invented_life, repeats
 from ravora.public_privacy import contains_personal_details
 from ravora.ray_character import PublicOutput
 from ravora.twitch_viewer_role import claims_role, unsafe_speech
@@ -25,7 +26,7 @@ retortは一つのツッコミか具体的な代案。三文合計120〜150字�
 控訴では反論だけを検討し、原判決を維持するか新しい判決を選ぶ。"""
 TIER = """この表の基準を優先し、item一つだけに辛口で順位を付ける。
 reasonかeffectにitemの名前をそのまま入れる。テーマから外れていても別の項目にすり替えない。
-reasonとeffectの二文、各45字以内。異議なら提案を採るか元の段を守る理由を言う。"""
+reasonとeffectの二文、各45字以内。異議なら提案を採るか元の段を守る理由を言う。判定の方向と理由が一致するか確認。過去形の買い物、持ち物、習慣や記憶を作らず、未発表の品を前に紹介したように扱わない。"""
 # 相談者の言葉はそのまま受け取り、判決として読み上げる生成文だけを検査する。
 JUDGE_WORDING = re.compile(
     r'体調|健康|過剰摂取|塩分|糖分|脂質|カロリー|栄養|肥満|体重|血糖|血圧|'
@@ -90,6 +91,9 @@ class Cue:
     question: str = ''
     recent: tuple[tuple[str, str, str], ...] = ()
 
+    ask_listener: bool = True
+    recent_style: tuple[str, ...] = ()
+
     @property
     def judge(self):
         return self.kind in ('judge', 'appeal')
@@ -135,13 +139,15 @@ class Cue:
                 raise ValueError('DESK_JUDGE_WORDING')
             if (not eligible(text) or not re.search('[ぁ-ん]', body) or EVASION.search(unicodedata.normalize('NFKC', text))
                     or re.search(r'[。！？!?.…]|(?:^|[、 ])(?:私なら|もし私)', body)
-                    or len(body) < 4 or body in lines):
+                    or invented_life(body) or len(body) < 4 or body in lines or repeats(body, lines)):
                 raise ValueError('DESK_TEXT')
             lines.append(body)
         if self.kind in ('add', 'objection'):
             name = unicodedata.normalize('NFKC', self.item).casefold()
             if not any(name in unicodedata.normalize('NFKC', line).casefold() for line in lines):
                 raise ValueError('DESK_ITEM_MISMATCH')
+            from ravora.desk_tier import check_reason
+            check_reason(self, raw[key], lines)
         result = tuple(line + '。' for line in lines)
         if sum(map(len, result)) > (180 if self.judge else 90):
             raise ValueError('DESK_LENGTH')
@@ -180,12 +186,18 @@ class DeskTurn:
         return 1 if self.cue.judge else 1 + (len(self.decision.lines) if self.decision else 2)
 
     @property
+    def question(self):
+        if not self.cue.ask_listener:
+            return ''
+        return (self.decision.question if self.decision else '') or self.cue.question
+
+    @property
     def chunks(self):
         if self.closing:
             return 1
         if self.decision:
-            return 2 + len(self.decision.lines) + len(self.decision.after) + bool(self.decision.question or self.cue.question)
-        return 2 + len(self.cue.fields) + bool(self.cue.question)
+            return 2 + len(self.decision.lines) + len(self.decision.after) + bool(self.question)
+        return 2 + len(self.cue.fields) + bool(self.question)
 
     def outputs(self, ask, report, *, max_chunks=8):
         cue = self.cue
@@ -226,5 +238,6 @@ class DeskTurn:
             yield stamp
         for line in decision.after:
             yield PublicOutput(line)
-        if question := decision.question or cue.question:
+        report['asked'] = bool(self.question)
+        if question := self.question:
             yield PublicOutput(question, 'joy', 'nod')

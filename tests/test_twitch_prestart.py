@@ -204,11 +204,14 @@ class PrestartTests(unittest.TestCase):
         def speak(text, path, **kwargs):
             Path(path).write_bytes(_wav_bytes(.1))
             return dict(duration=.1,source='fixture')
+        generated_ranks = []
         def decide(prompt, data, schema, limit, temperature, dispatch, **kwargs):
             dispatch(512,limit)
             if data['action']=='tier_review':
-                return dict(edits=[],extra='',question='一番好きなのはどれ？'),{}
-            return dict(rank='S',before='ここは勢いを買いたい。',after='手間が減るのもいいね。',
+                return dict(fit=True,edits=[],extra='',question='一番好きなのはどれ？'),{}
+            rank = next(r for r in data['allowed'] if r != data['reference_rank'])
+            generated_ranks.append(rank)
+            return dict(rank=rank,before='ここは勢いを買いたい。',after='手間が減るのもいいね。',
                         question='違う見方はある？'),{}
         self.enterContext(patch('ravora.aivis_voice.KanonSpeech.create', side_effect=speak))
         self.enterContext(patch('ravora.providers.GeminiText.inquiry_request',side_effect=decide))
@@ -282,7 +285,8 @@ class PrestartTests(unittest.TestCase):
         self.assertIn('reason=article_boundary',output.getvalue())
         from ravora.database import Connection
         from ravora.desk_bank import DB_NAME
-        self.assertTrue(any(c.board and c.result == 'S' for c in cards), output.getvalue()[-600:])
+        self.assertTrue(generated_ranks, output.getvalue()[-600:])
+        self.assertEqual(next(c.result for c in cards if c.board and c.result), generated_ranks[0])
         with Connection(root/'state'/DB_NAME, readonly=True) as db:
             heard = db.execute('SELECT title FROM plays WHERE slot=?', (self.slot.start,)).fetchall()
         self.assertEqual(heard, [(next(c.title for c in cards if c.board),)])

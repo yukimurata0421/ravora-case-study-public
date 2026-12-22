@@ -27,9 +27,26 @@ that follow.
    The [bank](../src/ravora/japanese_news_bank.py) stores the decision for the
    edition so playback can reuse it without asking for another rewrite.
 
-The editor preserves accepted paragraphs and question-answer pairs. A new safety
-hold can still stop the story. If a slot runs short, the duration check reports
-the gap. It cannot override an editorial rejection.
+A seat price alone gives no evidence of a better view. A claim about the view
+needs support for that particular seat, including any restrictions. The
+[editor](../src/ravora/japanese_news_edit.py) checks optional questions and
+their answers against the accepted reporting. If either fails, both lines
+and their playback times leave the plan together. Independent reporting can
+still run. A safety hold can stop the whole story.
+
+### Planning a feature
+
+The desk can review a new angle if unused reporting is available and the
+estimated body is shorter than the requested duration or six minutes,
+whichever comes first. It leaves a shortfall visible when there is no new
+material to add. The [readiness report](participation.md) separates the
+news body from optional exchanges.
+
+During playback, the selector gives available features priority around
+minutes 10, 24 and 38 of the news segment. It can move past a short
+introduction to reach an article. It uses the remaining measured speech
+when deciding when to prepare the next story. These targets do not
+guarantee a start time or a minimum duration.
 
 ### When a comparison adds information
 
@@ -38,7 +55,7 @@ report even when it changes the wording. The [quality check](../src/ravora/japan
 looks across sentences, including when the editor reads a saved draft.
 A comparison that explains a difference in the groups surveyed can still
 add information. The editor also screens for unsupported claims of fault.
-These wording checks can miss paraphrases or remove useful context.
+These wording checks can miss short paraphrases or remove useful context.
 The [examples in the tests](../tests/test_japanese_news_radio.py) show both
 repetition and comparisons that survive review.
 
@@ -48,6 +65,7 @@ After [installing the package](../README.md), run these tests from the repositor
 root. They use synthetic stories, local temporary databases and scripted answers.
 
 ```sh
+python3 -m unittest discover -s tests -p 'test_japanese_speech.py' -v
 python3 -m unittest discover -s tests -p 'test_japanese_news_rewrite.py' -v
 python3 -m unittest discover -s tests -p 'test_japanese_news_radio.py' -v
 ```

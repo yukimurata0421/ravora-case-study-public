@@ -45,7 +45,7 @@ def perform(show, turn, ask=None, key='turn'):
     return speech, report
 
 
-CLEAN = dict(edits=[],extra='',question='')
+CLEAN = dict(fit=True,edits=[],extra='',question='')
 
 
 def rank_a(*args):
@@ -228,7 +228,7 @@ class Rules(unittest.TestCase):
         self.assertNotIn('maxLength',str(schema))
         self.assertEqual(data['recent'],[])
         answer = rank_a()
-        patch = dict(edits=[dict(field='after',old='手間',new='ひと手間')],
+        patch = dict(fit=True,edits=[dict(field='after',old='手間',new='ひと手間')],
                      extra='串に刺さっていたら片手でも食べやすくなるね。',question='袋と串ならどっち？')
         ask = Mock(side_effect=[answer,patch])
         lines,report = perform(self.show,t,ask)
@@ -310,7 +310,7 @@ class Rules(unittest.TestCase):
         draft = rank_a() | dict(
             before='小さな紙袋のまま持つと一口ずつつまめて便利だけど、最後の一個だけ奥に引っかかるんだよね。',
             after='串なら手を汚さずに済むけど、食べ終わった後は尖った先を包んで持ち歩くのが気になるよ。')
-        extra = '駅まで歩くなら、袋をくるっと丸めてしまえるほうが改札で切符を出しやすいよね。'
+        extra = '駅まで歩くなら、袋をくるっと丸めてしまえるほうが改札で切符を出しやすいよね。串だったら、駅に着く前にごみ箱を探したいな。'
         ask = Mock(side_effect=[draft, CLEAN | dict(extra=extra)])
         lines, report = perform(self.show, t, ask)
         self.assertTrue(report['short'])
@@ -374,7 +374,8 @@ class Rules(unittest.TestCase):
         after = '肉まんだと一度かじった場所を上にしたまま持ち歩くけど、からあげなら向きを気にしなくていいね。'
         draft = rank_a() | dict(before=before, after=after + '雨の日は傘をさしているから、片手で袋を閉じられるかどうかが気になるところだね。'
                                 '角を曲がるとすぐに次の信号が見えてくる道でも、仕舞っておけるとうれしいね。'
-                                'ところが手袋をしていると小さな紙袋の口を広げるところから苦戦しそうだね。')
+                                'ところが手袋をしていると小さな紙袋の口を広げるところから苦戦しそうだね。'
+                                '最後まで袋に残すのは、少し冷めてもおいしい一個がいいな。')
         ask = Mock(side_effect=[draft,CLEAN])
         lines, report = perform(self.show, t, ask)
         self.assertEqual(ask.call_count, 2)
@@ -768,9 +769,12 @@ class Playout(unittest.TestCase):
         series = self.pipe.series = ConversationSeries(self.pipe, (self.pipe.s, None, Voice()),
                                                        clock=lambda: self.app.frame/30, prepared_only=True)
         self.chat('early', '相談：昨日ポテチ2袋食べた')
+        self.assertFalse(self.pipe.upcoming_desk.participating)
         self.until(lambda s: s.caption == 'I heard you.' and self.app.last_signal)
         self.assertIsNone(self.app.desk_turn)
+        self.assertFalse(self.pipe.upcoming_desk.participating)
         self.until(lambda s: self.app.completed == 1)
+        self.assertTrue(self.pipe.upcoming_desk.participating)
         self.now = 2999
         lines = ('新しい路線の運行が始まります。', '朝の便が一本増えます。')
         article = Article(EDITIONS[0], lines, 'rail', (), time.time()+600)
@@ -786,6 +790,7 @@ class Playout(unittest.TestCase):
         self.assertTrue(series.closed and world.stop.is_set())
         self.assertIsNone(self.pipe.series)
         self.assertFalse(self.app.news_show)
+        self.assertFalse(self.app.desk_show.participating)
         self.chat('casual', '昨日ポテチ2袋食べた')
         self.until(lambda s: s.caption == 'I heard you.' and self.app.last_signal)
         self.assertIsNone(self.app.desk_turn)

@@ -796,6 +796,10 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
     seen = set(heard)
     lines, audio = [], {}
     seconds = elapsed
+    japanese_news = article.discovery == 'yahoo_jp_news' and article.edition.language == 'ja'
+    if japanese_news:
+        from ravora.japanese_news_quality import check_reports, exchange_line, incomplete_exchange
+        exchange_seconds = 0.
     if not article.topic_key or seconds >= max_seconds:
         raise EditionHeld(article)
     allow_brief = (article.origin in ('publisher_event','wiki_background') and article.edition.language == 'ja'
@@ -835,7 +839,9 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
             continue
         paragraph = {}
         duration = 0.
+        exchange_duration = 0.
         for line in chapter:
+            start = duration
             parts = speech_parts(line.text,article.edition.language,max_chunks=max_chunks)
             if not parts or len(parts)>max_chunks:
                 break
@@ -856,12 +862,16 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
                         from ravora.media_timing import FPS
                         duration -= (int(signal[0])*FPS//wav.getframerate())/FPS
                 paragraph[text] = clip
+            if japanese_news and exchange_line(line):
+                exchange_duration += duration - start
         else:
             if seconds+duration>max_seconds:
                 if story:
                     raise EditionHeld(article)
                 continue
             seconds += duration
+            if japanese_news:
+                exchange_seconds += exchange_duration
             seen.update(facts)
             lines.extend(chapter)
             if story and complete_short:
@@ -870,20 +880,18 @@ def measure_feature(article, chapters, render, max_chunks, heard=(), elapsed=0.,
             continue
         if story:
             raise EditionHeld(article)
-    if article.discovery == 'yahoo_jp_news' and article.edition.language == 'ja':
+    if japanese_news:
+        # 尺超過や重複で片方だけ残った場合、消した音声で5分を満たしたことにしない。
+        if incomplete_exchange(lines):
+            lines = [line for line in lines if not exchange_line(line)]
+            seconds -= exchange_seconds
+            audio = {p: audio[p] for l in lines for p in speech_parts(l.text, 'ja', max_chunks=max_chunks)}
         bulletin = bool(lines) and all(l.check == 'ja-news/report/trend' or (
             l.check.startswith('ja-news/report/') and l.check.endswith('/bulletin')) for l in lines)
         if not (any(line.check.startswith('ja-news/report/') and line.check != 'ja-news/report/trend' for line in lines)
-                and (bulletin or any(line.check.startswith('ja-news/view/') and not line.check.startswith('ja-news/view/answer-')
+                and (bulletin or any(line.check.startswith('ja-news/view/') and not exchange_line(line)
                                      for line in lines))):
             raise EditionHeld(article)
-        # A trimmed or repeated paragraph must not leave half an exchange.
-        def exchange(line):
-            return line.check.startswith(('ja-news/question/hook-', 'ja-news/view/answer-')) or bool(
-                re.fullmatch(r'ja-news/question/[0-9]+', line.check))
-        if sum(exchange(line) for line in lines) == 1:
-            lines = [line for line in lines if not exchange(line)]
-        from ravora.japanese_news_quality import check_reports
         check_reports(article, lines)
         allow_brief = True
     brief = allow_brief and seconds < FEATURE_MIN_SECONDS
