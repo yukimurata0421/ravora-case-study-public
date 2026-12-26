@@ -104,7 +104,8 @@ class StudioObservations:
                                                    prior[1],generation,connected_at=transport.get('connection_media_started_at')))
                     if not rolled:
                         conflict, = db.execute("""UPDATE studio_sessions SET
-                            identity_conflict=MAX(identity_conflict,stream_id IS NOT NULL AND stream_id!=?),
+                            identity_conflict=CASE WHEN stream_id IS NOT NULL AND stream_id!=?
+                                                   THEN 1 ELSE identity_conflict END,
                             binding_source=COALESCE(binding_source,'twitch_helix'), stream_id=COALESCE(stream_id,?)
                             WHERE session=? RETURNING identity_conflict""", (stream_id,stream_id,self.session)).fetchone()
             if status=='live' and not conflict:

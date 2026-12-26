@@ -136,6 +136,72 @@ class DataTrial(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(budget.usage(db, time.time())['total'], 0)
 
+    def _observations(self):
+        from types import SimpleNamespace
+
+        from ravora import studio_observations
+
+        clock = self.enterContext(patch.object(studio_observations, 'time', wraps=time))
+        clock.time.return_value = self.slot.start
+        inbox = SimpleNamespace(store=self.store, session='live-audience', scope='cloud', speaker_rotation=False)
+        obs = studio_observations.StudioObservations(inbox, 'twitch', True, 'twitch', sample_rate=48000, fps=30)
+        self.addCleanup(obs.close, 0, 'ended')
+        clock.time.return_value = self.slot.start + 30
+        return obs
+
+    def test_live_audience_binding(self):
+        obs = self._observations()
+        now = self.slot.start + 1
+        self.assertFalse(obs.audience(now, 'offline'))
+        self.assertTrue(obs.audience(now + 1, 'live', '101', 0, now))
+        self.assertEqual(obs.audience_size(), 0)
+        self.assertTrue(obs.audience(now + 2, 'live', '101', 3, now))
+        self.assertEqual(obs.audience_size(), 3)
+
+        def binding():
+            with self.store.connect() as db:
+                return db.execute(
+                    'SELECT stream_id,binding_source,identity_conflict FROM studio_sessions WHERE session=?',
+                    (obs.session,),
+                ).fetchone()
+
+        self.assertEqual(binding(), ('101', 'twitch_helix', 0))
+        self.assertFalse(obs.audience(now + 3, 'live', '202', 5, now))
+        self.assertIsNone(obs.audience_size())
+        self.assertEqual(binding(), ('101', 'twitch_helix', 1))
+        self.assertFalse(obs.audience(now + 4, 'live', '101', 3, now))
+        self.assertEqual(binding(), ('101', 'twitch_helix', 1))
+        with self.store.connect() as db:
+            self.assertEqual(
+                db.execute('SELECT COUNT(*),MAX(viewers) FROM studio_audience WHERE session=?', (obs.session,)).fetchone(),
+                (5, 5),
+            )
+
+    def test_live_audience_rollover_requires_fresh_transport(self):
+        obs = self._observations()
+        start = self.slot.start
+        with self.store.connect() as db:
+            db.execute(
+                "INSERT INTO twitch_schedule_runs VALUES(?,?,?,NULL,'claimed',NULL,?)",
+                (start, self.slot.arm, start, obs.session),
+            )
+        first = dict(state='writing', connections_with_media=1, last_mux_age_seconds=0.1, last_tcp_ack_age_seconds=0)
+        self.assertTrue(obs.audience(start + 5, 'live', '101', 2, start, transport=first))
+        next_link = dict(first, connections_with_media=2, connection_media_started_at=start + 6)
+        stale = dict(next_link, last_tcp_ack_age_seconds=30)
+        self.assertFalse(obs.audience(start + 10, 'live', '202', 4, start + 7, transport=stale))
+        self.assertIsNone(obs.audience_size())
+        self.assertTrue(obs.audience(start + 15, 'live', '202', 3, start + 7, transport=next_link))
+        with self.store.connect() as db:
+            self.assertEqual(
+                db.execute('SELECT stream_id,identity_conflict FROM studio_sessions WHERE session=?', (obs.session,)).fetchone(),
+                ('202', 0),
+            )
+            self.assertEqual(
+                db.execute('SELECT previous_id,stream_id FROM twitch_stream_rollovers WHERE session=?', (obs.session,)).fetchall(),
+                [('101', '202')],
+            )
+
     def test_preparation_slots_remain_integers(self):
         slot = self.slot.start
         with self.store.connect() as db:

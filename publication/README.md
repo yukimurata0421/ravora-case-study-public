@@ -98,7 +98,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-26 | Match a feature review to the correct broadcast time in PostgreSQL and reject approvals for another slot | [Record](validation.json) |
+| 2026-12-26 | Store the live audience count with its broadcast ID and require evidence before switching to a new ID | [Record](validation.json) |
+| 2026-12-26 | Match a feature review to the correct broadcast time in PostgreSQL and reject approvals for another slot | [Record](history/2026-12-26-review-times-validation.json) |
 | 2026-12-26 | Ray v4 desk, listening expressions, story references and storage rehearsal | [Record](history/2026-12-26-desk-validation.json) |
 | 2026-12-23 | Japanese commentary, feature timing and pauses for viewer replies | [Record](history/2026-12-23-commentary-validation.json) |
 | 2026-12-21 | Viewer reply playback, batched chat moderation and participation metrics | [Record](history/2026-12-21-reply-intake-validation.json) |

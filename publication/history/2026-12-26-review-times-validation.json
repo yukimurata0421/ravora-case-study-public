@@ -1,0 +1,72 @@
+{
+  "status": "PASS_PUBLIC_STORAGE_REVIEW_TIMES",
+  "validated_at_jst": "2026-12-26T18:23:30+09:00",
+  "scope": "Synthetic data in temporary databases. The storage rehearsal exercises the matching and rejection of feature reviews by broadcast time. The two installed-package suites run separately from the database checks.",
+  "checks": {
+    "python_versions": [
+      "3.13.18",
+      "3.11.18"
+    ],
+    "installed_with_media": {
+      "discovered": 2156,
+      "passed": 2144,
+      "skipped": 12,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_without_media": {
+      "discovered": 1708,
+      "passed": 1444,
+      "skipped": 264,
+      "errors": 0,
+      "failures": 0
+    },
+    "offline_examples": {
+      "cases_per_environment": 5,
+      "interview_matches_fixture": true,
+      "schedule_plan": true
+    },
+    "installed_package": {
+      "files_verified": 538,
+      "installation_differences": 0
+    },
+    "browser_modules": {
+      "playback_and_listening": 30
+    },
+    "storage_rehearsal": {
+      "source": "synthetic",
+      "postgresql": "18.7",
+      "pgvector": "0.8.1",
+      "redis": "8.0.5",
+      "duckdb": "1.5.6",
+      "checks": 26,
+      "restore": {
+        "source": "synthetic",
+        "tables": 87,
+        "sequences": 20,
+        "matched": true,
+        "new_turn": true,
+        "unknown_preserved": true
+      },
+      "redis_stop_fallback": true,
+      "unknown_retained_after_restart": true,
+      "recorded_turns": {
+        "sqlite": 64,
+        "postgresql": 64
+      },
+      "return_to_sqlite": true,
+      "integer_broadcast_times": 4,
+      "same_slot_review": true,
+      "other_slot_rejected": true,
+      "changed_slot_invalidates_approval": true
+    },
+    "selected_files": {
+      "added": 1,
+      "updated": 3,
+      "total_hashed": 948,
+      "unlisted": 0
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0
+}

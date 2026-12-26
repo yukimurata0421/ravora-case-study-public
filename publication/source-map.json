@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v4 desk, listening expressions, story references, reply controls and a reversible storage rehearsal that checks broadcast times as integers.",
+  "source_state": "Ray v4 desk, listening expressions, story references, reply controls and a storage rehearsal covering broadcast times and audience identity.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T18:16:13+09:00",
+  "updated_at_jst": "2026-12-26T19:13:25+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -1084,7 +1084,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "99d81135ec6d683ccd4ad1c2b44c432573a54ebaa4f6dd9c8eb9f56453ff4c12",
+      "sha256": "8a36e71813d9d2ea7e4e016248122d67e547193588bfe0e311cb0e7ef1810945",
       "source": "case-study"
     },
     {
@@ -1383,6 +1383,13 @@
       "source": "case-study",
       "sha256": "7d5b067bd7f72d4e21ec68c1b3559dcdd7814fc8110caeb8d0e781ade4f84850",
       "note": "Earlier local checks for the desk and storage rehearsal."
+    },
+    {
+      "path": "publication/history/2026-12-26-review-times-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "abce842323b4c6b93f19b7c6751b5f1bbee72b87b7e878b2cc03af4e931bb423",
+      "note": "Local checks for feature review times."
     },
     {
       "path": "publication/measurement-summary.json",
@@ -3991,11 +3998,11 @@
     },
     {
       "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
+      "note": "Preserve the public audience query and bind a live broadcast using the same integer conflict flag in both databases.",
       "path": "src/ravora/studio_observations.py",
-      "sha256": "435c7d9335b8a558ebfcb4bd29fbe9fbcf96f292df70aae4a1c3cdb7c1a12095",
+      "sha256": "f672a29670205a52a8e8c2ebdc59cdd5afd8d7a7b22d419a4b54251cd357851f",
       "source": "src/ravora/studio_observations.py",
-      "source_sha256": "9d72b4ad59c6b2195b5cdb95f800f763e08bb2b2fb1f03f3d31996526a346ac3"
+      "source_sha256": "24805791411e53775feabb4dbbbdaac9be1ec67bf565c35a77ee2b51f66b5dfe"
     },
     {
       "kind": "adapted",
@@ -6954,11 +6961,11 @@
     },
     {
       "kind": "adapted",
-      "note": "Retain the public restoration test and exercise review approvals with synthetic broadcast times.",
+      "note": "Use synthetic broadcasts to exercise identity conflicts, reconnection, feature review times and restoration.",
       "path": "tests/test_ray_data_trial.py",
-      "sha256": "4cd06ae7ba895ae6f786c46690b602253b7ec522c61b44de4b9d433d8d2ffd73",
+      "sha256": "8022df02c716ffef8a1c7d480c1a926c11456417e1fc4e6d529e22a5092425fe",
       "source": "tests/test_ray_data_trial.py",
-      "source_sha256": "836ec4ed8dee8c7ade418a71c5c209d13e178065df66c1a2606c3af1f21e1ed7"
+      "source_sha256": "d474bf1466c0a0ee0859d336a2fcbd9dd207ab4daabc8029573e6ec7700f398f"
     },
     {
       "path": "tests/test_ray_desk.py",
