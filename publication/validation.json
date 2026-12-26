@@ -1,6 +1,6 @@
 {
   "status": "PASS_PUBLIC_OWNER_REFERENCE",
-  "validated_at_jst": "2026-12-26T21:15:40+09:00",
+  "validated_at_jst": "2026-12-26T21:22:23+09:00",
   "scope": "Offline tests with synthetic questions, separate spending limits and per-turn source checks. The storage rehearsal covers program and expense projections, rejection of ineligible records, memory expiry and restoration. The tests use a simulated voice transport.",
   "checks": {
     "storage_rehearsal": {
@@ -41,9 +41,18 @@
     },
     "selected_files": {
       "added": 7,
-      "updated": 19,
+      "updated": 20,
       "total_hashed": 956,
       "unlisted": 0
+    },
+    "voice_style_regression": {
+      "scope": "The full suite exposed a missing route selector in the shared style fixture. After the correction, both voice routes and the owner lookup passed the targeted checks.",
+      "3.11.18": {
+        "passed": 32
+      },
+      "3.13.18": {
+        "passed": 32
+      }
     }
   },
   "included_private_databases_or_recordings": false,

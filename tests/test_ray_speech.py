@@ -226,7 +226,7 @@ class PlayedSpeech(TestCase):
         from types import SimpleNamespace as Obj
         from ravora.fast_voice import FastVoiceSession
         config = Obj(memory_enabled=True,developer_id='unique-private',mode='cloud')
-        session = Obj(key='a',mock=False,s=config,initiative=False,store=self.store,
+        session = Obj(key='a',mock=False,s=config,initiative=False,store=self.store,luna=None,
                       prompts={'ja-JP':'日本語','en-US':'English'},spoken_prompt=None)
         prompt = FastVoiceSession.reply_prompt
         self.assertEqual(prompt(session,'ja-JP','入力',spoken=True),'日本語')
@@ -240,6 +240,18 @@ class PlayedSpeech(TestCase):
         self.assertEqual(prompt(session,'en-US','test',spoken=True),'English')
         session.s.memory_enabled=False
         self.assertEqual(prompt(session,'ja-JP','次',spoken=True),'日本語')
+
+    def test_dedicated_voice_does_not_load_a_shared_style(self):
+        from types import SimpleNamespace as Obj
+        from unittest.mock import Mock
+        from ravora.fast_voice import FastVoiceSession
+        config = Obj(memory_enabled=True,developer_id='unique-private',mode='cloud')
+        store = Mock()
+        session = Obj(key='a',mock=False,s=config,initiative=False,store=store,luna=object(),
+                      prompts={'ja-JP':'日本語'},spoken_prompt=None)
+        for spoken in (True, False):
+            self.assertEqual(FastVoiceSession.reply_prompt(session,'ja-JP','入力',spoken=spoken),'日本語')
+        store.connect.assert_not_called()
 
     def test_private_style_is_scoped_and_removed(self):
         from ravora.developer_identity import viewer_key

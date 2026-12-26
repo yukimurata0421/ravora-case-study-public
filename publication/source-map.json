@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T21:15:40+09:00",
+  "updated_at_jst": "2026-12-26T21:22:23+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -7060,9 +7060,9 @@
       "kind": "copied",
       "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "tests/test_ray_speech.py",
-      "sha256": "795723c4c947d3662f4c47608fb1a545859566dff59ffdb6251e6fea435e6fdb",
+      "sha256": "5e3d124798d6034a1ca52ee7274328341110296071338657cd5ae3c1117ec8be",
       "source": "tests/test_ray_speech.py",
-      "source_sha256": "795723c4c947d3662f4c47608fb1a545859566dff59ffdb6251e6fea435e6fdb"
+      "source_sha256": "5e3d124798d6034a1ca52ee7274328341110296071338657cd5ae3c1117ec8be"
     },
     {
       "kind": "copied",
