@@ -45,7 +45,7 @@ def first_sentence(text):
     return text
 
 
-def character_answer(question, recent):
+def character_answer(question, recent, *, luna=False):
     """Only exact, unambiguous public requests can release a stored answer."""
     q = clean(question)
     if single_sentence(q):
@@ -58,7 +58,7 @@ def character_answer(question, recent):
         return ENGINE
     if not voice_assets.JAPANESE.search(q):
         return ''
-    _, lines = persona.disclosure(q, recent, 'ja')
+    _, lines = persona.disclosure(q, recent, 'ja',luna=luna)
     return lines[0] if lines else ''
 
 

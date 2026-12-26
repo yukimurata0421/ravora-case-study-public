@@ -1,5 +1,6 @@
 """Ray's editorial choice to end only the current scheduled Twitch session."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 import logging
 import sqlite3
@@ -8,6 +9,18 @@ import time
 from ravora.database import Connection
 from ravora.ray_character import CharacterOpening, INTEREST_DESCRIPTIONS
 from ravora.twitch_schedule import slot_held
+
+
+@contextmanager
+def _writer(store):
+    if hasattr(type(store),'try_writer'):
+        with store.try_writer() as db:
+            yield db
+    else:
+        with Connection(store.path,timeout=0) as db:
+            db.execute('BEGIN IMMEDIATE')
+            yield db
+
 
 LOG = logging.getLogger(__name__)
 QUIET_SECONDS = 90
@@ -33,6 +46,57 @@ class FiniteBroadcast:
         return self.language + '-special'
 
 
+def closing_lines(title):
+    # 放送した見出しに対応する固定語のみ。原文やチャットを読み直さない。
+    subject = next((word for word in ('おもちゃ','箱根駅伝','競馬','サッカー','野球','ゲーム','映画',
+                   '音楽','スポーツ','ドラマ','鉄道','旅行','バス') if word in title), '')
+    recap = (f'最後に話した{subject}のこと、みんなはどこが気になったかな。' if subject else
+             'いろいろ話したけど、みんなの心に残ったのはどの話だったかな。')
+    return (recap, '今夜はここまで。最後まで聞いてくれてありがとう。',
+            '次の日本語配信は夜七時の予定だよ。それじゃあ、またね。')
+
+
+class ScheduledClose:
+    """定刻終了用。時間は送出フレーム数に依存しない。早期終了の権限は持たない。"""
+
+    lines = ('今夜はここまで。最後まで聞いてくれてありがとう。次の日本語配信でまた会おうね。おやすみなさい。',)
+
+    def __init__(self, deadline, clock):
+        self.deadline, self.clock = deadline, clock
+        self.future = self.beat = None
+        self.started = self.played = False
+        self.reserve = 20.
+
+    def left(self):
+        return self.deadline - self.clock()
+
+    def prepare(self, series, executor):
+        if self.started or self.played or self.left() > 120:
+            return
+        if self.future is None:
+            series.demand()
+            self.future = executor.submit(series.bookend, 'closing', self.lines)
+        if self.future.done() and self.beat is None:
+            try:
+                self.beat = self.future.result()
+                self.reserve = max(self.reserve, self.beat.prepared_seconds + 5)
+            except Exception as exc:
+                # Never repeat a charged speech request on an unknown result.
+                self.beat = False
+                LOG.warning('JA_TIMED_SIGNOFF_UNAVAILABLE %s', type(exc).__name__)
+
+    def due(self):
+        return self.started or self.left() <= self.reserve
+
+    def offer(self):
+        if (self.due() and not self.started and not self.played and self.beat
+                and self.left() > self.beat.prepared_seconds + 1):
+            return self.beat
+
+    def fits(self, seconds):
+        return not self.started and seconds + self.reserve <= self.left()
+
+
 class TopicEnding:
     def __init__(self, slot, inbox, decide, *, clock=time.monotonic, wall=time.time):
         self.slot, self.inbox, self.decide = slot, inbox, decide
@@ -48,9 +112,20 @@ class TopicEnding:
         self.approved = False
         self.news_review = None
         self.check_after = 0
+        self.closing = self.signoff = self.signoff_turn = None
+        self.signoff_at = None
+        self.signoff_started = False
+        self.timed = None
+
+    def schedule_close(self, series, deadline):
+        if self.slot.arm == 'ja-19' and series is not None:
+            self.timed = series.slot_close = ScheduledClose(deadline, self.clock)
 
     @classmethod
     def for_program(cls, slot, program, settings):
+        if getattr(program.pipeline.inbox.store,'luna_only',False) is True:
+            from ravora.llm.openai.ending import editor
+            return cls(slot,program.pipeline.inbox,editor(slot,program.pipeline,settings,PROMPT))
         from ravora.conversation_series import budgeted_inquiry
         from ravora.providers import GeminiText
         model = GeminiText(settings)
@@ -84,11 +159,18 @@ class TopicEnding:
     def _submit(self, turn, context, now):
         self.lock_deadline = None
         self.approved = False
+        self.closing = self.signoff = self.signoff_turn = self.signoff_at = None
+        self.signoff_started = False
         self.future = self.executor.submit(self.decide,turn,context)
         self.pending = turn, now
 
     def observe(self, program):
         """Called under the program lock before selecting the next input."""
+        if self.timed:
+            self.timed.prepare(program.pipeline.series, self.executor)
+            if self.timed.due():
+                self.pending = self.news_review = None
+                return
         now = self.clock()
         reader = program.pipeline.reader
         revision = self.inbox.display_revision
@@ -104,7 +186,8 @@ class TopicEnding:
             self.news_review = None
         if self.news_review:
             turn, since, context = self.news_review
-            if program.token and program.pipeline.last_source == 'ray-initiative':
+            if (program.token and program.pipeline.last_source == 'ray-initiative'
+                    and getattr(program.pipeline.active_followup, 'bookend', '') != 'closing'):
                 self.news_review = self.pending = None
                 return
             if not self.pending:
@@ -140,6 +223,23 @@ class TopicEnding:
                     self.pending = self.news_review = None
                     return
                 self.approved = True
+            if self.news_review and self.slot.arm == 'ja-19':
+                if self.closing is None:
+                    series = program.pipeline.series
+                    series.demand()
+                    lines = closing_lines(self.last_title)
+                    self.closing = self.executor.submit(series.bookend, 'closing', lines)
+                if self.signoff_at is None:
+                    if now - offered >= 45:
+                        self.news_review = self.pending = None
+                        LOG.warning('JA_SIGNOFF_UNACKNOWLEDGED')
+                        return
+                    if self.closing.done() and self.signoff is None:
+                        self.signoff = self.closing.result()
+                    return
+                if now-self.signoff_at < 3:
+                    return
+                turn = self.signoff_turn
             if now-offered < REPLY_GRACE or now-self.last_activity < QUIET_SECONDS or program.token:
                 return
             if self.lock_deadline is not None and now >= self.lock_deadline:
@@ -157,9 +257,27 @@ class TopicEnding:
             LOG.warning('Topic ending skipped (%s)', type(exc).__name__)
         self.pending = self.news_review = None
 
+    def closing_beat(self):
+        if self.pending and self.approved and not self.signoff_started and self.signoff_at is None:
+            return self.signoff
+
     def consider(self, program, opening, turn, article_finished):
         """Only invoked after successful playout acknowledgement of Ray's autonomous turn."""
         now = self.clock()
+        if getattr(opening, 'bookend', ''):
+            if (self.timed and opening.bookend == 'closing' and program.last_signal
+                    and program.unit_samples > 0 and program.bookend_chunks == len(opening.lines)):
+                self.timed.played = True
+                LOG.info('JA_SIGNOFF_PLAYED')
+                if opening is not self.timed.beat:
+                    # An editorial signoff still needs its normal ownership/commit checks.
+                    self.timed.beat = False
+            if (self.pending and opening is self.signoff and program.last_signal and program.unit_samples > 0
+                    and program.bookend_chunks == len(opening.lines)):
+                self.signoff_turn, self.signoff_at = turn, now
+            return
+        if self.timed and self.timed.left() <= 120:
+            return
         reader = program.pipeline.reader
         if (reader is None or reader.status != 'reading' or program.slot_draining or program.pipeline.paused_reason
                 or not isinstance(opening,CharacterOpening) or opening.greeting or not program.last_signal
@@ -192,6 +310,7 @@ class TopicEnding:
                       a.edition.url == getattr(opening, 'article_url', '') and a.expires > now_wall), '')
         words = program.last_spoken[:400] if not topic or topic.phase in ('reaction', 'discussion') else ''
         series = program.pipeline.series
+        self.last_title = (getattr(opening,'article_citation',None) or {}).get('title', '')
         context = dict(language=self.slot.language, topic_category=opening.topic, article_title=title,
                        last_phase=topic.phase if topic else 'talk', ray_words=words,
                        follow_up_question=getattr(opening, 'next_question', '')[:240],
@@ -204,15 +323,14 @@ class TopicEnding:
         if news_review:
             context['briefs_played'] = len(world.finished_briefs)
             self.news_review = turn, now_wall, context
-            self.check_after = now + QUIET_SECONDS
+            self.check_after = now + 5
         else:
             self._submit(turn, context, now)
 
     def commit(self, turn):
         # Linearize the final queue check against comment admission on the same database.
         # Contention abandons this proposal; the playout thread never waits for a DB writer.
-        with Connection(self.inbox.store.path, timeout=0) as db:
-            db.execute('BEGIN IMMEDIATE')
+        with _writer(self.inbox.store) as db:
             now = self.wall()
             if not self.slot.start <= now < self.slot.end:
                 return False

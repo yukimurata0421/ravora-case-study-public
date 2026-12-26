@@ -37,10 +37,10 @@ def observation_text(source, term, observed, *, style=0):
     )
     if source == "google":
         if style == 1:
-            return f"{phrase}が日本のGoogleトレンドで急上昇したのは、{time}ごろです。"
+            return f"{phrase}が日本のGoogleトレンドで急上昇したのは、{time}ごろだよ。"
         if style == 2:
             return f"日本のGoogleトレンドでは、{time}ごろに{phrase}が急上昇していたよ。"
-        return f"{time}ごろ、日本のGoogleトレンドで{phrase}が急上昇しました。"
+        return f"{time}ごろ、日本のGoogleトレンドで{phrase}が急上昇したんだ。"
     if source in X_SOURCES:
         if style == 1:
             return f"{phrase}は、{time}ごろに日本のXのトレンドに入っていたよ。"

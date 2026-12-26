@@ -78,12 +78,30 @@ MockVoiceClients.generate.ray_public_output = True
 
 class FastVoiceServer:
     def __init__(self,settings,store,output,*,mode='cloud',port=0,clients=None,avatar_binding=None,
-                 default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation=None):
+                 default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation=None,luna=None):
+        self.presentation = 'console'
         self.demo_assets,self.demo_avatar=avatar_binding or ({},None)
+        if luna is not None:
+            from ravora.llm.openai.voice import settings_for_voice
+            if mode != 'cloud' or clients is not None:
+                raise EdgeError('INVALID_LUNA_VOICE_SERVER')
+            settings = settings_for_voice(settings)
+        self.luna = luna
         self.settings=settings;self.store=store;self.output=Path(output);self.mode=mode;self.port=port;self.port_requested=bool(port)
         self.default_input=default_input;self.dell_device=dell_device
         self.default_end_mode=default_end_mode;self.end_silence_ms=end_silence_ms
         self.evaluation=evaluation
+        self.analyzer = None
+        self.review_unavailable = False
+        if (mode == 'cloud' and evaluation and evaluation.config.enabled
+                and evaluation.config.emotion_review and evaluation.config.provenance == 'microphone_route'):
+            try:
+                from ravora.emotion_review import EmotionReview
+                from ravora.host_acoustics import Analyzer
+            except ImportError:
+                self.review_unavailable = True
+            else:
+                self.analyzer = Analyzer(review=EmotionReview(store.path.parent, settings.developer_id, 'console'))
         self.secret=secrets.token_urlsafe(32);self.clients=clients;self.connection=None;self.session=None
         self.sessions=[];self.http=None;self.ws=None;self.http_active=0
     async def start(self):
@@ -96,7 +114,7 @@ class FastVoiceServer:
                     stt_region=self.settings.voice_stt_region,tts_region=self.settings.voice_tts_region,
                     project=self.settings.cloud_project,language=self.settings.voice_input_language,
                     voice=self.settings.voice_tts_voice,speaking_rate=self.settings.speaking_rate,
-                    stream_pitch=self.settings.pitch)
+                    stream_pitch=self.settings.pitch,luna=self.luna)
                 if self.settings.voice_ja_tts == 'irodori':
                     from ravora.irodori_worker import StudioWorker
                     from ravora.local_voice import IrodoriStream
@@ -130,10 +148,16 @@ class FastVoiceServer:
                 lines=request.split('\r\n');method,path,_=lines[0].split(' ')
                 headers={key.lower():value.strip() for key,value in (line.split(':',1) for line in lines[1:] if line)}
                 if headers.get('host')!=f'127.0.0.1:{self.port}' or headers.get('sec-fetch-site')=='cross-site':status,body,mime=403,b'FORBIDDEN','text/plain'
+                elif method == 'POST' and path == '/v1/host/emotion-review':
+                    status, body = await self.review_request(headers, reader)
+                    mime = 'application/json'
                 elif method!='GET':status,body,mime=405,b'METHOD_NOT_ALLOWED','text/plain'
                 else:
                     files={'/':('developer/fast-index.html','text/html; charset=utf-8'),'/app.js':('developer/fast-app.js','application/javascript'),
                         '/talk-avatar.js':('developer/talk-avatar.js','application/javascript'),
+                        '/emotion-review.js':('developer/emotion-review.js','application/javascript'),
+                        '/emotion-review.css':('developer/emotion-review.css','text/css'),
+                        '/listening-face.js':('developer/listening-face.js','application/javascript'),
                         '/evaluation-ui.js':('developer/evaluation-ui.js','application/javascript'),
                         '/style.css':('developer/style.css','text/css'),'/mic-stream.js':('developer/mic-stream.js','application/javascript'),
                         '/pcm-playout.js':('pcm-playout.js','application/javascript'),'/latency-meter.js':('latency-meter.js','application/javascript')}
@@ -172,6 +196,26 @@ class FastVoiceServer:
         except (ValueError,UnicodeError,TimeoutError,ConnectionError,asyncio.IncompleteReadError,asyncio.LimitOverrunError):pass
         finally:self.http_active-=1;writer.close();await writer.wait_closed()
 
+    async def review_request(self, headers, reader):
+        if not hmac.compare_digest(headers.get('authorization', ''), 'Bearer '+self.secret):
+            return 401, b'{}'
+        if not self.analyzer:
+            return 404, b'{}'
+        try:
+            size = int(headers.get('content-length', '0'))
+            if (headers.get('content-type') != 'application/json' or not 0 < size <= 512
+                    or 'transfer-encoding' in headers or headers.get('origin', self.origin) != self.origin):
+                raise ValueError
+            data = json.loads((await reader.readexactly(size)).decode())
+            if not isinstance(data, dict) or set(data) != {'action', 'key', 'label'}:
+                raise ValueError
+            result = await asyncio.to_thread(self.analyzer.review.for_console, self.analyzer.recognizer, **data)
+            return 200, json.dumps(result).encode()
+        except ValueError:
+            return 400, b'{}'
+        except Exception:
+            return 503, b'{}'
+
     async def handle_ws(self,ws):
         from websockets.exceptions import ConnectionClosed
         if self.connection is not None:await ws.close(code=1008,reason='OPERATOR_ALREADY_CONNECTED');return
@@ -186,6 +230,7 @@ class FastVoiceServer:
             if session.current(token):await ws.send(bytes.fromhex(token['turn_id'])+data)
         session=FastVoiceSession(self.settings,self.store,self.output,self.clients,send,pcm,mock=self.mode=='mock',
             dialogue_reactions=True,end_silence_ms=self.end_silence_ms,evaluation=self.evaluation)
+        session.analyzer = self.analyzer
         self.connection=ws
         self.session=session;self.sessions.append(session)
         async def initiative_loop():
@@ -196,8 +241,14 @@ class FastVoiceServer:
         initiative_task=asyncio.create_task(initiative_loop())
         try:
             await send({'kind':'ready','config':{**session.public(),'default_input':self.default_input,
-                'dell_mic_available':self.dell_device is not None,'end_mode':self.default_end_mode,'handsfree':True,'mic_mute_supported':True,'avatar_available':self.demo_avatar is not None,
-                'evaluation_enabled':self.evaluation is not None}})
+                'avatar_available':self.demo_avatar is not None,
+                'listening_face_supported':self.presentation=='console',
+                'draft_face_available':bool(self.settings.voice_speculative and self.settings.monthly_reply_llm_usd
+                                             and self.settings.character_enabled and self.mode=='cloud'),
+                'dell_mic_available':self.dell_device is not None,'end_mode':self.default_end_mode,'handsfree':True,'mic_mute_supported':True,
+                'emotion_review_enabled':self.analyzer is not None,
+                'emotion_review_unavailable':self.review_unavailable,
+                'evaluation_enabled':self.evaluation is not None,'cache_savings_supported':self.mode=='cloud' and self.presentation=='console'}})
             async for raw in ws:
                 try:
                     if isinstance(raw,bytes):
@@ -217,15 +268,19 @@ class FastVoiceServer:
                         await send({'kind':'mic_mute_ack','muted':session.mic_muted})
                     elif kind=='language' and set(value)=={'kind','language'}:
                         session.select_language(value['language'])
-                    elif kind=='audio_start' and {'kind','input_id','language'} <= value.keys() <= {'kind','input_id','language','source','end_mode'}:
+                    elif kind=='audio_start' and {'kind','input_id','language'} <= value.keys() <= {'kind','input_id','language','source','end_mode','listening_face','duplex'}:
                         if session.mic_muted:continue
+                        face = value.get('listening_face', 'off')
+                        if face != 'off' and self.presentation != 'console':
+                            raise EdgeError('INVALID_LISTENING_FACE')
                         if session.initiative:await session.cancel('VIEWER_PRIORITY')
                         # Older clients and recorded fixtures always supply their own PCM.
                         source=value.get('source','windows')
                         if source not in ('windows','dell'):raise EdgeError('INVALID_MIC_SOURCE')
                         if source=='dell' and self.dell_device is None:raise EdgeError('DELL_MIC_UNAVAILABLE')
                         await session.start_audio(value['input_id'],value['language'],
-                            dell_device=self.dell_device if source=='dell' else None,end_mode=value.get('end_mode','manual'))
+                            dell_device=self.dell_device if source=='dell' else None,end_mode=value.get('end_mode','manual'),
+                            listening_face=face,duplex=value.get('duplex',False))
                     elif kind=='audio_end' and set(value)=={'kind','input_id'}:await session.end_audio(value['input_id'])
                     elif kind=='text' and {'kind','input_id','text'} <= set(value) <= {'kind','input_id','text','language'}:
                         if session.initiative:await session.cancel('VIEWER_PRIORITY')
@@ -271,13 +326,13 @@ class FastVoiceServer:
         else:raise EvaluationError('INVALID_EVALUATION_MESSAGE')
 
 
-async def serve(settings,store,run,*,mode,port,seconds,write_json,default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation_config=None):
+async def serve(settings,store,run,*,mode,port,seconds,write_json,default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation_config=None,luna=None):
     from ravora.voice_evaluation import EvaluationConfig,VoiceEvaluation
     config=EvaluationConfig.parse(evaluation_config or {})
     evaluation=VoiceEvaluation(run/'evaluation',config,mode=mode) if config.enabled else None
     try:
         server=await FastVoiceServer(settings,store,run,mode=mode,port=port,default_input=default_input,dell_device=dell_device,
-            default_end_mode=default_end_mode,end_silence_ms=end_silence_ms,evaluation=evaluation).start()
+            default_end_mode=default_end_mode,end_silence_ms=end_silence_ms,evaluation=evaluation,luna=luna).start()
     except BaseException:
         if evaluation:evaluation.close()
         raise

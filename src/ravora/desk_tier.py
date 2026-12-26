@@ -42,9 +42,12 @@ OPENINGS = (
 LEAK = re.compile(
     r'お前|おまえ|君(?:は|なら|の|が)|あなた|[A-Za-z]{2,}|ランク|順位|格付け|'
     r'(?:最[上下高低]|同じ|[上下]の|別の)段|(?:一番[上下]|[上下])に置|一番[上下](?:の段|に(?:する|入れ|しよ)|だ|で決定)|'
-    r'最[上下]位|[上下]位に(?:し|置|入|する)|一段[上下]げ|この位置に(?:する|し|落ち着|置|決め)|'
+    r'最[上下]位|[上下]位に(?:し|置|入|する)|一段[上下]げ|この(?:位置|段)に(?:する|し|落ち着|置|決め)|'
     r'圧倒的な包容力|暴力的な|精神的な救済')
-PAST = re.compile(r'(?:さっき|先ほど|先程|前回|この前|一つ前|ひとつ前|前に(?=出|話|紹介|言))'
+# 大きさの「指先ほど」と音や味の「前に出る」を、以前の発表と区別する。
+# 文末（句点を外した文を含む）か読点までの接続に限定し、後続の品名や過去形は検査する。
+PAST = re.compile(r'(?:さっき|(?<!指)先ほど|先程|前回|この前|一つ前|ひとつ前|'
+                  r'前に(?=出(?!る(?:[。！]|け(?:れども?|ど)、|$))|話|紹介|言))'
                   r'(?:の|は|も|と|に)?[、 ]*(?:出た|出した|話した|言った|紹介した|選んだ)?[、 「『]*')
 LOW = re.compile(r'(?:基準|条件|目的|役目)(?:を|には?|とは?|では?)?(?:全く|まったく|まるで)?'
                  r'(?:合わない|満たせない|満たさない|果たせない|逆効果|正反対)|(?:全く|まったく|まるで)役に立たない')
@@ -190,6 +193,22 @@ def validate(cue, raw, max_chunks=8):
     return Decision(raw['rank'], pre, post, question)
 
 
+def narration_sentences(text):
+    # 引用中の「もう焼けた？」で前半だけが問い扱いになって消えるのを防ぐ。
+    # 短い引用内の発話末の記号だけを外す。壊れた括弧から本文を推測しない。
+    for left, right in (('「', '」'), ('『', '』')):
+        text = re.sub(f'({left}[^「」『』。！？!?]+)[。！？!?]({right})', r'\1\2', text)
+    for sentence in re.split(r'(?<=[。！？?])', text.replace('!', '！')):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if re.search('[「」『』]', sentence):
+            bare = re.sub('「[^「」『』]*」|『[^「」『』]*』', '', sentence)
+            if re.search('[「」『』]', bare):
+                raise ValueError('TIER_QUOTE')
+        yield sentence
+
+
 def for_air(result, report, cue):
     """発表前後の文を一つずつ残し、文末で区切れる組から尺に合うものを選ぶ。"""
     seen = []
@@ -207,10 +226,7 @@ def for_air(result, report, cue):
         # 語尾が明確な口語文だけ、欠けた句点を補う。未完の文を推定でつながない。
         if text.endswith(('よ','ね','な','だ','た','る','い','わ','かも')):
             text += '。'
-        for sentence in re.split(r'(?<=[。！？?])', text.replace('!', '！')):
-            sentence = sentence.strip()
-            if not sentence:
-                continue
+        for sentence in narration_sentences(text):
             total += 1
             # 校正の補足が疑問文の後に付く場合も、質問は専用欄の一つだけにする。
             if sentence.endswith(('？','?')) or wording(sentence) or sentence in seen or repeats(sentence, seen):

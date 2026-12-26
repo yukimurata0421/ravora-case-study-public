@@ -9,17 +9,19 @@ The map lists each selected file, its origin and its SHA-256 digest.
 
 | Area | What you can run or inspect |
 | --- | --- |
-| Avatar | The [v3 room](../avatar/README.md#ray-v3-room) and [v2 desk](../avatar/README.md#ray-v2), with artwork, rig source, compiled browser code and [notices](../NOTICE.md). |
+| Avatar | The [v4 desk](../avatar/README.md#ray-v4-desk), [v3 room](../avatar/README.md#ray-v3-room) and [v2 desk](../avatar/README.md#ray-v2), with artwork, rig source, compiled browser code and [notices](../NOTICE.md). |
 | Speech | [Listening reactions](../docs/early-reactions.md), [drafts and synthesis](../docs/conversation-controls.md#optional-japanese-voice-drafts), cancellation, playback checks and [local evaluation](../docs/voice-evaluation.md). |
 | Conversation | A browser console, [bilingual interviews](../docs/character-interview.md), [host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host) and [microphone rehearsal](../docs/studio-operations.md#private-voice-rehearsal). |
+| Scheduled replies | [Story selection and playback](../docs/scheduled-replies.md), spending limits and output monitoring. |
+| Storage | [Rehearse a migration](../docs/storage-rehearsal.md), test the return to SQLite and measure local query times. |
 | Memory | SQLite migrations, [viewer contact rules](../docs/relationships.md), source checks, [reviewed sharing and revocation](../docs/privacy.md). |
 | Production tools | [Studio controls](../docs/studio-operations.md), scheduling examples, [voice workers and player observer](../docs/twitch-local-tts.md), and [broadcast reports](../docs/studio-observations.md) with synthetic data. |
 | Tests | [Five offline replays](../docs/reproduce.md#checkout-only-replay), sample reports, focused tests and [measurements from past runs](../docs/measurements.md). |
 
 ### Artwork and recordings
 
-Both studio avatars run from the files in the repository. The
-[room preview](../README.md#render-this-preview-offline) needs no separate
+All three studio avatars run from the files in the repository. The
+[desk preview](../README.md#render-this-preview-offline) needs no separate
 asset download. The [v2 tools](../avatar/README.md#render-eight-expressions)
 also show how to measure layers and animate eight expressions with test tones.
 
@@ -96,7 +98,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-23 | Japanese commentary, feature timing and pauses for viewer replies | [Record](validation.json) |
+| 2026-12-26 | Ray v4 desk, listening expressions, story references and storage rehearsal | [Record](validation.json) |
+| 2026-12-23 | Japanese commentary, feature timing and pauses for viewer replies | [Record](history/2026-12-23-commentary-validation.json) |
 | 2026-12-21 | Viewer reply playback, batched chat moderation and participation metrics | [Record](history/2026-12-21-reply-intake-validation.json) |
 | 2026-12-20 | Ray v3 room, streaming recognition and Japanese voice playback | [Record](history/2026-12-20-ray-v3-voice-validation.json) |
 | 2026-12-18 | Japanese voice drafts and listening cues | [Record](history/2026-12-18-voice-drafts-validation.json) |

@@ -29,13 +29,14 @@ class EvaluationConfig:
     max_inputs: int = 100
     max_audio_mib: int = 128
     provenance: str = 'microphone_route'
+    emotion_review: bool = False
 
     @classmethod
     def parse(cls, value):
         if not isinstance(value, dict) or set(value) - set(cls.__dataclass_fields__):
             raise EvaluationError('INVALID_EVALUATION_CONFIG')
         config = cls(**value)
-        if (type(config.enabled) is not bool or
+        if (type(config.enabled) is not bool or type(config.emotion_review) is not bool or
                 any(type(x) is not int for x in (config.min_turns, config.max_turns, config.max_inputs, config.max_audio_mib)) or
                 not 1 <= config.min_turns <= config.max_turns <= config.max_inputs <= 200 or
                 not 1 <= config.max_audio_mib <= 256 or config.provenance not in ('microphone_route', 'synthetic_fixture')):
@@ -86,8 +87,10 @@ def error_counts(row):
 def summarize(rows, config, errors=(), closed=False, limit=None):
     played = [r for r in rows if r['outcome'] == 'played']
     cohorts = {}
+    conditions = ('provenance', 'mode', 'input_source', 'end_mode', 'language', 'stt_model', 'llm_model',
+                  'tts_voice', 'voice_resume', 'adaptive_preview', 'classify_delivery')
     for row in rows:
-        group = tuple(row.get(k) for k in ('provenance', 'mode', 'input_source', 'end_mode', 'language', 'stt_model', 'llm_model', 'tts_voice'))
+        group = tuple(row.get(k) for k in conditions)
         cohorts.setdefault(group, []).append(row)
     groups = []
     for group, members in cohorts.items():
@@ -99,10 +102,23 @@ def summarize(rows, config, errors=(), closed=False, limit=None):
                                'p50': percentile(values, .5), 'p95': percentile(values, .95)}
         reviewed = [r for r in members if r.get('false_endpoint') is not None]
         stt_reviewed = [r for r in members if r.get('stt_error') is not None]
+        corrected = [r for r in complete if r.get('correction_error') is not None]
+        # 訂正を連続したときは最後の再開時点で一往復に数える。再生後の競合や欠測は別に残す。
+        stages = [r.get('browser', {}).get('resume_stage', 'unknown')
+                  if r.get('resumed_from') else 'normal' for r in complete]
+        on_time = sum(0 <= gap <= 2000 for r in complete
+                      if (gap := r.get('browser',{}).get('last_voice_to_audio_ms')) is not None)
         counts = [v for r in members if (v := error_counts(r)) is not None]
         sums = {k: sum(v[k] for v in counts) for k in ('character_edits', 'reference_characters', 'word_edits', 'reference_words')}
-        groups.append({'condition': dict(zip(('provenance', 'mode', 'input_source', 'end_mode', 'language', 'stt_model', 'llm_model', 'tts_voice'), group)),
+        groups.append({'condition': dict(zip(conditions, group)),
                        'inputs': len(members), 'played': len(complete), 'latency': timings,
+                       'within_two_seconds': on_time,
+                       'resumed': sum(bool(r.get('resumed_from')) for r in members),
+                       'played_by_resume': {stage: stages.count(stage)
+                                            for stage in ('normal','before','playing','ended','unknown')},
+                       'interrupted': sum(r.get('error')=='VOICE_RESUMED' for r in members),
+                       'correction_error': {'reviewed': len(corrected),
+                                           'errors': sum(r['correction_error'] for r in corrected)},
                        'false_endpoint': {'reviewed': len(reviewed), 'unreviewed': len(members) - len(reviewed),
                                           'errors': sum(r['false_endpoint'] for r in reviewed),
                                           'rate': sum(r['false_endpoint'] for r in reviewed)/len(reviewed) if reviewed else None},
@@ -185,13 +201,15 @@ class VoiceEvaluation:
                           'provenance': 'mock' if self.mode == 'mock' else self.config.provenance,
                           'created_at_jst': dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(),
                           'input_source': source, 'end_mode': end_mode, 'language': language,
-                          'stt_model': settings.voice_stt_model, 'llm_model': settings.gemini_model, 'tts_voice': streaming_voice(settings.voice_tts_voice, language),
+                          'stt_model': settings.voice_stt_model, 'llm_model': settings.gemini_model, 'tts_voice': streaming_voice(settings.voice_tts_voice,language),
+                          'voice_resume': settings.voice_resume, 'adaptive_preview': settings.voice_adaptive_preview,
+                          'classify_delivery': settings.voice_classify_delivery, 'correction_error': None,
                           'input_chunk_ms': settings.voice_input_chunk_ms, 'outcome': 'recording', 'pcm_bytes': 0,
                           'audio_file': None, 'transcript': None, 'reference': None, 'stt_error': None,
                           'false_endpoint': None, 'note': '', 'browser': {}, 'events': []}
         self.publish()
 
-    def pcm(self, key, data):
+    def pcm(self, key, data, *, captured_ms=None):
         row = self.rows.get(key)
         if row is None or row.get('capture_closed') or self.limit == 'max_audio_mib':
             return
@@ -213,7 +231,7 @@ class VoiceEvaluation:
         self.writers[key][0].writeframes(data)
         self.writers[key][1].flush()
         self.hashes.setdefault(key,hashlib.sha256()).update(data)
-        now = time.monotonic() * 1000
+        now = time.monotonic() * 1000 if captured_ms is None else captured_ms
         row['pcm_bytes'] += len(data); self.used_bytes += len(data)
         pending = self.pending.get(key, b'') + data
         while len(pending) >= 640:
@@ -242,9 +260,13 @@ class VoiceEvaluation:
         if digest is not None:row['pcm_sha256']=digest.hexdigest()
         row.update(capture_closed=True, end_reason=reason, input_end_server_ms=time.monotonic()*1000)
         if row['outcome'] == 'recording': row['outcome'] = 'transcribing'
+        audio = None
         if row['audio_file']:
-            row['audio_sha256'] = hashlib.sha256((self.root / row['audio_file']).read_bytes()).hexdigest()
+            audio = (self.root / row['audio_file']).read_bytes()
+            row['audio_sha256'] = hashlib.sha256(audio).hexdigest()
         self.publish()
+        if audio and not self.errors and not row.get('audio_truncated'):
+            return audio
 
     def update(self, key, **fields):
         if key in self.rows:
@@ -259,9 +281,14 @@ class VoiceEvaluation:
         if row.get('turn_id') != token.get('turn_id'):
             raise EvaluationError('STALE_EVALUATION_TIMING')
         allowed = {'input_end_to_audio_ms', 'stt_final_to_audio_ms', 'signal_server_ms', 'sync_uncertainty_ms', 'underflow_frames'}
-        if not isinstance(value, dict) or set(value) != allowed:
+        if not isinstance(value, dict) or set(value) - {'resume_stage'} != allowed:
+            raise EvaluationError('INVALID_EVALUATION_TIMING')
+        if 'resume_stage' in value and (not row.get('resumed_from')
+                                        or value['resume_stage'] not in ('before', 'playing', 'ended')):
             raise EvaluationError('INVALID_EVALUATION_TIMING')
         for name, number in value.items():
+            if name == 'resume_stage':
+                continue
             if number is not None and (type(number) not in (int, float) or not math.isfinite(number) or not 0 <= number <= 1e13):
                 raise EvaluationError('INVALID_EVALUATION_TIMING')
         if any(value[name] is not None and value[name]>180000 for name in ('input_end_to_audio_ms','stt_final_to_audio_ms','sync_uncertainty_ms')):
@@ -281,12 +308,14 @@ class VoiceEvaluation:
     def annotate(self, key, fields):
         row = self.rows.get(key)
         if row is None: raise EvaluationError('EVALUATION_INPUT_NOT_FOUND')
-        if not isinstance(fields, dict) or set(fields) != {'reference', 'stt_error', 'false_endpoint', 'note'}:
+        if not isinstance(fields, dict) or set(fields) - {'correction_error'} != {'reference', 'stt_error', 'false_endpoint', 'note'}:
             raise EvaluationError('INVALID_EVALUATION_ANNOTATION')
         if fields['reference'] is not None and (not isinstance(fields['reference'], str) or len(fields['reference']) > 1000):
             raise EvaluationError('INVALID_REFERENCE')
-        if any(fields[k] is not None and type(fields[k]) is not bool for k in ('stt_error', 'false_endpoint')):
+        if any(fields.get(k) is not None and type(fields[k]) is not bool for k in ('stt_error', 'false_endpoint', 'correction_error')):
             raise EvaluationError('INVALID_REVIEW_LABEL')
+        if fields.get('correction_error') is not None and (row['outcome'] != 'played' or row.get('llm_model') == 'fixed-check'):
+            raise EvaluationError('NO_EVALUABLE_REPLY')
         if not isinstance(fields['note'], str) or len(fields['note']) > 2000:
             raise EvaluationError('INVALID_REVIEW_NOTE')
         row.update(fields, reviewed_at_jst=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat())

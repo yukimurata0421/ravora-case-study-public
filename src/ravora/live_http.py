@@ -11,6 +11,8 @@ class LiveHandler(Handler):
         path = self.path
         files = {'/': (WEB / 'live-host.html', 'text/html; charset=utf-8'),
                  '/host.js': (WEB / 'live-host.js', 'application/javascript'),
+                 '/emotion-review.js': (WEB / 'emotion-review.js', 'application/javascript'),
+                 '/emotion-review.css': (WEB / 'emotion-review.css', 'text/css'),
                  '/live-monitor.js': (WEB / 'live-monitor.js', 'application/javascript'),
                  '/live-metrics.js': (WEB / 'live-metrics.js', 'application/javascript'),
                  '/live-metrics.css': (WEB / 'live-metrics.css', 'text/css; charset=utf-8'),
@@ -100,7 +102,20 @@ class LiveHandler(Handler):
         owner = self.headers.get('X-Mic-Session')
         dell = getattr(self.server, 'dell_mic', None)
         mic = dell or program.mic
-        if self.path == '/v1/host/comment':
+        if self.path == '/v1/host/emotion-review':
+            analyzer = getattr(getattr(program, 'cohost', None), 'analyzer', None)
+            review = getattr(analyzer, 'review', None)
+            if not review:
+                raise RequestError('NOT_FOUND', 404)
+            data = self.object(('action', 'key', 'label'))
+            try:
+                result = review.for_console(analyzer.recognizer, **data)
+            except ValueError:
+                raise RequestError('INVALID_REVIEW') from None
+            except Exception:
+                raise RequestError('REVIEW_UNAVAILABLE', 503) from None
+            self.reply(200, result)
+        elif self.path == '/v1/host/comment':
             from ravora.studio_text import submit
             request = self.object(('text',))
             result = submit(program, self.headers.get('X-Input-ID'), request['text'],

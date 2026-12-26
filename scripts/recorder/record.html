@@ -7,18 +7,27 @@
 <main>
 <section>
 <div class="top"><div id="state" role="status">接続中</div><span id="step"></span></div>
-<div class="cue"><p id="style"></p><h1 id="line">録音画面を開いています</h1></div>
+<div class="cue">
+<p id="style"></p>
+<p id="ray" hidden></p>
+<p id="instruction" hidden></p>
+<h1 id="line">録音画面を開いています</h1>
+</div>
+<div class="deck">
 <div class="top"><b id="clock">0.0 秒</b><span id="peak"></span></div>
 <meter min="-60" max="0" low="-45" high="-3" optimum="-16" value="-60" id="level"></meter>
 <p id="msg" role="alert"></p>
 <audio hidden controls id="player" preload="metadata"></audio>
+<label id="feeling" hidden>実際の調子 <select id="label"></select></label>
 <div class="actions">
 <button id="start" disabled>録音開始</button><button id="stop" hidden>停止</button>
+<button id="confirm" hidden>この調子で保存</button>
 <button id="save" hidden>保存して次へ</button><button id="discard" hidden>破棄して録り直す</button>
 </div>
-<p class="hint">基本は18本、19番以降は任意です。「録音中」が出てから、本文だけを読んでください。台詞は収録用の創作です。保存するまではメモリ上で試聴できます。</p>
+</div>
+<p class="hint" id="hint">「録音中」が出てから本文だけを読んでください。保存するまではメモリ上で試聴できます。</p>
 </section>
-<aside><h2>収録リスト <span id="count"></span></h2><progress id="progress"></progress><nav id="list"></nav></aside>
+<aside><h2>収録リスト <span id="count"></span></h2><progress id="progress"></progress><p id="total" hidden></p><nav id="list"></nav></aside>
 </main>
-<footer>非公開 ・ この端末に保存 ・ 配信と外部 API への送信なし ・ 学習なし</footer>
+<footer>非公開 ・ Dell 内に保存 ・ 配信と外部 API への送信なし ・ 学習なし</footer>
 </body></html>

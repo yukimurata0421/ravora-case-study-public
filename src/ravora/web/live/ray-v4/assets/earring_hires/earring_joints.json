@@ -1,0 +1,50 @@
+{
+  "joints": {
+    "stud_pivot": {
+      "x": 575.5,
+      "y": 468.76
+    },
+    "joint1": {
+      "x": 576.0,
+      "y": 474.5
+    },
+    "joint2": {
+      "x": 576.0,
+      "y": 490.5
+    },
+    "joint3": {
+      "x": 576.0,
+      "y": 513.5
+    }
+  },
+  "parts": {
+    "earring_stud": {
+      "file": "assets/earring_hires/earring_stud.png",
+      "x": 568,
+      "y": 462,
+      "w": 16,
+      "h": 16
+    },
+    "earring_link1": {
+      "file": "assets/earring_hires/earring_link1.png",
+      "x": 570,
+      "y": 472,
+      "w": 12,
+      "h": 22
+    },
+    "earring_link2": {
+      "file": "assets/earring_hires/earring_link2.png",
+      "x": 571,
+      "y": 488,
+      "w": 10,
+      "h": 29
+    },
+    "earring_link3": {
+      "file": "assets/earring_hires/earring_link3.png",
+      "x": 570,
+      "y": 511,
+      "w": 15,
+      "h": 24
+    }
+  }
+}

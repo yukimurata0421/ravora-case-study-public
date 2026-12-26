@@ -17,12 +17,13 @@ import time
 import uuid
 import sqlite3
 
+from ravora import gemini_budget
 from ravora.reply_generation import ReplyGeneration, SentenceBuffer, host_greeting_reply as host_greeting_reply
 from ravora.turn_audio import synthesize
 from ravora.turn_providers import TurnProviders
 from ravora.twitch_language_hint import reply_language as clear_reply_language
 from .spoken_language import explicit_content_pace, supports_pace
-# Keep the existing imports available to callers.
+# The scheduled playout check probes these bindings on the conversation module.
 from .spoken_language import RecordedReply as RecordedReply, japanese_reply_parts as japanese_reply_parts
 from ravora.providers import ProviderError, JevReaction, adapters
 from .providers import GeminiText, GeminiStreamConnection
@@ -47,11 +48,28 @@ JA_PREWRITE_MICROUSD = 200_000
 JA_FOLLOWUP_MICROUSD = 68_400
 # Pre-slot Japanese news bank, per slot. A finished call is settled to its measured cost
 # (settle_reply), so these are actual spend plus the reservation of any call in flight.
-JA_NEWS_PREP_MICROUSD = 400_000
+JA_NEWS_PREP_MICROUSD = gemini_budget.NEWS_SLOT
 # Short stories stop here so the deep dives, written after them, always keep the rest.
 JA_NEWS_PREP_SHORT_MICROUSD = 150_000
 JA_NEWS_PREP_SHORT_PURPOSES = ('ja_news_write','ja_news_review')
 JA_FOLLOWUP_PURPOSES = ('ja_followup_question','ja_followup_write','ja_followup_review')
+
+
+def check_news_reservation(db, slot, purpose, reservation):
+    """同じ枠の短報・深掘り費は生成元の切り替えでも引き継ぐ。"""
+    if not db.in_transaction or type(reservation) is not int or reservation <= 0:
+        raise ProviderError('INVALID_REPLY_BUDGET_RESERVATION')
+    total, short, invalid = db.execute("""WITH prep AS (
+        SELECT json_extract(summary,'$.reply_reserved_microusd') AS amount,
+               json_extract(summary,'$.purpose') AS kind
+        FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_news_prep_slot')=?)
+        SELECT COALESCE(SUM(amount),0), COALESCE(SUM(amount) FILTER (WHERE kind IN (?,?)),0),
+               COUNT(*) FILTER (WHERE typeof(amount)!='integer' OR amount<=0) FROM prep""",
+        (slot, *JA_NEWS_PREP_SHORT_PURPOSES)).fetchone()
+    if invalid or total + reservation > JA_NEWS_PREP_MICROUSD:
+        raise ProviderError('JA_NEWS_PREP_SLOT_LIMIT')
+    if purpose in JA_NEWS_PREP_SHORT_PURPOSES and short + reservation > JA_NEWS_PREP_SHORT_MICROUSD:
+        raise ProviderError('JA_NEWS_PREP_SHORT_LIMIT')
 
 
 def reply_reservation(input_bytes, output_tokens, attempts=1):
@@ -98,6 +116,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
     @contextmanager
     def voice_input_connection(self):
         """Keep WAL and schema open during recognition. Never hold a transaction across awaits."""
+        if getattr(self,'_route',None) is not None:
+            yield
+            return
         with super().connect() as db:
             scope = _VoiceConnection(self, db)
             token = _voice_connection.set(scope)
@@ -339,6 +360,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 if source and source[0]=='ray-initiative':memory_enabled=False;relationship_enabled=False
                 if relationship_enabled:self.record_relationship_played(db,turn_id,scope,now)
                 db.execute("UPDATE utterances SET status='playback_acknowledged',playback_ack_at=COALESCE(playback_ack_at,?) WHERE turn_id=? AND status='claimed'",(now,turn_id))
+                if memory_enabled and source and source[0] in ('developer','developer-local'):
+                    from ravora import ray_spoken_history
+                    ray_spoken_history.record(db, ray_spoken_history.developer, turn_id)
                 if (remember_tastes and memory_enabled and source and row[1] == scope+':'+source[2]
                         and source[0] in ('twitch','youtube')):
                     spoken_taste.remember(db,turn_id,row[0],scope,source[2],row[2],now,memory_ttl_days)
@@ -396,7 +420,10 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         return key
 
     def call_state(self,key,state,*,attempted=False,code=None):
-        with self.connect() as db:self._call_state(db,key,state,attempted=attempted,code=code)
+        with self.connect() as db:
+            self._call_state(db,key,state,attempted=attempted,code=code)
+            if self.scheduled_budget and state == 'accepted':
+                gemini_budget.settle(db, key)
 
     @staticmethod
     def _call_state(db,key,state,*,attempted=False,code=None):
@@ -420,21 +447,13 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         reservation=reply_reservation(input_bytes,output_tokens,attempts)
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            month=dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).strftime('%Y-%m')
             call=db.execute("""SELECT json_extract(p.summary,'$.ja_prewrite_slot'), json_extract(p.summary,'$.ja_prewrite_request'),json_extract(p.summary,'$.purpose') FROM provider_calls p JOIN api_usage a ON a.id=p.id WHERE p.id=?
                 AND p.provider='gemini' AND p.operation IN ('generate','stream_generate') AND p.state='prepared'
                 AND p.attempted=0 AND a.model='gemini-3.5-flash-lite' AND a.mode='cloud'""",(key,)).fetchone()
             if not call:raise ProviderError('INVALID_REPLY_BUDGET_RESERVATION')
             prep,=db.execute("SELECT json_extract(summary,'$.ja_news_prep_slot') FROM provider_calls WHERE id=?",(key,)).fetchone()
             if prep is not None:
-                spent,=db.execute("""SELECT COALESCE(SUM(json_extract(summary,'$.reply_reserved_microusd')),0)
-                    FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_news_prep_slot')=?""",(prep,)).fetchone()
-                if spent+reservation>JA_NEWS_PREP_MICROUSD:raise ProviderError('JA_NEWS_PREP_SLOT_LIMIT')
-                if call[2] in JA_NEWS_PREP_SHORT_PURPOSES:
-                    short,=db.execute("""SELECT COALESCE(SUM(json_extract(summary,'$.reply_reserved_microusd')),0)
-                        FROM provider_calls WHERE attempted=1 AND json_extract(summary,'$.ja_news_prep_slot')=?
-                        AND json_extract(summary,'$.purpose') IN (?,?)""",(prep,*JA_NEWS_PREP_SHORT_PURPOSES)).fetchone()
-                    if short+reservation>JA_NEWS_PREP_SHORT_MICROUSD:raise ProviderError('JA_NEWS_PREP_SHORT_LIMIT')
+                check_news_reservation(db, prep, call[2], reservation)
             if call[0] is not None:
                 if call[1] and db.execute("""SELECT 1 FROM provider_calls WHERE attempted=1 AND
                         json_extract(summary,'$.ja_prewrite_slot')=? AND json_extract(summary,'$.ja_prewrite_request')=? LIMIT 1""",
@@ -455,25 +474,28 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                     ceiling -= 12_000
                 if spent + reservation > ceiling:
                     raise ProviderError('JA_PREWRITE_SLOT_LIMIT')
-            # Old attempted calls have no reservation. Carry at least two cents per call,
-            # or its recorded usage with all possible attempts, whichever is larger.
-            used=db.execute("""SELECT COALESCE(SUM(COALESCE(json_extract(p.summary,'$.reply_reserved_microusd'),
-                MAX(20000,(CASE p.operation WHEN 'stream_generate' THEN 3 ELSE 1 END)*
-                    ((3*COALESCE(a.input_tokens,0)+9)/10+(5*MAX(400,COALESCE(a.output_tokens,0)+COALESCE(a.thought_tokens,0))+1)/2)))),0)
-                FROM provider_calls p JOIN api_usage a ON a.id=p.id WHERE p.provider='gemini'
-                AND p.operation IN ('generate','stream_generate') AND p.attempted=1
-                AND COALESCE(json_extract(p.summary,'$.reply_budget_month'),
-                    strftime('%Y-%m',a.created_at,'unixepoch','+9 hours'))=?""",(month,)).fetchone()[0]
-            if used+reservation>monthly_usd*1_000_000:raise ProviderError('LOCAL_MONTHLY_REPLY_LLM_LIMIT')
+            if self.scheduled_budget:
+                viewer = gemini_budget.is_viewer(db, key)
+                now = time.time()
+                month = gemini_budget.check(db, now, reservation, viewer=viewer, monthly_usd=monthly_usd)
+                db.execute("""UPDATE provider_calls SET summary=json_set(summary,'$.gemini_sent_at',?,
+                            '$.gemini_viewer',?,'$.gemini_attempts',?) WHERE id=?""",
+                           (now, int(viewer), attempts, key))
+            else:
+                month = dt.datetime.now(gemini_budget.JST).strftime('%Y-%m')
+                used = db.execute(f"""SELECT COALESCE(SUM({gemini_budget.REPLY_COST}),0)
+                    FROM provider_calls p JOIN api_usage a USING(id) WHERE {gemini_budget.REPLY_WHERE}
+                    AND COALESCE(json_extract(p.summary,'$.reply_budget_month'),
+                        strftime('%Y-%m',a.created_at,'unixepoch','+9 hours'))=?""",(month,)).fetchone()[0]
+                if used+reservation>monthly_usd*1_000_000:raise ProviderError('LOCAL_MONTHLY_REPLY_LLM_LIMIT')
             db.execute("""UPDATE provider_calls SET summary=json_set(summary,'$.reply_budget_month',?,
                 '$.reply_reserved_microusd',?) WHERE id=?""",(month,reservation,key))
             self._call_state(db,key,'dispatched',attempted=True)
 
     def settle_reply(self,key,usage):
-        """Replace a finished news-bank call's reservation with its measured cost.
-
-        Only calls tagged ja_news_prep_slot are settled; the reservation is kept beside it.
-        Without complete token counts the reservation stays, which over-counts, never under."""
+        """Settle an off-air news-bank request. Scheduled runs settle with call_state."""
+        if self.scheduled_budget:  # Scheduled calls settle only on acceptance.
+            return
         cost=reply_cost(usage)
         if cost is None:
             return
@@ -541,9 +563,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         return key
 
     def dispatch_memory_call(self,job,key):
-        now=time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
+            now=time.time()
             confirmation = job.get('confirmation_context')
             if confirmation and self.confirmation_context(db,job,now) != confirmation:
                 return False
@@ -590,13 +612,17 @@ class SpeechController:
         turn = _SpeechTurn(self, comment, viewer, turn_id, emit, cancel, followup)
         if not turn.begin():
             return {}
-        turn.load_history()
-        if not turn.select_memories():
-            return turn.metrics
-        if self.s.mode == 'cloud' and not self.s.api_enabled:
-            return turn.hold_disabled()
-        turn.start_workers()
-        return turn.speak()
+        try:
+            turn.load_history()
+            if not turn.select_memories():
+                return turn.metrics
+            if self.s.mode == 'cloud' and not self.s.api_enabled:
+                return turn.hold_disabled()
+            turn.start_workers()
+            return turn.speak()
+        finally:
+            if turn.runtime is not None:
+                turn.sentences.close()
 
 
 class _SpeechTurn:
@@ -660,6 +686,7 @@ class _SpeechTurn:
                 self.metrics['gemini_preconnect_ms'] = round((controller.clock() - self.start) * 1000, 3)
         self.reversal_tail = None
         self.speech = controller.speech
+        self.reversal_tail = None
         self.voices = (
             controller.language_voices
             if controller.character and isinstance(controller.text, GeminiText) and not self.initiative
@@ -672,9 +699,11 @@ class _SpeechTurn:
         )
         self.ground = None
         self.reply = []
-        self.sentences = queue.Queue(maxsize=2)
         self.producer_error = []
         self.worker_stop = threading.Event()
+        self.runtime = getattr(controller.store, 'transient', None)
+        self.sentences = (self.runtime.queue(self.turn_id, self.current)
+                          if self.runtime is not None else queue.Queue(maxsize=2))
         self.aux = []
         self.twitch_viewer = self.viewer.startswith('twitch:')
         self.viewer_reply = self.viewer.startswith(('twitch:', 'youtube:'))
@@ -912,6 +941,10 @@ class _SpeechTurn:
         self.public_recap = (
             self.public_ground and self.public_ground.mode == 'previous_topic' and self.public_ground.ray_words
         )
+        self.private_reply = False
+        if getattr(controller.store,'luna_public_interactions',False) is True:
+            from ravora.llm import recall
+            self.private_reply = not self.public_recap and recall.requested(self)
         self.use_viewer_recall = self.viewer_recall != 'off'
         self.semantic_enabled = (
             self.rag
@@ -920,21 +953,8 @@ class _SpeechTurn:
             and not self.use_viewer_recall
             and not self.take
         )
-        memory_wait = controller.clock()
-        if self.semantic_enabled:
-            controller.memory_worker.wake()
-        # A live reply uses committed memories while the remote extraction runs in the background.
-        if (
-            self.rag
-            and not (self.use_viewer_recall or self.semantic_enabled or controller.memory_worker.live_extraction)
-            and not controller.memory_worker.wait_for(self.viewer, cancel=self.cancel)
-        ):
-            self.metrics['total_ms'] = round((controller.clock() - self.start) * 1000, 2)
-            controller.store.finish(self.turn_id, '', 'failed', self.metrics)
-            if not self.cancel.is_set():
-                self.emit(dict(kind='error', status='failed', code='MEMORY_WORKER_NOT_READY', metrics=self.metrics))
-            return False
-        self.metrics['memory_wait_ms'] = round((controller.clock() - memory_wait) * 1000, 2)
+        # Only committed evidence enters the context. The dispatch step rechecks it.
+        self.metrics['memory_wait_ms'] = 0.0
         self.semantic_done = threading.Event()
         self.semantic_result = {}
         self.generation_decision = {}
@@ -962,6 +982,7 @@ class _SpeechTurn:
                     (not immediate_subject or viewer_recall_search.OLDER.search(self.comment))
                     and not twitch_recall.asks_memory_advice(self.comment)
                     and not viewer_dialogue.asks_ray_preference(self.comment)
+                    and not (getattr(controller, 'luna_live', None) and controller.luna_live.standalone_choice(self))
                     and not source_block_reason(self.comment)
                 )
             if self.session_mode and self.ram_rows and viewer_recall_search.recent_reference(self.comment):
@@ -980,6 +1001,8 @@ class _SpeechTurn:
                 )
                 if self.resolve_grounding(scoped):
                     self.eligible = False
+            if self.private_reply:
+                self.eligible = False
             self.candidates = (
                 self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
                 if self.eligible
@@ -1275,7 +1298,8 @@ class _SpeechTurn:
         disclosure, public_lines = '', ()
         labels, exchange_count = (), 0
         if self.session_mode and self.voices and plan is not None:
-            disclosure, public_lines = ray_self_disclosure.disclosure(self.comment, recent, controller.s.language[:2])
+            disclosure, public_lines = ray_self_disclosure.disclosure(
+                self.comment, recent, controller.s.language[:2], luna=getattr(controller.store,'luna_only',False) is True)
             dialogue_mode = 'self_disclosure' if disclosure else viewer_dialogue.kind(self.comment)
             if not dialogue_mode and viewer_dialogue.asks_choice_reason(self.comment, recent):
                 dialogue_mode = 'choice_reason'
@@ -1318,7 +1342,7 @@ class _SpeechTurn:
             from ravora import host_text
 
             anchor = host_text.anchored_history(self.comment, recent)
-            line = host_text.character_answer(self.comment, recent)
+            line = host_text.character_answer(self.comment, recent,luna=getattr(controller.store,'luna_only',False) is True)
             if line:
                 self.generation_decision['public_line'] = (
                     host_text.first_sentence(line) if host_text.single_sentence(self.comment) else line
@@ -1442,7 +1466,10 @@ class _SpeechTurn:
         controller = self.controller
         self.extension = (
             getattr(controller, 'extension_turn', None)
-            if controller.s.api_enabled and self.voices and not self.claimed_role and not self.desk
+            if (controller.s.api_enabled and self.voices and not self.claimed_role and not self.desk
+                and (getattr(controller.store, 'luna_only', False) is not True
+                     or (self.twitch_viewer and getattr(getattr(controller, 'luna_live', None),
+                                                       'public_interactions', False) is True)))
             else None
         )
         if self.twitch_viewer:
@@ -1453,8 +1480,13 @@ class _SpeechTurn:
             if self.viewer_tone in ('stop', 'plain', 'care', 'name'):
                 self.extension = None
         self.original_pieces = []
+        self.article_reference = None
+        service = getattr(controller, 'luna_live', None)
+        if getattr(service, 'article_index', None) is not None and isinstance(controller.reaction, JevReaction):
+            from ravora.air_reference import prepare
+            self.article_reference = prepare(service, self)
         generate = ReplyGeneration(self).generate
-        for function in (generate,) if self.initiative else (generate, self.react):
+        for function in (generate,) if self.initiative or getattr(self,'private_reply',False) else (generate, self.react):
             thread = threading.Thread(target=function, daemon=True)
             if self.live_host and function is generate:
                 self.metrics['host_timing']['generate_start'] = time.time()
@@ -1464,11 +1496,14 @@ class _SpeechTurn:
     def react(self):
         controller = self.controller
         key = None
+        reference = getattr(self, 'article_reference', None)
         try:
+            dialogue = {'dialogue': True} if isinstance(controller.reaction, JevReaction) and self.live_host else {}
+            if reference and reference.offers:
+                dialogue['aired_news'] = reference.offer(self)
             key = self.calls.prepared('jev', 'reaction', {'comment_characters': len(self.comment)})
             if not self.calls.dispatch(key, 'jev'):
                 return
-            dialogue = {'dialogue': True} if isinstance(controller.reaction, JevReaction) and self.live_host else {}
             if self.wait_for_selection and self.use_viewer_recall and isinstance(controller.reaction, JevReaction):
                 fresh = self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
                 offered = [item for item in self.candidates if item in fresh]
@@ -1500,10 +1535,12 @@ class _SpeechTurn:
                 value = controller.reaction.classify(self.comment, **dialogue)
             self.calls.received(key, 'jev')
             if not isinstance(value, dict) or value.get('reaction') not in (
-                ('joy', 'surprise', 'neutral', 'thinking', 'concerned') if dialogue else ('joy', 'surprise', 'neutral')
+                ('joy', 'surprise', 'neutral', 'thinking', 'concerned') if dialogue.get('dialogue') else ('joy', 'surprise', 'neutral')
             ):
                 raise ProviderError('INVALID_REACTION')
             if self.current():
+                if reference and reference.offers:
+                    reference.complete(value.pop('_news_reference', None))
                 if controller.character:
                     controller.character.react(self.character_epoch, value['reaction'])
                 semantic = value.pop('semantic', None)
@@ -1528,12 +1565,17 @@ class _SpeechTurn:
                     pass
             self.publish('reaction_unavailable', reaction='neutral')
         finally:
+            if reference and reference.offers and not reference.ready.is_set():
+                reference.complete(None)
             self.semantic_done.set()
 
     def finish_with_extension(self):
         controller = self.controller
         from . import reply_extension
 
+        luna_only = getattr(controller.store, 'luna_only', False) is True
+        if luna_only and 'luna_reply' not in self.metrics:
+            return
         if (
             not self.extension
             or self.producer_error
@@ -1595,7 +1637,8 @@ class _SpeechTurn:
                 return
             ctx['resolved_subject'] = subject
         purpose = 'subject_confirmation_extension' if subject else 'public_reply_extension'
-        key = self.calls.prepared('gemini', 'generate', {'purpose': purpose, 'base_chunks': len(self.original_pieces)})
+        key = None if luna_only else self.calls.prepared(
+            'gemini', 'generate', {'purpose': purpose, 'base_chunks': len(self.original_pieces)})
         sent = False
 
         def book(size, limit):
@@ -1613,17 +1656,20 @@ class _SpeechTurn:
             self.calls.count_request()
 
         try:
-            chunks = reply_extension.review(
-                controller.text, controller.store, key, controller.s, ctx, book, twitch_viewer=self.twitch_viewer
-            )
-            # Record the verdict even if the media deadline closed the turn
-            # before the HTTP response. It may never reserve or revive audio.
-            with controller.store.connect() as db:
-                db.execute(
-                    "UPDATE provider_calls SET summary=json_set(summary,'$.editor_decision',?) WHERE id=?",
-                    ('null' if chunks is None else 'json', key),
+            if luna_only:
+                from ravora.llm.openai.chat import extension
+                chunks = extension(controller.luna_live, self, original)
+            else:
+                chunks = reply_extension.review(
+                    controller.text, controller.store, key, controller.s, ctx, book, twitch_viewer=self.twitch_viewer
                 )
-            controller.store.call_state(key, 'accepted')
+                # Record the verdict even if the media deadline closed the turn.
+                with controller.store.connect() as db:
+                    db.execute(
+                        "UPDATE provider_calls SET summary=json_set(summary,'$.editor_decision',?) WHERE id=?",
+                        ('null' if chunks is None else 'json', key),
+                    )
+                controller.store.call_state(key, 'accepted')
             report['decision'] = 'null' if chunks is None else 'json'
             if chunks is None:
                 report['outcome'] = 'complete'
@@ -1685,6 +1731,10 @@ class _SpeechTurn:
                 self.put(line)
         except Exception as exc:
             code = str(exc) if isinstance(exc, (ProviderError, CharacterError)) else type(exc).__name__
+            if luna_only:
+                # Lunaの予約と結果不明の記録は送信側が所有する。
+                report.update(outcome='error', code=type(exc).__name__)
+                return
             controller.store.call_state(
                 key,
                 'outcome_unknown'
@@ -1707,6 +1757,8 @@ class _SpeechTurn:
                     sentence = self.sentences.get(timeout=0.05)
                 except queue.Empty:
                     continue
+                if not self.current():
+                    break
                 if sentence is None:
                     if self.producer_error:
                         raise ProviderError(self.producer_error[0])
@@ -1762,6 +1814,11 @@ class _SpeechTurn:
                 with controller.memory_worker.lock:
                     self.metrics['character_memory'] = dict(controller.memory_worker.character_counts)
             controller.store.finish(self.turn_id, ' '.join(self.reply), status, self.metrics)
+            if status == 'completed' and self.initiative and getattr(self.followup, 'article_url', ''):
+                index = getattr(getattr(controller, 'luna_live', None), 'article_index', None)
+                if index is not None:
+                    # ベクトルのみ先行計算。候補への採用には投稿時点の送出確認が別途必要。
+                    index.warm(' '.join(self.reply))
         if not self.cancel.is_set():
             self.emit(
                 {

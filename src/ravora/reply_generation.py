@@ -92,16 +92,51 @@ class ReplyGeneration:
                 return
             if turn.wait_for_selection:
                 self.await_selection()
-            self.key = turn.calls.prepared(
-                'gemini', 'generate', {'comment_characters': len(turn.comment), 'history_turns': len(turn.history) // 2}
-            )
-            if not turn.dispatch_reply(self.key):
-                return
+            luna_only = getattr(controller.store, 'luna_only', False) is True
+            if luna_only:
+                if not turn.current():
+                    return
+                # 台帳には実際に選んだ生成元だけを記録。発話前に削除と根拠を再確認する。
+                turn.prepare_context(None)
+            else:
+                self.key = turn.calls.prepared(
+                    'gemini', 'generate', {'comment_characters': len(turn.comment), 'history_turns': len(turn.history) // 2}
+                )
+                if not turn.dispatch_reply(self.key):
+                    return
             buffer = SentenceBuffer(controller.s.sentence_chars)
             plan = self.configure_request(buffer)
             if 'public_line' in turn.generation_decision:
                 self.queue_authored_line(plan)
                 return
+            luna = getattr(controller, 'luna_live', None)
+            if (luna_only and turn.live_host and getattr(luna,'allow_live_host_text',False)
+                    and self.decoder and self.decoder.structured):
+                from ravora.llm.openai.chat import live_host
+                output = live_host(luna,turn)
+                turn.extension = None
+                self.decoder.language_result = (turn.fallback, 1.0)
+                self.pinned_language = turn.fallback
+                self.enqueue(output)
+                return
+            if (luna_only and turn.initiative and getattr(luna,'public_interactions',False)
+                    and self.decoder and self.decoder.structured):
+                from ravora.llm.openai.initiative import Initiative
+                self.initiative_writer = Initiative(luna,turn,self.speaker.get('world_offer'))
+                output = self.initiative_writer.opening()
+                turn.extension = None
+                self.decoder.language_result = (turn.fallback, 1.0)
+                self.pinned_language = turn.fallback
+                self.enqueue(output)
+                return
+            if (luna and turn.twitch_viewer and turn.voices and self.decoder and self.decoder.structured
+                    and (not self.speaker.get('on_air_cue') or luna.asks_board(turn)
+                         or getattr(luna, 'public_interactions', False))
+                    and self.pinned_language in (None, turn.fallback)
+                    and self.queue_luna_viewer(luna)):
+                return
+            if luna_only:
+                raise ProviderError('LUNA_REPLY_UNAVAILABLE')
             self.prepare_lead()
             self.stream_primary(buffer)
             if self.pending and turn.current():
@@ -143,6 +178,33 @@ class ReplyGeneration:
             finally:
                 turn.put(None)
 
+    def queue_luna_viewer(self, luna):
+        turn = self.turn
+        try:
+            output = luna.viewer(turn)
+        except ProviderError:
+            self.hold_gemini('LUNA_VIEWER_HELD')
+            raise
+        if output is None:
+            return False
+        self.hold_gemini('LUNA_VIEWER_REPLY')
+        if turn.current():
+            self.decoder.language_result = (turn.fallback, 1.0)
+            self.pinned_language = turn.fallback
+            turn.metrics['first_text_ms'] = round((turn.controller.clock() - turn.start) * 1000, 2)
+            if not getattr(luna, 'public_interactions', False) or 'luna_reply' not in turn.metrics:
+                turn.extension = None
+            self.enqueue(output)
+        return True
+
+    def hold_gemini(self, reason):
+        if self.key is None:
+            return
+        # dispatch_reply は予算付きの生成ではまだ送信を行っていない。
+        key, self.key = self.key, None
+        self.turn.controller.store.call_state(key, 'held', code=reason)
+        self.turn.publish('call_held', call_id=key, provider='gemini', code=reason)
+
     def queue_prepared_reply(self):
         """Return True if a studio segment or a fixed response owns this turn."""
         turn = self.turn
@@ -163,9 +225,12 @@ class ReplyGeneration:
 
             cloud = controller.s.mode == 'cloud' and controller.s.api_enabled and controller.s.monthly_reply_llm_usd
             turn.metrics['desk'] = {}
-            for output in turn.desk.outputs(
-                ask if cloud else None, turn.metrics['desk'], max_chunks=controller.s.max_chunks
-            ):
+            luna = getattr(controller, 'luna_live', None)
+            stream = luna.tier(turn) if luna and cloud else None
+            if stream is None:
+                external = cloud and getattr(controller.store, 'luna_only', False) is not True
+                stream = turn.desk.outputs(ask if external else None, turn.metrics['desk'], max_chunks=controller.s.max_chunks)
+            for output in stream:
                 if turn.initiative:
                     turn.metrics['initiative_lines_selected'] = turn.desk.chunks
                 if not turn.current():
@@ -208,6 +273,20 @@ class ReplyGeneration:
             sentence = PublicOutput(turn.public_recap)
             turn.publish('character_action', **sentence.action())
             turn.put(sentence)
+            return True
+        if getattr(turn,'private_reply',False) is True:
+            from ravora.llm import recall
+            turn.extension = None
+            if not turn.current():
+                return True
+            sentence = PublicOutput(recall.answer(turn))
+            turn.speech = turn.voices[turn.fallback]
+            turn.metrics['tts_route'] = dict(language=turn.fallback, decision='local_only', voice=turn.speech.voice)
+            turn.metrics['first_sentence_ms'] = turn.metrics['public_output_ready_ms'] = round(
+                (controller.clock() - turn.start) * 1000, 2)
+            if turn.current():
+                turn.publish('character_action', **sentence.action())
+                turn.put(sentence)
             return True
         if turn.voices and explicit_unsupported_request(turn.comment):
             if not turn.current():
@@ -424,12 +503,13 @@ class ReplyGeneration:
                         path = Path(directory) / 'lead.wav'
                         pcm = []
                         timing = lead_voice.create(lead, path, on_pcm=pcm.append)
-                        if len(pcm) != 1 or not pcm[0] or not 0 < timing['duration'] <= 12:
+                        # 候補音声は確定まで非公開。複数パケットでも一文として取り出す。
+                        if not pcm or not all(pcm) or not 0 < timing['duration'] <= 12:
                             raise ProviderError('INVALID_TTS_RESULT')
                         wav = path.read_bytes()
                     turn.calls.received(job, 'tts')
                     turn.calls.accepted(job, 'tts')
-                    result.set_result((job, timing, wav, pcm[0]))
+                    result.set_result((job, timing, wav, b''.join(pcm)))
                 except Exception as exc:
                     try:
                         if job and turn.current():
@@ -640,23 +720,10 @@ class ReplyGeneration:
         spec_voice.pause_deadline = reply_deadline(
             time.monotonic() - (controller.clock() - turn.start), getattr(controller.text, 'cohost_speech_end', None)
         )
-        from concurrent.futures import Future
-        from tempfile import TemporaryDirectory
-
-        fut = Future()
-        turn.spec_render = (first_part, pred_acting, pred_close, fut)
-
-        def synth_spec():
-            try:
-                with TemporaryDirectory(dir=controller.output) as directory:
-                    target_p = Path(directory) / 'spec.wav'
-                    stamp = spec_voice.create(first_part, target_p)
-                    wav_bytes = target_p.read_bytes()
-                fut.set_result((stamp, wav_bytes))
-            except Exception as exc:
-                fut.set_exception(exc)
-
-        t = threading.Thread(target=synth_spec, daemon=True)
+        from ravora.turn_audio import SpeculativeLead
+        turn.spec_render = SpeculativeLead(first_part, spec_voice, controller.output,
+                                           stream=bool(controller.program_pcm))
+        t = threading.Thread(target=turn.spec_render.render, daemon=True)
         turn.aux.append(t)
         t.start()
 
@@ -681,11 +748,15 @@ class ReplyGeneration:
             lang = controller.s.language[:2]
             capacity = min(6, controller.s.max_chunks)
             turn.metrics['world_topic_choice'] = focus
-            account = turn.calls.inquiry(
-                offer,
-                'topic_composition',
-                lambda book: controller.text.write_inquiry(offer, focus, lang, capacity, book),
-            )
+            writer = getattr(self,'initiative_writer',None)
+            if writer:
+                account, _ = writer.write_inquiry(offer,focus,lang,capacity,None)
+            else:
+                account = turn.calls.inquiry(
+                    offer,
+                    'topic_composition',
+                    lambda book: controller.text.write_inquiry(offer, focus, lang, capacity, book),
+                )
             if not account:
                 turn.metrics['initiative_hold'] = 'WORLD_TOPIC_NO_ACCOUNT'
                 return
@@ -698,13 +769,15 @@ class ReplyGeneration:
             if len(wording) > controller.s.max_reply_chars:
                 turn.metrics['initiative_hold'] = 'WORLD_TOPIC_INCOMPLETE_WORDING'
                 return
-            turn.metrics['world_topic_review'] = bool(
-                turn.calls.inquiry(
+            if writer:
+                approved,_ = writer.review_topic_thought(offer,wording,lang,None,focus=focus)
+            else:
+                approved = turn.calls.inquiry(
                     offer,
                     'topic_thought_check',
                     lambda book: controller.text.review_topic_thought(offer, wording, lang, book, focus=focus),
                 )
-            )
+            turn.metrics['world_topic_review'] = bool(approved)
             if not turn.metrics['world_topic_review']:
                 turn.metrics['initiative_hold'] = 'WORLD_TOPIC_THOUGHT_UNVERIFIED'
                 return
@@ -947,6 +1020,20 @@ class ReplyGeneration:
 
         language = turn.metrics.get('tts_route', {}).get('language', turn.fallback)
         if (
+            language == 'ja'
+            and self.speaker.get('on_air_cue')
+            and self.cue.verify
+            and not isinstance(turn.speech, RecordedReply)
+            and not turn.take
+            and not turn.claimed_role
+        ):
+            wording = self.cue.checked(sentence.speech, ' '.join(turn.original_pieces))
+            if wording != sentence.speech:
+                turn.metrics['on_air_fact_guard'] = True
+                if not wording:
+                    return
+                sentence = replace(sentence, speech=wording)
+        if (
             turn.live_host
             and language == 'ja'
             and not turn.take
@@ -1002,6 +1089,7 @@ class ReplyGeneration:
             and getattr(controller.text, 'reversal_turn', None) == turn.turn_id
             and getattr(turn.speech, 'ray_v2', False)
             and sentence.expression != 'concerned'
+            and not turn.metrics.get('cohost_guard')
         )
         cohost_lead = direction and direction.variant in 'DEF'
         if (
@@ -1013,7 +1101,7 @@ class ReplyGeneration:
         ):
             # The producer has validated the full reply. The consumer numbers and
             # publishes each sentence while the previous one plays.
-            if cohost_lead and turn.voice_turn:
+            if cohost_lead and turn.voice_turn and not reversal:
                 parts = japanese_reply_parts(sentence.speech, spoken_host=True)
             else:
                 parts = japanese_reply_parts(sentence.speech)

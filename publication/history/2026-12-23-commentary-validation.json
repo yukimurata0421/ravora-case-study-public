@@ -1,0 +1,74 @@
+{
+  "status": "PASS_JAPANESE_COMMENTARY_AND_TIMING",
+  "validated_at_jst": "2026-12-23T07:56:39+09:00",
+  "scope": "Offline local validation of the public package with fictional examples, temporary databases, local sockets and generated audio.",
+  "checks": {
+    "python_version": "3.14.4",
+    "installed_with_media": {
+      "discovered": 1584,
+      "passed": 1574,
+      "skipped": 10,
+      "errors": 0,
+      "failures": 0
+    },
+    "installed_without_media": {
+      "discovered": 1376,
+      "passed": 1172,
+      "skipped": 204,
+      "errors": 0,
+      "failures": 0
+    },
+    "additional_grpc_subset": {
+      "discovered": 21,
+      "passed": 21,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
+    "related_source_tests": {
+      "discovered": 467,
+      "passed": 467,
+      "skipped": 0,
+      "errors": 0,
+      "failures": 0
+    },
+    "browser_timing_tests": 14,
+    "cli": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "reply_timing": {
+      "phases": [
+        "news",
+        "tier board"
+      ],
+      "cases_per_phase": 6,
+      "qualifying_per_phase": 1,
+      "scope": "Generated two-part speech, a removed message and a simulated group selection. Only the complete audible individual reply changed the timing."
+    },
+    "external_socket_guard_rejections_in_passing_runs": 0,
+    "publication": {
+      "files": 698,
+      "hashes": 696,
+      "unexpected_files": 0,
+      "private_defaults": 0,
+      "broken_local_links": 0,
+      "secret_scan_findings": 0
+    }
+  },
+  "limits": [
+    "The suites overlap. Counts are reported separately.",
+    "Prepared durations and optional exchanges do not establish audible delivery or the length of any live feature.",
+    "Short paraphrases, ambiguous references and novel first-person claims can evade the wording checks.",
+    "No independent player reception, live provider evaluation, GPU composition or optional browser rendering was verified here.",
+    "Remote CI is recorded separately for each commit."
+  ],
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0,
+  "started_broadcast": false,
+  "production_deployment": false,
+  "previous_validation": "publication/history/2026-12-21-reply-intake-validation.json"
+}

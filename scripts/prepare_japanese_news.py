@@ -2,12 +2,12 @@
 
 Run before the slot using an operator-provided schedule.
 Each run reads the dated top-picks listing, skips pickups already banked for the slot,
-and runs the on-air writer and editor. Accepted stories and their exact responses go to
-``ja-news-bank.sqlite3`` beside the world topics database; the slot loads them at start.
-Model calls use the scheduled monthly reply budget. Each finished call is settled to its measured
-cost; the ledger caps each slot at JA_NEWS_PREP_MICROUSD, after which the pass stops where it is.
+and runs the on-air writer and editor. The default uses ``ja-news-bank.sqlite3`` and the
+monthly reply budget. Luna-only sessions use a separate bank for each slot and the same
+rolling limits as replies and the Tier list. Both share the slot and short-story caps.
 """
 import argparse
+from contextlib import ExitStack
 import os
 from dataclasses import replace
 from datetime import datetime, time as daytime
@@ -79,9 +79,10 @@ def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=8
         listed = []
     counts['listed'] = len(listed)
     known = bank.known(slot)
-    ready = bank.summary(slot).get('ready', 0)
     written = 0
     banked = [a.edition.title for _, a in (*bank.ready(slot, 0), *bank.deep(slot, 0))]
+    ready = len(banked)
+    from ravora.news_policy import political
     for position, (pickup, title) in enumerate(listed):
         if pickup in known:
             continue
@@ -94,6 +95,10 @@ def prepare(bank, slot, get, ask_for, *, clock=time.time, max_new=5, max_ready=8
         counts['new'] += 1
         # Higher in the listing is newer; keep that order on air.
         order = len(listed) - position
+        if political(title):
+            bank.record(slot, pickup, order, 'held', reason='politics')
+            counts['held'] += 1
+            continue
         meta = {}
         try:
             article = read_pickup(pickup, get, clock(), slot + DURATION, meta, fetch_primary)
@@ -156,8 +161,12 @@ def trend_pass(bank, slot, get, ask_for, trends, banked, *, clock, limit, log, l
     misses = bank.trend_misses(slot)
     trends = prioritize_trends(trends, misses, links or {}, publishers_only=bool(yahoo and clock() < yahoo.until))
     result = dict(searched=0, new=0, ready=0, held=0, unreadable=0, source_busy=0, stopped=None)
+    from ravora.news_policy import political
     for row in trends:
         term, source, observed, rank = row
+        if political(term):
+            result['held'] += 1
+            continue
         key = trend_key(term)
         term_links = (links or {}).get(key[6:], ())
         term_aliases = (aliases or {}).get(key[6:], ())
@@ -294,7 +303,22 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
                 result['declined'] += 1
                 log(f'JA_NEWS_PREP deep one source {article.edition.title}')
                 continue
+            speech_store = getattr(bank, 'speech_store', None)
+            judge = getattr(bank, 'perspective_judge', None) if getattr(bank, 'luna_only', False) is True else None
+            learn = judge is not None and getattr(bank, 'learn_failures', False) is True
+            if speech_store is not None:
+                from ravora.ray_speech import plan_article, prepared
+                deep = plan_article(speech_store, slot, deep, perspective_judge=judge, learn_failures=learn)
             chapters = list(paragraphs(deep, ask, bank))
+            if judge is not None and len(chapters) >= min_chapters:
+                from ravora.ray_perspectives import review
+                rejected = bank.rejection_handler(deep) if learn else None
+                lines = [line for chapter in chapters for line in chapter]
+                if not review(deep, lines, judge, rejected=rejected):
+                    raise EditionHeld(deep)
+                if getattr(bank, 'require_feature_audit', False):
+                    from ravora.llm.jev.features import seal
+                    seal(bank, deep, lines)
         except EditionHeld:
             decline_all(bank, slot, twins[article.edition.url])
             result['declined'] += 1
@@ -313,6 +337,8 @@ def deepen(bank, slot, ask_for, *, clock=time.time, count=len(DEEP_AT), min_chap
             continue
         have += 1
         bank.promote(slot, pickup, have, deep)
+        if speech_store is not None:
+            prepared(speech_store, slot, deep, [line for chapter in chapters for line in chapter])
         result['written'] += 1
         log(f'JA_NEWS_PREP deep {have} {article.edition.title} chapters={len(chapters)} category={category}')
     result['have'] = have
@@ -363,6 +389,7 @@ def news_writer(store, settings, model, slot):
     def ask_for(article):
         def ask(purpose, prompt, data, schema, tokens, temperature):
             turn = uuid.uuid4().hex
+            news_stage = purpose
             radio = purpose.startswith('ja_radio_')
             extra = radio or (purpose == 'ja_deep_plan' and 'supplement_slot' in dict(article.retrieval)) or purpose in (
                                 'ja_deep_dialogue_write', 'ja_deep_dialogue_review',
@@ -373,6 +400,8 @@ def news_writer(store, settings, model, slot):
                 if not article.planned_minutes:
                     purpose = 'ja_news_write' if purpose.endswith('_write') else 'ja_news_review'
                 turn = f'ja-extra-{slot}-{article.source_revision}-{key}'
+                if getattr(store,'luna_only',False) is True:
+                    turn = store.extra_turn(slot,turn)
             try:
                 store.start(turn, 'series-preparation:ja', article.topic_key, usage_session=f'ja-news-prep-{slot}')
             except sqlite3.IntegrityError:
@@ -382,7 +411,7 @@ def news_writer(store, settings, model, slot):
                 raise LookupError from None
             try:
                 value = budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature,
-                                         news_prep_slot=slot, compact=radio)
+                                         news_prep_slot=slot, compact=radio, news_stage=news_stage)
             except Exception as exc:
                 store.finish(turn, '', 'held', dict(reason=str(exc) if isinstance(exc, ProviderError) else type(exc).__name__))
                 raise
@@ -472,6 +501,29 @@ def measure_voice(store, settings, bank, slot, deadline):
     return dict(measured=count)
 
 
+def newsroom(stack, root, config, state, account, settings, slot, hour):
+    """事前準備の生成と再編集、音声の計測を同じ原稿保管庫に固定する。"""
+    from ravora.conversation import MemoryStore
+    from ravora.luna_program import JapaneseProgram, local_settings, selected
+    from ravora.providers import GeminiText
+    from ravora.twitch_schedule import Slot
+    window = Slot(slot, 'ja-19') if hour == 19 else None
+    policy = selected(config,window,root)
+    if not settings.api_enabled:
+        raise SystemExit('text provider unavailable')
+    if policy is not None:
+        if (Path(root)/'state').resolve(strict=True) != Path(state).resolve(strict=True):
+            raise ValueError('LUNA_LEDGER_MISMATCH')
+        local = local_settings(replace(settings,comment_source='twitch',youtube_read_enabled=False)).validate()
+        program = JapaneseProgram.open(state,window,policy,account=account)
+        return local, program.store, program.preparation(stack), program.preparation_bank(local)
+    if not settings.gemini_key:
+        raise SystemExit('text provider unavailable')
+    store = MemoryStore(account)
+    store.scheduled_budget = True
+    return settings, store, GeminiText(settings), Bank(state/'ja-news-bank.sqlite3', speech_store=store)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--config', type=Path, help='Studio TOML, defaults to studio.toml if present')
@@ -491,6 +543,7 @@ def main():
     started = time.monotonic()
     from ravora.desk_show import NEWS_MINUTES, program_mode
     config_path = args.config or Path('studio.toml')
+    root = config_path.resolve().parent
     config = tomllib.loads(config_path.read_text()) if args.config or config_path.is_file() else {}
     mode = program_mode(config) if args.hour == 19 else None
     if mode:
@@ -506,28 +559,23 @@ def main():
     if not args.account_db or not args.env_file:
         p.error('News preparation requires --account-db and --env-file')
     from ravora.budget_status import scheduled_limits
-    from ravora.conversation import MemoryStore
     from ravora.japanese_primary import fetch_public
-    from ravora.providers import GeminiText
+    from ravora.jev_models import SCHEDULED_MODELS
     from ravora.settings import load_settings
     from ravora.world_sources import fetch
 
     slot = slot_start(args.date or datetime.now(JST).date(), args.hour)
     settings = load_settings(args.env_file, mode='cloud', live_studio=True)
-    if not settings.api_enabled or not settings.gemini_key:
-        raise SystemExit('text provider unavailable')
     settings = replace(settings, monthly_reply_llm_usd=scheduled_limits(settings)['reply_llm_usd'])
-    model = GeminiText(settings)
-    store = MemoryStore(args.account_db)
-    store.scheduled_budget = True
-
-    ask_for = news_writer(store, settings, model, slot)
 
     args.state.mkdir(parents=True, exist_ok=True)
-    with (args.state/'.ja-news-prep.lock').open('a') as lock:
+    with (args.state/'.ja-news-prep.lock').open('a') as lock, ExitStack() as stack:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        settings, store, model, bank = newsroom(stack, root, config, args.state, args.account_db,
+                                                settings, slot, args.hour)
+        ask_for = news_writer(store, settings, model, slot)
         now = time.time()
-        result = prepare(Bank(args.state/'ja-news-bank.sqlite3'), slot, paced(fetch), ask_for,
+        result = prepare(bank, slot, paced(fetch), ask_for,
                          max_new=args.max_new, max_ready=args.max_ready, fetch_primary=fetch_public,
                          trends=recent_trends(args.trends, now), max_trends=args.max_trends,
                          trend_links=recent_links(args.trends, now), trend_aliases=recent_aliases(args.trends, now),
@@ -536,15 +584,22 @@ def main():
         if args.hour == 19 and slot - START_BEFORE <= time.time() < slot - 240:
             try:
                 from ravora.japanese_news_radio import prepare_radio
-                bank = Bank(args.state/'ja-news-bank.sqlite3')
                 result['extra_chapters'] = prepare_radio(bank, slot, ask_for, started + 11*60)
             except (ProviderError, sqlite3.Error, OSError, ValueError) as exc:
                 result['extra_stopped'] = str(exc) if isinstance(exc, ProviderError) else type(exc).__name__
+        if (mode == 'news_tier' and args.hour == 19 and not getattr(store,'luna_only',False)
+                and (root/'news-feature.json').is_file()):
+            try:
+                from ravora.llm.news import prepare as prepare_features
+                result['luna_features'] = prepare_features(
+                    root, bank, store, settings, slot, min(started + 12*60, time.monotonic()+110))
+            except Exception as exc:
+                result['luna_features'] = ['fallback',type(exc).__name__]
         if args.measure_voice and args.hour == 19 and slot - START_BEFORE <= time.time() < slot - 240:
             deadline = min(started + 13*60, time.monotonic() + 120)
             if time.monotonic() < deadline:
                 try:
-                    result['voice'] = measure_voice(store, settings, Bank(args.state/'ja-news-bank.sqlite3'), slot, deadline)
+                    result['voice'] = measure_voice(store, settings, bank, slot, deadline)
                 except (OSError, ValueError, sqlite3.Error, ProviderError) as exc:
                     result['voice'] = dict(reason=type(exc).__name__)
         # The writer and editor have priority. Finish before the 18-minute unit timeout
@@ -554,11 +609,15 @@ def main():
             from ravora.ray_emotion import prepare_news
             try:
                 deadline = min(started + 16*60, time.monotonic() + min(120, slot-time.time()-130))
-                result['expressions_prepared'] = prepare_news(
-                    store, settings, Bank(args.state/'ja-news-bank.sqlite3'), slot, deadline)
+                result['expressions_prepared'] = prepare_news(store, settings, bank, slot, deadline)
             except Exception as exc:
                 result['expressions_unavailable'] = type(exc).__name__
-    print('JA_NEWS_PREP_RESULT ' + json.dumps(dict(slot=slot, **result), ensure_ascii=False))
+        if getattr(store,'luna_only',False):
+            from ravora.luna_budget import status
+            with store.connect() as db:
+                result['luna_budget'] = status(db,model.limits,time.time())
+    print('JA_NEWS_PREP_RESULT ' + json.dumps(dict(slot=slot,
+          generation='luna' if getattr(store,'luna_only',False) else 'gemini', **result), ensure_ascii=False))
     busy_notice(args.state/'.ja-news-prep-busy.json', slot, result)
 
 

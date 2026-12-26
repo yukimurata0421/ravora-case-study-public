@@ -27,7 +27,8 @@ def usage_totals(inbox, since, now):
                 rows = db.execute("""
                     SELECT a.provider, COUNT(*), COUNT(a.total_tokens), SUM(a.total_tokens),
                            COUNT(a.characters), SUM(a.characters),
-                           SUM(a.status='failed'), SUM(a.status='outcome_unknown')
+                           SUM(CASE WHEN a.status='failed' THEN 1 ELSE 0 END),
+                           SUM(CASE WHEN a.status='outcome_unknown' THEN 1 ELSE 0 END)
                     FROM api_usage a
                     JOIN conversation_turns t ON t.turn_id=a.turn_id
                     WHERE a.provider IN ('gemini','jev','tts') AND a.mode='cloud' AND a.attempted=1

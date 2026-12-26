@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import sys
 import tomllib
+import time
 
 from ravora.japanese_announcements import JST
 
@@ -21,6 +22,7 @@ def readiness(minutes):
 
 
 def spoken_minutes(bank, slot, *, measured=None, breakdown=None, mixed=False):
+    from collections import deque
     from prepare_japanese_news import duration_key
     from ravora.article_reading import speech_parts
     from ravora.settings import ProviderSettings
@@ -28,10 +30,11 @@ def spoken_minutes(bank, slot, *, measured=None, breakdown=None, mixed=False):
     measured = measured or {}
     verified = counted = total = 0
     from ravora.conversation_series import estimated_seconds
-    from ravora.japanese_news_desk import paragraphs, Desk
+    from ravora.japanese_news_desk import paragraphs, reading_chapters, Desk
     from ravora.japanese_news_quality import exchange_line
     from ravora.article_reading import EditionHeld
     if mixed:
+        from ravora import news_policy
         from ravora.world_topics import Options, recorded_trend_feature
         opts = Options('ja', 'JP', 'JP', 0, '')
 
@@ -41,13 +44,22 @@ def spoken_minutes(bank, slot, *, measured=None, breakdown=None, mixed=False):
     optional = 0.
     topics = set()
     features = []
+    # 実際の順番はコメント等で変わる。準備時は保管庫の掲載順で直近の発話を近似する。
+    recent = deque(maxlen=20) if mixed and getattr(bank,'luna_only',False) is True else None
     for article in Desk(bank, slot, slot).edition(slot):
-        if mixed and (article.topic_key in topics
+        if mixed and (article.topic_key in topics or news_policy.excluded(article)
                       or not recorded_trend_feature(article.citation(0), opts)):
             continue
         kind = 'deep' if article.planned_minutes else 'short'
         try:
-            lines = [line for chapter in paragraphs(article, refuse, bank) for line in chapter]
+            chapters = paragraphs(article, refuse, bank)
+            if recent is not None and article.discovery == 'yahoo_jp_news':
+                chapters = reading_chapters(article,chapters,recent,luna=True)
+            lines = [line for chapter in chapters for line in chapter]
+            if recent is not None:
+                if not lines:
+                    raise EditionHeld(article)
+                recent.extend(line.text for line in lines)
         except (Uncached, EditionHeld):
             missing += 1
             continue
@@ -82,6 +94,26 @@ def spoken_minutes(bank, slot, *, measured=None, breakdown=None, mixed=False):
             breakdown['planned_features'] = features
     # 原稿不足を四捨五入で充足扱いにしない。
     return (int(seconds/6)/10 if mixed else round(seconds/60, 1)), stories, missing
+
+
+def prepared_bank(state, release, config, slot, hour, *, report=None, account=None):
+    """実際の起動版が読む保管庫を選ぶ。Lunaの確認ではDBを新規作成しない。"""
+    from ravora.japanese_news_bank import Bank
+    from ravora.luna_program import JapaneseProgram, selected
+    from ravora.twitch_schedule import Slot
+    window = Slot(slot,'ja-19') if hour == 19 else None
+    policy = selected(config,window,release)
+    if policy is None:
+        path = state / 'ja-news-bank.sqlite3'
+        if not path.is_file():
+            raise FileNotFoundError('No prepared bank')
+        return Bank(path)
+    program = JapaneseProgram.open(state,window,policy,account=account or release/'state/conversation.sqlite3',readonly=True)
+    if report is not None:
+        from ravora.luna_budget import status
+        with program.store.connect() as db:
+            report.update(generation='luna', luna_budget=status(db,policy.limits,time.time()))
+    return program.store.news_bank(window)
 
 
 def main():
@@ -141,12 +173,15 @@ def main():
     except Exception as exc:
         measured = {}
         timing['unavailable'] = type(exc).__name__
-    path = args.state/'ja-news-bank.sqlite3'
-    if path.is_file():
-        minutes, stories, missing = spoken_minutes(Bank(path), slot, measured=measured, breakdown=timing,
+    try:
+        bank = prepared_bank(args.state, config_path.resolve().parent, config, slot, args.hour,
+                             report=report, account=account)
+        minutes, stories, missing = spoken_minutes(bank, slot, measured=measured, breakdown=timing,
                                                    mixed=mode == 'news_tier')
-    else:
-        minutes, stories, missing = 0., dict(news=0, trend=0, deep=0), 0
+    except Exception as exc:
+        problems.append('news_bank_unavailable')
+        print('JA_SLOT_READY ' + json.dumps(dict(**report, problems=problems, reason=type(exc).__name__)))
+        return 1
     minimum = args.min_minutes if args.min_minutes is not None else (NEWS_MINUTES if mode else MIN_MINUTES)
     if mode:
         timing['level'] = 'ready' if minutes >= minimum else 'short'

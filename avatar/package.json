@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "build:v3": "cd v3 && tsc --noEmit && vite build",
-    "build": "tsc --noEmit && vite build"
+    "build": "tsc --noEmit && vite build",
+    "build:v4": "cd v4 && tsc --noEmit && vite build",
+    "test:v4": "cd v4 && esbuild src/motion/__tests__/*.test.ts --bundle --platform=node --format=esm --outdir=dist/tests --out-extension:.js=.mjs && node --test dist/tests/*.mjs"
   },
   "dependencies": {
     "pixi.js": "^8.8.1"

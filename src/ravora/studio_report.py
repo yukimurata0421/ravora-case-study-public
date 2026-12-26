@@ -3,10 +3,15 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from itertools import chain
+from hashlib import sha256
 import json
 import sqlite3
 import time
+import unicodedata
 
+from ravora.gemini_budget import LIMITS as GEMINI_LIMITS
+from ravora.luna_budget import LIMITS as LUNA_LIMITS
+from ravora.jev_models import SCHEDULED_MODELS, input_rate
 from ravora.comments import VIEWER_CHAT_SOURCES
 from ravora.voice_evaluation import percentile
 from ravora.ray_public_contract import CHAT_RANK_COVERAGE, P95_MIN_SAMPLES
@@ -14,7 +19,7 @@ from ravora.ray_public_contract import CHAT_RANK_COVERAGE, P95_MIN_SAMPLES
 
 JST = timezone(timedelta(hours=9))
 SESSION_SET = '(SELECT value FROM json_each(?))'
-BUDGET_CODES = {'LOCAL_MONTHLY_AUX_LIMIT','LOCAL_MONTHLY_REPLY_LLM_LIMIT','LOCAL_MONTHLY_TTS_LIMIT','STT_SESSION_LIMIT','STT_MONTHLY_AUDIO_LIMIT'}
+BUDGET_CODES = GEMINI_LIMITS | LUNA_LIMITS | {'LOCAL_MONTHLY_AUX_LIMIT','LOCAL_MONTHLY_TTS_LIMIT','STT_SESSION_LIMIT','STT_MONTHLY_AUDIO_LIMIT'}
 FINAL_UNPLAYED = {'cancelled','expired','removed','failed','held','dropped'}
 MODERATED = frozenset({'twitch_blocked', 'twitch_rate', 'twitch_flood', 'twitch_flood_pending',
                        'repeat_pending_comment'})
@@ -52,6 +57,115 @@ def timeline(db, sessions):
 
 def first_ready(row):
     return min((x for x in (row['ready_at'],row['wav_ready']) if x is not None), default=None)
+
+
+def _digest_evidence(db, topics, preparation, chunks):
+    """照合できた合成対象だけをローカルで復元する。履歴と受信音声は別の証拠。"""
+    lead = chunks[0][1]
+    result = dict(stored_lead=lead, synthesis_text=None, matched=False)
+    if topics is None or [c[0] for c in chunks] != [0, 1]:
+        return result
+    row = db.execute('SELECT metrics FROM conversation_turns WHERE turn_id=?', (preparation,)).fetchone()
+    info = json.loads(row[0] or '{}') if row else {}
+    keys = info.get('revisions', [])
+    if (info.get('stance') != 'signal' or not isinstance(keys, list) or not 1 <= len(keys) <= 3
+            or not all(isinstance(k, str) for k in keys) or len(set(keys)) != len(keys)):
+        return result
+    signals = topics.execute("""SELECT term,name,rank FROM signals JOIN polls ON polls.id=signals.poll
+                              WHERE poll=? AND started=? AND source='x' AND region='JP' AND safety_hold=0""",
+                             (info.get('poll'), info.get('observed')))
+    by_revision = {'x-signal-'+sha256(f'JP/ja/{term}'.encode()).hexdigest():
+                   (unicodedata.normalize('NFKC', name), rank) for term, name, rank in signals}
+    if not all(key in by_revision for key in keys):
+        return result
+    members = [by_revision[key] for key in keys]
+    stamp = datetime.fromtimestamp(info['observed'], JST)
+    ranks = '、'.join(f'{rank}位' for _, rank in members)
+    close = chunks[1][1]
+    if (lead != f'{stamp.hour}時{stamp.minute:02d}分に取得した、Xの日本のトレンドです。'
+            or not close.startswith(f'この時刻の順位は、紹介した順に{ranks}です。')):
+        return result
+    caption = lead + '、'.join('「'+name+'」' for name, _ in members)+'。'
+    counts = [r[0] for r in db.execute("""SELECT characters FROM api_usage
+              WHERE turn_id=? AND provider='tts' AND status='accepted' ORDER BY id""", (preparation,))]
+    if counts == [len(caption), len(close)]:
+        result.update(matched=True, synthesis_text=caption, ranks=[rank for _, rank in members])
+    return result
+
+
+def news_playout(db, session, topics=None):
+    """番組側で確認できた発話のみ集計。中断した入力の出力区間も空白から除く。"""
+    run = db.execute('SELECT started,stopped FROM studio_sessions WHERE session=?', (session,)).fetchone()
+    if not run:
+        raise ValueError('UNKNOWN_STUDIO_SESSION')
+    start, end = run
+    audience = db.execute("""SELECT MIN(observed) FROM studio_audience
+        WHERE session=? AND status='live' AND viewers>0""", (session,)).fetchone()[0]
+    rows = db.execute("""SELECT i.turn_id, i.source, i.status, i.first_written, i.last_written,
+        c.metrics FROM studio_inputs i LEFT JOIN conversation_turns c USING(turn_id)
+        WHERE i.session=? ORDER BY i.first_written""", (session,))
+    clips = defaultdict(list)
+    for turn, idx, text, seconds in db.execute("""SELECT u.turn_id,u.chunk_index,u.text,u.duration_seconds
+            FROM utterances u JOIN studio_inputs i USING(turn_id)
+            WHERE i.session=? AND u.status='playback_acknowledged' AND u.playback_ack_at IS NOT NULL
+            ORDER BY u.chunk_index""", (session,)):
+        clips[turn].append((idx, text, seconds))
+    articles = {}
+    gaps, digests, replies = [], [], []
+    cursor, first, opening, closing = start, None, None, None
+    missing = 0
+    previous_reply = previous_digest = None
+    for turn, source, status, at, until, metrics in rows:
+        if at is None or until is None:
+            missing += 1
+            continue
+        if at - cursor >= 10:
+            gaps.append(dict(start=jst(cursor), end=jst(at), seconds=round(at-cursor, 3)))
+        if previous_digest is not None:
+            digests[-1]['next_gap_seconds'] = round(max(0, at-previous_digest), 3)
+            previous_digest = None
+        cursor = max(cursor, until)
+        series = (json.loads(metrics or '{}').get('conversation_series') or {})
+        article = series.get('article') or {}
+        if previous_reply is not None and article:
+            replies.append(round(at-previous_reply, 3))
+        previous_reply = None
+        if status != 'played' or not clips.get(turn):
+            continue
+        if first is None:
+            first = at
+        if source == 'twitch':
+            previous_reply = until
+        preparation = series.get('preparation')
+        if article.get('topic_key'):
+            stats = articles.setdefault(article['topic_key'], dict(start=jst(at), feature=bool(article.get('planned_minutes')),
+                                      turns=0, polite_endings=0, google_mentions=0, questions=0))
+            text = ''.join(c[1] for c in clips[turn])
+            stats['turns'] += 1
+            stats['polite_endings'] += int(text.endswith(('です。', 'ます。', 'ました。', 'でした。', 'ません。')))
+            stats['google_mentions'] += int('Googleトレンド' in text)
+            stats['questions'] += int('/question/' in article.get('check', ''))
+        elif series.get('stance') == 'signal' and clips[turn][0][0] == 0:
+            evidence = _digest_evidence(db, topics, preparation, clips[turn])
+            digests.append(dict(start=jst(at), next_gap_seconds=None, **evidence))
+            previous_digest = until
+        elif preparation:
+            row = db.execute('SELECT metrics FROM conversation_turns WHERE turn_id=?', (preparation,)).fetchone()
+            bookend = json.loads(row[0] or '{}').get('bookend') if row else None
+            if bookend == 'opening' and opening is None:
+                opening = at
+            elif bookend == 'closing':
+                closing = at
+    if end and end-cursor >= 10:
+        gaps.append(dict(start=jst(cursor), end=jst(end), seconds=round(end-cursor, 3)))
+    duration = sum(c[2] for batch in clips.values() for c in batch)
+    return dict(start=jst(start), end=jst(end), first_viewer=jst(audience), first_speech=jst(first),
+                start_to_first_speech_ms=elapsed(start, first), start_to_opening_ms=elapsed(start, opening),
+                opening=jst(opening), closing=jst(closing), viewer_to_opening_ms=elapsed(audience, opening),
+                missing_intervals=missing, clip_seconds=round(duration, 3),
+                speech_percent=round(100*duration/(end-start), 2) if end and end>start else None,
+                gaps_at_least_10s=gaps, reply_to_next_article_seconds=replies,
+                articles=list(articles.values()), x_digests=digests)
 
 
 def conversation(rows, tests, *, gap_samples=None):
@@ -136,8 +250,10 @@ def estimate(row):
             return row['characters'] * 30 / 1e6
         if '-Wavenet-' in model:
             return row['characters'] * 4 / 1e6
-    if row['provider']=='jev' and model=='jev-1.14.0' and row['input_tokens'] is not None:
-        return row['input_tokens']*.042/1e6
+    if row['provider']=='jev' and model in SCHEDULED_MODELS and row['input_tokens'] is not None:
+        rate = input_rate(model, row['created_at'] if 'created_at' in row.keys() else None,
+                          row['response_model'] if 'response_model' in row.keys() else None)
+        return row['input_tokens']*rate/1e9
     if row['provider']=='gemini' and model=='gemini-3.5-flash-lite':
         inputs, cached, total = row['input_tokens'],row['cached_input_tokens'],row['total_tokens']
         # Memory extraction reports no cached count; price it as uncached input, an upper bound.
@@ -161,6 +277,7 @@ def usage(db, sessions, *, instrumented=True, windows=None):
     observation_join = 'LEFT JOIN studio_inputs i ON i.turn_id=t.turn_id' if instrumented else ''
     rows = db.execute(f"""SELECT a.*,t.usage_session AS studio_session,p.operation,p.code,
             json_extract(p.summary,'$.chunk') AS chunk,
+            json_extract(p.summary,'$.purpose') AS purpose,
             {prep_fields}
         FROM conversation_turns t JOIN api_usage a ON a.turn_id=t.turn_id
         JOIN provider_calls p ON p.id=a.id {observation_join}
@@ -169,7 +286,12 @@ def usage(db, sessions, *, instrumented=True, windows=None):
     for row in rows:
         if windows and not in_window(windows,row['studio_session'],row['created_at']):
             continue
-        grouped[(row['provider'],row['operation'])].append(row)
+        if row['provider']=='gemini' and not row['attempted'] and row['code'] in ('LUNA_VIEWER_REPLY','LUNA_VIEWER_HELD'):
+            continue
+        # 原稿と校正は別の依頼。原稿の再試行として数えない。
+        operation = row['purpose'] if row['provider']=='openai' and row['purpose'] in (
+            'desk_tier','desk_tier_review','viewer_reply') else row['operation']
+        grouped[(row['provider'],operation)].append(row)
     result = []
     discarded_costs = []
     for (provider,operation), items in sorted(grouped.items()):

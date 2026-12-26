@@ -235,7 +235,7 @@ class MemoryWorkerTests(unittest.TestCase):
         with self.store.connect() as db:
             self.assertNotIn('coffee',db.execute('SELECT reply FROM conversation_turns WHERE turn_id=?',(second['turn_id'],)).fetchone()[0])
 
-    def test_next_turn_stops_before_generation_when_prior_extraction_misses_deadline(self):
+    def test_next_turn_uses_only_committed_memory_while_prior_extraction_is_busy(self):
         first=self.completed();entered=threading.Event();release=threading.Event()
         class Slow(LocalPreferenceExtractor):
             def extract(self,text):entered.set();release.wait(2);return super().extract(text)
@@ -244,10 +244,15 @@ class MemoryWorkerTests(unittest.TestCase):
         bridge=ConversationBridge(settings,self.store,self.root,TurnFence(),threading.Lock(),providers=(FixtureText(),Reaction(),Speech()))
         self.addCleanup(bridge.controller.memory_worker.close)
         try:
+            self.assertFalse(bridge.controller.memory_worker.wait_for(first.viewer))
             bridge.begin('Remember my drink?',first.viewer);bridge.worker.join(2)
             events=bridge.poll(0)['events']
-            self.assertEqual(events[-1]['code'],'MEMORY_WORKER_NOT_READY')
-            self.assertEqual(self.rows('provider_calls'),0)
+            self.assertEqual(events[-1]['kind'], 'complete')
+            self.assertEqual(events[-1]['metrics']['memory_wait_ms'], 0)
+            self.assertEqual(events[-1]['metrics']['memory_ids'], [])
+            self.assertTrue(self.store.memory_pending(first.viewer, self.s.mode))
+            self.assertEqual(self.rows('memory_items'), 0)
+            self.assertGreater(self.rows('provider_calls'), 0)
         finally:release.set();worker.close()
 
     def test_memory_can_be_disabled_and_settings_limits_are_checked(self):

@@ -25,6 +25,7 @@ class FastDraft:
         self.voice = None
         self.packets = asyncio.Queue()
         self.options = None
+        self.luna_identity = None
         self.requests = 0
         self.started = None
         self.valid = False
@@ -51,6 +52,16 @@ class FastDraft:
         token = self.session.token
         return self.current() and (token is None or self.session.source_current(token['turn_id']))
 
+    def matches(self, text, reply, options):
+        if self.discarded or self.options is None:
+            return False
+        if self.luna_identity is None:
+            return self.options == options
+        # 視線などで変わる従来のプロンプトはLunaに送らない。履歴と根拠は別に照合する。
+        from ravora.llm.openai.voice import draft_identity
+        return (self.options == {**options,'prompt':self.options['prompt']}
+                and self.luna_identity == draft_identity(text,reply,self.session.luna_continuation(text)))
+
     def prime_local(self, text, source):
         """終話後、照合済みの入力でローカル合成だけを先行。外部送信は許可しない。"""
         if self.session.audio_end:
@@ -61,6 +72,11 @@ class FastDraft:
         if (self.settings.voice_cohost_preview and self.session.end_mode == 'manual'
                 and not self.session.audio_end and not split.resumed and not split.decided.is_set()):
             self._allow_local(text, 'closed_segment')
+
+    def prime_pause(self, text):
+        """安定した依頼末で私有PCMだけを許可する。確定・採用・送出の権限は付けない。"""
+        if self.settings.voice_adaptive_preview and self.lead.binding:
+            self._allow_local(text, 'phrase_pause')
 
     def _allow_local(self, text, source):
         binding = self.lead.binding
@@ -77,10 +93,14 @@ class FastDraft:
 
     def discard(self):
         # 送信済みの要求は受信結果と費用を記録する。破棄後に新規の合成を始めない。
+        abort_preview = (self.settings.voice_adaptive_preview and not self.confirmed.is_set()
+                         and self.voice and not self.voice.done())
         self.discarded = True
         self.confirmed.set()
         self.output_checked.set()
         self.audio_allowed.set()
+        if abort_preview:
+            self.voice.cancel()
         self.packets = asyncio.Queue()
 
     def history(self):
@@ -89,7 +109,7 @@ class FastDraft:
         return self.store.history(self.settings.mode+':'+viewer, limit,
                                   developer_session=self.session.inbox.session)
 
-    def plan(self, text, estimate, history):
+    def plan(self, text, estimate, history, *, classify=True, observation=None):
         s = self.session
         viewer = viewer_key('developer', s.s.developer_id)
         character = s.character.draft_copy()
@@ -115,14 +135,18 @@ class FastDraft:
         local = s.local_speech('ja-JP')
         self.speech = PrivateSpeech(estimate, s.s.max_reply_chars, source=text,
                                     kanon=getattr(local, 'native_acting', False) is True,
-                                    local_preview=local is not None)
+                                    local_preview=local is not None, classify=classify)
         prompt = (s.reply_prompt('ja-JP', text, spoken=True) + storage_direction(text, s.s.memory_ttl_days) + DEVELOPER_SPEAKER
                   + plan.instruction() + '\n' + PUBLIC_PROTOCOL + self.speech.reply.instruction()
                   + japanese_question_direction(s.recent_questions, text))
+        if observation is not None:
+            if classify:
+                raise ValueError('AMBIGUOUS_VOICE_CONDITION')
+            prompt += observation.instruction()
         self.options = dict(prompt=prompt, history=history, grounding=ground)
         return ground
 
-    async def prepare(self, text, estimate):
+    async def prepare(self, text, estimate, *, classify=True, observation=None):
         s = self.session
         try:
             history = await asyncio.to_thread(self.history)
@@ -131,7 +155,7 @@ class FastDraft:
             return
         if not self.current():
             return
-        ground = self.plan(text, estimate, history)
+        ground = self.plan(text, estimate, history, classify=classify, observation=observation)
         if not ground:
             return
         # 台帳の外部キー用。途中の発言、実際の所有者、応答、記憶は一切書き込まない。
@@ -139,27 +163,45 @@ class FastDraft:
         self.started = time.monotonic()
         usage = {}
         call = None
+        luna = getattr(s,'luna',None)
         try:
-            call = self.store.prepare_call(self.turn, 'gemini', 'stream_generate',
-                {'profile':'voice_draft'}, model=s.s.gemini_model, mode=s.s.mode)
+            if luna:
+                call = luna.prepare(self.store,self.turn,'voice_draft')
+                from ravora.llm.openai.voice import draft_identity
+                self.luna_identity = draft_identity(text,self.speech.reply,s.luna_continuation(text))
+            else:
+                call = self.store.prepare_call(self.turn, 'gemini', 'stream_generate',
+                    {'profile':'voice_draft'}, model=s.s.gemini_model, mode=s.s.mode)
             def before_send(size, output, attempts):
                 if not self.may_dispatch():
                     raise asyncio.CancelledError
-                self.store.dispatch_budgeted_reply(call, size, output, attempts, s.s.monthly_reply_llm_usd)
+                if luna:
+                    luna.dispatch(self.store,call,size,output,attempts,s.s.monthly_reply_llm_usd,self.may_dispatch)
+                else:
+                    self.store.dispatch_budgeted_reply(call, size, output, attempts, s.s.monthly_reply_llm_usd)
                 self.requests += 1
                 if self.lead.delivery:
                     self.lead.delivery.offer(text)
-            hedge = {'voice_hedge_ms': s.s.voice_hedge_ms} if s.s.voice_hedge_ms != 1300 else {}
+            extra = {}
+            if luna:
+                extra.update(continuation=s.luna_continuation(text),luna_sent=s.luna_sent)
+            elif s.s.voice_hedge_ms != 1300:
+                extra['voice_hedge_ms'] = s.s.voice_hedge_ms
+            if not classify:
+                extra['classify_host'] = False
             async with aclosing(s.clients.generate(text, **self.options, developer_speaker=True,
-                    host_reply=True, focus_host_tail=True, language='ja-JP', model=s.s.gemini_model, usage=usage,
-                    before_send=before_send, **hedge)) as stream:
+                    host_reply=True, focus_host_tail=True, language='ja-JP', model=luna.model if luna else s.s.gemini_model, usage=usage,
+                    before_send=before_send, **extra)) as stream:
                 async for delta in stream:
                     line = self.speech.feed(delta)
                     if line and not self.voice and self.current() and ground.check(line, 'ja', text) == line:
                         self.voice = asyncio.create_task(self._synthesize(line))
                         self.voice.add_done_callback(lambda _: self.packets.put_nowait(None))
             self.speech.finish()
-            self.store.call_state(call, 'accepted')
+            if luna:
+                luna.accept(self.store,call,usage)
+            else:
+                self.store.call_state(call, 'accepted')
             self.valid = True
             self.output_checked.set()
             if not self.discarded:
@@ -172,11 +214,13 @@ class FastDraft:
             self.store.call_state(call, 'failed', code='INVALID_DRAFT_OUTPUT')
             return None
         except BaseException:
-            if call:
+            if luna and call:
+                luna.failed(self.store,call)
+            elif call:
                 self.store.call_state(call, 'outcome_unknown' if self.requests else 'cancelled_before_send')
             raise
         finally:
-            if call and self.requests:
+            if call and self.requests and not luna:
                 self.store.call_usage(call, usage)
             self.store.finish(self.turn, '', 'held', {'profile':'voice_draft','validated':self.valid})
 

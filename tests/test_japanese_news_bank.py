@@ -310,7 +310,7 @@ class DeepDiveTests(TestCase):
         from dataclasses import replace
         self.bank.record(SLOT, PICKUP, 3, 'ready', deep_article(), category='local')
         self.bank.record(SLOT, OTHER, 2, 'ready', deep_article('d2', OTHER, '別の題'), category='local')
-        one_source = Article(**{**article('s1').__dict__, 'edition': deep_article(title='予算案').edition})
+        one_source = Article(**{**article('s1').__dict__, 'edition': deep_article(title='新製品の発売').edition})
         self.bank.record(SLOT, 'https://news.yahoo.co.jp/pickup/6500003', 1, 'ready', one_source, category='economy')
         ask = chapter_writer()
         result = prep.deepen(self.bank, SLOT, lambda a: ask, clock=lambda: SLOT-3600, log=lambda *_: None)
@@ -908,7 +908,7 @@ class TrendTests(TestCase):
             self.assertEqual(again['ready'], 0)
             desk = Desk(bank, SLOT, SLOT)
             news = [replace(article(), edition=replace(article().edition, url=REPORT[:-1] + str(i), title=t),
-                            trend=t) for i, t in enumerate(('空港の新ターミナル', '国会の会期末'))]
+                            trend=t) for i, t in enumerate(('空港の新ターミナル', '商店街の新店舗'))]
             for a in news:
                 desk.add(a)
             order = [bool(a.trend_observation) for a in desk.items(SLOT, SLOT)]

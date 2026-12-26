@@ -42,8 +42,32 @@ def mode_for(comment):
     return 'chat'
 
 
+def _short(comment):
+    return re.sub(r'[\s.!?。！？\u034f\u200b-\u200d\ufeff]+', '', unicodedata.normalize('NFKC', comment).casefold())
+
+
+def romanized_praise(comment):
+    return bool(re.fullmatch(r'eigo(?:ga|wa)?j[oō]u?zu(?:desu)?|eigo(?:ga|wa)?josu', _short(comment)))
+
+
+def saying_goodbye(comment):
+    return _short(comment) in ('bye', 'goodbye', 'leavingthisstream', 'stillleaving,bye',
+                               'stillleavingbye', 'またね', '落ちます', 'おやすみ', 'バイバイ')
+
+
 def twitch_delivery(comment):
     mode = mode_for(comment)
+    short = _short(comment)
+    if romanized_praise(comment):
+        return ('Likely romanized Japanese praise for your English. Thank them briefly in the language '
+                'of the exchange. If uncertain, check gently. No language switch or mode announcement.')
+    if short in ('no', 'nope', '違う', 'ちがう', 'いや', '違います'):
+        return ('A short correction or refusal. Acknowledge it gently and drop your assumption. '
+                'If unclear, ask once what they meant. No invented topic, score, criticism, or joke.')
+    if short in ('anyways', 'anyway', 'ところで', 'まあいいや'):
+        return 'They are changing the subject. Leave space for their next thought. No callback.'
+    if saying_goodbye(comment):
+        return 'They are leaving. Thank them warmly and say goodbye without a question or an invitation to stay.'
     if mode == 'stop':
         return "They asked you to stop. Apologize directly and honor the request. No callback, wordplay, lesson or follow-up."
     if mode == 'plain' and reply_cue(comment) == 'explain':

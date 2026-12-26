@@ -17,6 +17,7 @@ from bs4 import BeautifulSoup
 from ravora.article_reading import Article, Edition, EditionHeld, Line, safe_text
 from ravora.japanese_news_evidence import (ALLOCATION, MAX_SOURCES, ChapterSources, broadcast_at,
                                            check_sequence, complementary_reports, equivalent, signature, supported_detail)
+from ravora.news_policy import checked_chapters, excluded, political
 from ravora.news_followup import S, shape, passages
 from ravora.topic_inquiry import VOICE_GUIDE
 from ravora.world_sources import SENSITIVE_EVENT
@@ -392,7 +393,7 @@ class Desk:
             self.seen.difference_update(self.trend_misses)
             for _, article in bank.ready(slot, now or 0):
                 self.add(article)
-            self.deep = [article for _, article in bank.deep(slot, now or 0)]
+            self.deep = [article for _, article in bank.deep(slot, now or 0) if not excluded(article)]
 
     def edition(self, now):
         from ravora.japanese_news_edit import superseded
@@ -548,6 +549,8 @@ class Desk:
 
     def add(self, article):
         """Keep the first report of an event; a second publisher's pickup of it would air twice."""
+        if excluded(article):
+            return
         titles = [a.edition.title for a in (*self.rows.values(), *self.deep)]
         if article.edition.url not in self.rows and not any(same_story(article.edition.title, t) for t in titles):
             self.rows[article.edition.url] = article
@@ -653,6 +656,33 @@ def resolve_anchor(line, references):
 
 
 def paragraphs(article, ask, bank=None):
+    chapters = checked_chapters(article, _edited_chapters(article, ask, bank))
+    if getattr(bank,'luna_only',False) is True:
+        from ravora.luna_news import delivery
+        chapters = checked_chapters(article, delivery(article, chapters))
+        if (article.planned_minutes and getattr(bank,'require_feature_audit',False)
+                and bank.perspective_judge is None):
+            from ravora.llm.jev.features import check_seal
+            chapters = tuple(chapters)
+            check_seal(bank, article, [line for chapter in chapters for line in chapter])
+    elif article.planned_minutes and bank is not None:
+        from ravora.llm.news import select
+        chapters = select(article, bank, chapters)
+    yield from chapters
+
+
+def reading_chapters(article, chapters, recent, *, luna=False):
+    """放送前の分数見積もりと読み上げで、直近の表現の省略・言い換えを揃える。"""
+    from ravora.japanese_news_edit import varied_delivery
+    chapters = varied_delivery(chapters,recent)
+    if luna:
+        # 「かも」の重複回避で「そうだな」に変わった箇所も整える。
+        from ravora.luna_news import delivery
+        chapters = delivery(article,chapters)
+    return checked_chapters(article,chapters)
+
+
+def _edited_chapters(article, ask, bank):
     from ravora.japanese_news_edit import expanded, revise, distinct_chapters
     from ravora.japanese_news_quality import finish_script
     from ravora.japanese_news_radio import reports, saved, restrained, assemble
@@ -665,7 +695,13 @@ def paragraphs(article, ask, bank=None):
     if restrained(article):
         yield from assemble(article, facts, {}, dict(hold=False, keep=[], drop_reports=[]), [])[0]
         return
-    base = list(finish_script(article, distinct_chapters(expanded(article, original, bank))))
+    material = expanded(article, original, bank)
+    if (getattr(bank, 'luna_only', False) is True and broadcast_at(article)
+            and ALLOCATION in article.retrieval):
+        from ravora.luna_brief import finish_feature
+        base = finish_feature(article, material)
+    else:
+        base = list(finish_script(article, distinct_chapters(material)))
     yield from base
     if bank and not article.planned_minutes and dict(article.retrieval).get('brief_slot'):
         from ravora.japanese_news_perspectives import brief_views
@@ -876,7 +912,7 @@ def search_reports(query, get, now, have, publishers, limit, *, max_urls):
     return found
 
 
-TREND_ARCHIVE = Path('state/x-hourly')
+TREND_ARCHIVE = Path('state/x-hourly')  # ray-x-hourly writes here every hour
 TREND_HOURS = 10  # A trend older than this is not news at 19:00.
 TREND_REPORTS_PER_QUERY = 4
 TREND_TRY_GAP = 60  # Seconds between on-air trend lookups.
@@ -1235,6 +1271,8 @@ def confirmed_trend_source(reference, candidate, checks):
 
 def trend_article(term, source, observed, rank, get, now, expires, links=(), *, aliases=(), publishers_only=False):
     """Find candidates by trend wording and keep additional sources with the same opening claim."""
+    if political(term):
+        return None
     from ravora.japanese_trend_program import normalized
     query = term.lstrip('#＃')
     key = normalized(query).casefold()
@@ -1483,6 +1521,14 @@ def deep_chapters(article, ask):
         yield from chapters
 
 
+def _chapter_order(ask):
+    yield from DEEP_CHAPTERS
+    # 明示的に確保した別候補も、同じ出典検査と独立審査を通す。見解は最大一章。
+    advance = getattr(ask, '__dict__', {}).get('next_opinion')
+    if callable(advance) and advance() is True:
+        yield DEEP_CHAPTERS[-1]
+
+
 def draft_chapters(article, ask):
     from ravora.conversation_series import estimated_seconds
     spent = 0.
@@ -1495,7 +1541,7 @@ def draft_chapters(article, ask):
     spoken = []
     title = article.edition.title
     earlier, said = [], set()
-    for number, (name, question) in enumerate(DEEP_CHAPTERS):
+    for number, (name, question) in enumerate(_chapter_order(ask)):
         ray = name == 'ray'
         prompt = deep_prompt(article, name)
         docs, allowed = allocation.select(name) if allocation else (material, references)

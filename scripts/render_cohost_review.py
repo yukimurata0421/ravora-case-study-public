@@ -1,4 +1,4 @@
-"""合成音声の収録データをRay v2で再生。評価用の画面には判定や台本を載せない。"""
+"""合成音声の収録データを配信の既定モデルで再生。評価用の画面には判定や台本を載せない。"""
 import argparse
 from contextlib import ExitStack
 from pathlib import Path
@@ -9,6 +9,7 @@ import threading
 import tomllib
 
 from cohost_review import recorded_frames
+from ravora.avatar_rigs import RIGS
 from ravora.developer_http import DeveloperHTTP
 from ravora.live_avatar import ProgramAvatar, bind_program_avatar
 from ravora.live_http import LiveHandler
@@ -36,8 +37,8 @@ def render(root, stems, output):
             stack.callback(server.shutdown)
             scene.avatar = ProgramAvatar(server.server_port, temp)
             stack.callback(scene.avatar.close)
-            if scene.avatar.renderer != 'ray-v2':
-                raise ValueError('Ray v2 required')
+            if scene.avatar.renderer not in RIGS:
+                raise ValueError('Ray rig required')
             writer = ProgramWriter(temp/'review.flv', scene, video_encoder='libx264')
             stack.callback(writer.close)
             for stem in stems:
@@ -46,7 +47,7 @@ def render(root, stems, output):
                     scene.clip = clip
                     if clip:
                         spoken += 1
-                        opened += int(controls(stage, clip, lead_frames=1)[1] > 0)
+                        opened += int(controls(stage, clip, lead_frames=scene.avatar.pose_lead)[1] > 0)
                     writer.write(stage, pcm)
                     frames += 1
                 print(stem, frames, spoken, opened, flush=True)

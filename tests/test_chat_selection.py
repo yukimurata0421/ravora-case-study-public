@@ -48,6 +48,28 @@ class ChatSelectionTests(unittest.TestCase):
         with self.store.connect() as db:
             return db.execute(sql,args).fetchall()
 
+    def open_lane(self):
+        from ravora.on_air_thread import OnAirThread
+        for who in ('a', 'b'):
+            self.post(who)
+            self.say()
+        self.inbox.on_air_thread = OnAirThread()
+        self.inbox.on_air_thread.lines.append((time.monotonic(), 'question', '卓球は好き？'))
+        old = self.post('c', '音楽の話')
+        self.now += .25
+        related = self.post('d', '卓球が大好き！')
+        return old, related
+
+    def test_recent_article_breaks_open_lane_tie(self):
+        old, related = self.open_lane()
+        self.assertEqual(self.say()['receipt'], related.receipt)
+        self.assertEqual(self.say()['receipt'], old.receipt)
+
+    def test_article_match_does_not_displace_a_waiting_viewer(self):
+        old, related = self.open_lane()
+        self.now += 2
+        self.assertEqual(self.say()['receipt'], old.receipt)
+
     def test_expiry_before_admission_and_time_needed_before_dispatch(self):
         for who in 'abcde':
             self.post(who)

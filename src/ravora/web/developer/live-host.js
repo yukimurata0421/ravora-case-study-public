@@ -1,4 +1,5 @@
 import { startMetrics } from './live-metrics.js';
+import { emotionReview } from './emotion-review.js';
 
 const secret = location.hash.slice(1);
 history.replaceState(null, '', location.pathname);
@@ -309,6 +310,7 @@ const transportStates = {connecting: '接続中', waiting_keyframe: 'キーフ�
   stopped_without_media: '送出前に終了'};
 const notice = document.querySelector('#notice'), caption = document.querySelector('#caption');
 let mic, submitting = false, limit, dell = false;
+const review = emotionReview(headers, () => !mic);
 let playback, lastAudio, monitorChosen = false, monitorReset, nextSound = 0;
 let sequencedMonitor = false, replyMonitor;
 const sources = new Set();
@@ -404,6 +406,7 @@ function changeSession(operation) {
 }
 
 function mute(input, message) {
+  review?.refresh();
   if (mic !== input) return;
   mic = null;
   input.captureReady?.();
@@ -483,6 +486,7 @@ async function renewDell(input) {
 }
 
 async function openMic() {
+  review?.stop();
   const input = {sequence: 0, automatic: talkMode.value === 'auto'};
   if (input.automatic && !monitorChosen && !playback) monitor.click();
   mic = input;

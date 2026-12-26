@@ -10,7 +10,8 @@ import uuid
 from ravora import viewer_subject
 from ravora.database import Database
 from ravora.developer_identity import developer_keys, memory_source_filter
-from ravora.memory_extraction import ALIASES, banter_preference, dialogue_terms, POLICY, Extraction, LocalPreferenceExtractor, retrieval_query
+from ravora.memory_extraction import (ALIASES, banter_preference, dialogue_terms, POLICY, Extraction,
+                                      LOCAL_EXTRACTORS, retrieval_query)
 from ravora.gemini_memory import GEMINI_POLICY,validate_extraction
 from ravora.semantic_memory import EPISODE_POLICY,validate_episodes
 
@@ -321,8 +322,9 @@ class MemoryRepository(Database):
     def complete_memory_job(self,job,result):
         confirmation = job.get('confirmation_context')
         evidence_text = confirmation[1] if confirmation else job['text']
-        if job['policy']==POLICY:
-            if not isinstance(result,Extraction) or result!=LocalPreferenceExtractor().extract(job['text']):raise ValueError('INVALID_EXTRACTION_RESULT')
+        if job['policy'] in LOCAL_EXTRACTORS:
+            extractor = LOCAL_EXTRACTORS[job['policy']]()
+            if not isinstance(result,Extraction) or result!=extractor.extract(job['text']):raise ValueError('INVALID_EXTRACTION_RESULT')
             items=result.preferences
         elif job['policy']==GEMINI_POLICY:
             result=validate_extraction(result,evidence_text,job['min_confidence'],confirmed=bool(confirmation));items=result.candidates
@@ -334,10 +336,10 @@ class MemoryRepository(Database):
             db.execute('BEGIN IMMEDIATE')
             row=db.execute("""SELECT s.text,s.viewer_key,j.ttl_seconds,s.received_at FROM memory_jobs j
                 JOIN source_events s ON s.id=j.source_event_id JOIN conversation_turns t ON t.turn_id=j.turn_id
-                WHERE j.turn_id=? AND j.status='running' AND j.claim_token=? AND j.lease_until>?
+                WHERE j.turn_id=? AND j.status='running' AND j.claim_token=? AND j.lease_until>? AND j.policy=?
                   AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?
                   AND t.played=1 AND t.status='completed' AND t.viewer=j.scope||':'||s.viewer_key""",
-                (job['turn_id'],job['claim_token'],now,now)).fetchone()
+                (job['turn_id'],job['claim_token'],now,job['policy'],now)).fetchone()
             if not row or (confirmation and self.confirmation_context(db,job,now) != confirmation):
                 db.execute("""UPDATE memory_jobs SET status='cancelled',reason='SOURCE_UNAVAILABLE',completed_at=?,
                     claim_token=NULL,lease_until=NULL WHERE turn_id=? AND status='running' AND claim_token=?""",

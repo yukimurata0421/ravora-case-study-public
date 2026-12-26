@@ -26,6 +26,16 @@ def newsroom_ask(article, ask, bank):
         raise LookupError
     legacy = bank.ask(article, miss) if bank else None
     send = bank.ask(article, ask) if bank else ask
+    # 見解を選び直せる計画には旧形式の原稿がない。計画と後続の章は同じ選択を参照する。
+    next_opinion = getattr(send, '__dict__', {}).get('next_opinion')
+    if callable(next_opinion):
+        legacy = None
+    if getattr(article,'speech_plan','') and getattr(bank,'luna_only',False) is not True:
+        from ravora.ray_speech import Choice, gemini_writer
+        choice = Choice.decode(article.speech_plan)
+        send = gemini_writer(send, choice)
+        if legacy:
+            legacy = gemini_writer(legacy, choice)
 
     def request(purpose, prompt, data, schema, tokens, temperature):
         if purpose in ('ja_deep_plan', 'ja_deep_sequence'):
@@ -105,6 +115,8 @@ def newsroom_ask(article, ask, bank):
                 except LookupError:
                     continue
         return send(purpose, prompt, data, schema, tokens, temperature)
+    if callable(next_opinion):
+        request.next_opinion = next_opinion
     return request
 
 
@@ -252,11 +264,23 @@ def information(text):
     return {word[i:i+2] for word in words for i in range(len(word)-1)} - {'選手','本来','今回','自分','今日'}
 
 
-def distinct_chapters(chapters):
+def distinct_chapters(chapters, *, linked_views=False):
     # 同じ根拠から異なる意見を出せるので、引用元の一致だけでは消さない。
     # 連続した台詞や質問と回答は分離しない。
     previous, output = [], []
     for chapter in chapters:
+        if linked_views and chapter and all(line.check.startswith('ja-news/view/ray-') for line in chapter):
+            # 独立審査と通し読みを経た判断と理由は同じ主語・原文を使う。
+            # 名詞だけの重なりで片方を消さず、文自体の反復なら組ごと外す。
+            seen = [compact(text).translate(DIGITS) for text, _, _ in previous]
+            for line in chapter:
+                if repeated_sentence(line.text, seen):
+                    break
+                seen.append(compact(line.text).translate(DIGITS))
+            else:
+                output.append(tuple(chapter))
+                previous.extend((line.text, information(line.text), line.evidence_sha256) for line in chapter)
+            continue
         revised = []
         for line in chapter:
             text = line.text

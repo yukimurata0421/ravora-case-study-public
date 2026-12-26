@@ -29,6 +29,15 @@ class MusicTests(unittest.TestCase):
         self.addCleanup(player.close)
         return player
 
+    def test_waiting_scene_primes_once_without_losing_first_samples(self):
+        player = self.player([Path('missing.mp3'), Path('A.mp3')], 0)
+        self.assertTrue(player.prime())
+        self.assertTrue(player.prime())
+        self.assertEqual(player.mix(np.zeros(3,dtype='<i2')).reshape(-1,2).tolist(),
+                         self.tracks[Path('A.mp3')].tolist())
+        self.assertFalse(self.player([Path('missing.mp3')], 0).prime())
+        self.assertFalse(self.player([Path('A.mp3')], -60).prime())
+
     def test_two_tracks_wrap_inside_frames_without_dropping_a_sample(self):
         player = self.player(self.tracks, 0)
         one_loop = np.concatenate(list(self.tracks.values()))

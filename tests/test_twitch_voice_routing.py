@@ -23,6 +23,33 @@ def envelope(language, score, speech):
 
 
 class RouteTests(unittest.TestCase):
+    def test_ja_score_guard_before_voice_dispatch(self):
+        import time
+        from ravora.on_air_thread import Cue
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            settings = replace(ProviderSettings(), mode='cloud', api_enabled=True, memory_enabled=False,
+                               character_enabled=True, language='ja-JP')
+            body = envelope('ja',.99,'フルセットで13対11だったんだ。')
+            reply = {'candidates':[{'content':{'parts':[{'text':json.dumps(body)}]}, 'finishReason':'STOP'}]}
+            http = HTTP(stream=('data: '+json.dumps(reply)+'\n\n').encode())
+            jp = Speech()
+            jp.local, jp.voice = True, 'ja-test'
+            ctl = SpeechController(settings,MemoryStore(root/'db'),root,providers=(GeminiText(settings,http),Reaction(),jp))
+            en = Speech()
+            en.voice = 'en-test'
+            ctl.language_voices = {'ja':jp,'en':en}
+            ctl.on_air_cue = Cue((('report','準決勝は1-4で敗れたんだ。'),('report','最終の第5ゲームは11-13だったよ。')),
+                                 (), '得点の照合', time.monotonic()+30, verify=True)
+            try:
+                metrics = ctl.run('点数はどういうこと？','twitch:viewer','score',lambda _:None,threading.Event())
+            finally:
+                ctl.memory_worker.close()
+            self.assertTrue(metrics.get('on_air_fact_guard'),jp.calls)
+            self.assertIn('1対4',''.join(jp.calls))
+            self.assertIn('11対13',''.join(jp.calls))
+            self.assertNotIn('13対11',''.join(jp.calls))
+
     def test_threshold_and_ledger_through_structured_turn(self):
         cases = [
             ('ja', .80, 'en', '今日は楽しみだね。', 'ja', 'model'),

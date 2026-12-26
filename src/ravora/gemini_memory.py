@@ -146,6 +146,9 @@ class GeminiMemoryExtractor:
         payload={'systemInstruction':{'parts':[{'text':EPISODE_PROMPT if episodic else PROMPT}]},
             'contents':[{'role':'user','parts':[{'text':json.dumps(data,ensure_ascii=False)}]}],
             'generationConfig':{'responseMimeType':'application/json','responseJsonSchema':EPISODE_SCHEMA if episodic else MEMORY_SCHEMA,'maxOutputTokens':1600}}
+        from ravora.gemini_budget import MEMORY_BYTES
+        if len(json.dumps(payload).encode()) > MEMORY_BYTES:
+            raise ProviderError('MEMORY_PAYLOAD_LIMIT')
         answer=self.http.json(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',{'x-goog-api-key':self.s.gemini_key},payload)
         if not isinstance(answer,dict):raise ProviderError('INVALID_MEMORY_RESPONSE')
         usage=answer.get('usageMetadata',{})

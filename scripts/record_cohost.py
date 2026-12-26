@@ -115,7 +115,7 @@ def db(level):
     return round(float(20 * np.log10(max(level, .33) / 32768)), 1)
 
 
-def inspect(raw, index):
+def inspect(raw, index, *, items=TAKES):
     audio = np.frombuffer(raw, '<i2').astype(float)
     if len(audio) < .45 * RATE:
         raise RequestError('TOO_SHORT')
@@ -127,49 +127,51 @@ def inspect(raw, index):
         warnings.append('音がほぼありません。ミュートを確認')
     if peak >= -.3:
         warnings.append('音割れに注意。少し離れて再録を推奨')
-    if TAKES[index][0] in NOISE:
+    if items[index][0] in NOISE:
         if seconds < 9:
             warnings.append('環境音は10秒推奨')
     else:
         if level < -43:
             warnings.append('小さめ。マイクの距離を確認')
-        if seconds < (.9 if TAKES[index][0] != 'talk' else 8):
+        if seconds < (.9 if items[index][0] != 'talk' else 8):
             warnings.append('指定文に対して短いため、冒頭と末尾を確認')
     return dict(seconds=seconds, peak_dbfs=peak, rms_dbfs=level, warnings=warnings)
 
 
-def save(root, index, raw, *, device=None):
-    stats = inspect(raw, index)
-    label, style, line, _ = TAKES[index]
+def save(root, index, raw, *, device=None, items=TAKES, extra=None):
+    stats = inspect(raw, index, items=items)
+    label, style, line, _ = items[index]
     now = datetime.now(ZoneInfo('Asia/Tokyo'))
     stem = f'{index+1:02d}-{label}-{now:%Y%m%d-%H%M%S}-{uuid4().hex[:8]}'
     with (root / (stem+'.wav')).open('xb') as audio:
         audio.write(pcm_wave(raw, RATE))
     record = dict(item=index+1, intent=label, direction=style, prompt=line, file=stem+'.wav',
                   device=device, recorded_jst=now.isoformat(), purpose='local_evaluation_only', **stats)
+    if extra:
+        record.update(extra)
     with (root / (stem+'.json')).open('x') as meta:
         json.dump(record, meta, ensure_ascii=False, indent=2)
     return record
 
 
-def latest(root, index):
-    files = sorted(root.glob(f'{index+1:02d}-{TAKES[index][0]}-*.json'), key=lambda p:p.stat().st_mtime_ns)
+def latest(root, index, *, items=TAKES):
+    files = sorted(root.glob(f'{index+1:02d}-{items[index][0]}-*.json'), key=lambda p:p.stat().st_mtime_ns)
     for path in reversed(files):
         if path.with_suffix('.wav').is_file():
             return path
     return None
 
 
-def read_take(path, index):
-    return decode_take(str(path.with_suffix('.wav')), index)
+def read_take(path, index, *, items=TAKES):
+    return decode_take(str(path.with_suffix('.wav')), index, items=items)
 
 
-def decode_take(data, index):
+def decode_take(data, index, *, items=TAKES):
     with wave.open(data) as source:
         n = source.getnframes()
         if (source.getframerate(), source.getnchannels(), source.getsampwidth()) != (RATE, 1, 2):
             raise ValueError()
-        if n > RATE*TAKES[index][3]:
+        if n > RATE*items[index][3]:
             raise ValueError()
         raw = source.readframes(n)
         if len(raw) != n*2:
@@ -281,28 +283,49 @@ def analyze_takes(root):
             label = similar_delivery(features, examples[i]) if reliable else ''
             comparison = '　別の台詞との比較 ' + {'joy':'喜び', 'annoyed':'不満', 'irony':'皮肉',
                                             'plain':'普段どおり'}.get(label,'保留')
-        print(f'{i+1:02d}　{features.pitch:.1f}Hz　{features.contour}{diff}　表出候補 {result}{comparison}', *stats['warnings'])
+        opening = ''
+        if reliable and features.onset_pitch_st is not None and features.onset_energy_db is not None:
+            opening = f'　出だし {features.onset_pitch_st:+.1f}半音 {features.onset_energy_db:+.1f}dB'
+        if features.onset_pause_ms is not None:
+            opening += f'　出だし直後の間 {features.onset_pause_ms}ms'
+        print(f'{i+1:02d}　{features.pitch:.1f}Hz　{features.contour}{diff}{opening}　表出候補 {result}{comparison}',
+              *stats['warnings'])
 
 
-def menu(root, device):
+def menu(root, device=None, *, course=None):
+    items = course.items if course else TAKES
     print('RAY  |  配信マイク  ·  非公開の録音   ', device)
     print('配信、API送信、学習は行いません。保存先', root)
-    print('基本は18本、19番以降は任意。指定文は創作です。見出しを読まず、いつもの声でどうぞ。')
+    if course:
+        print('約10分、12場面。配信・通話側のマイクはミュートしてから開始してください。')
+        print('レイの呼びかけは黙読。改行ではひと呼吸。言い直しはそのままで大丈夫です。')
+    else:
+        print('基本は18本、19番以降は任意。指定文は創作です。見出しを読まず、いつもの声でどうぞ。')
     print('個人情報や第三者の会話は入れないでください。')
-    index = next((i for i in range(len(TAKES)) if not latest(root, i)), 0)
-    while index < len(TAKES):
-        if index == BASIC:
+    def missing(start):
+        return next((i for i in range(start,len(items)) if not latest(root,i,items=items)),len(items))
+    index = missing(0)
+    if index == len(items):
+        print('全項目を保存済みです。録り直す場合は番号を、終了する場合は q を入力してください。')
+        index = 0
+    while index < len(items):
+        if not course and index == BASIC:
             print('ここからは任意の追加収録です。q で終了しても大丈夫です。')
-        _, style, line, limit = TAKES[index]
-        print(f'\n【{index+1:02d} / {len(TAKES)}】{style}', '（保存済み）' if latest(root,index) else '')
-        print(line.replace('。', '。\n').strip())
+        label, style, line, limit = items[index]
+        print(f'\n【{index+1:02d} / {len(items)}】{style}', '（保存済み）' if latest(root,index,items=items) else '')
+        if course:
+            print(course.cues[index])
+            print('調子の目安　'+course.labels[label], '　本文を目安に' if index < 6 else '　自分の言葉で。下は一例です')
+            print('\n'+line+'\n')
+        else:
+            print(line.replace('。', '。\n').strip())
         selection = input(f'Enter 録音開始（最大{limit}秒） / 番号 移動 / s 飛ばす / q 終了 > ').strip()
         if selection == 'q':
             return
         if selection == 's':
             index += 1
             continue
-        if selection.isdecimal() and 1 <= int(selection) <= len(TAKES):
+        if selection.isdecimal() and 1 <= int(selection) <= len(items):
             index = int(selection)-1
             continue
         if selection:
@@ -317,22 +340,29 @@ def menu(root, device):
         try:
             print('準備中。「録音中」が出てから話してください。')
             raw = capture(device, limit, action, progress)
-            stats = inspect(raw, index)
+            stats = course.review(raw, index) if course else inspect(raw, index)
         except (RequestError, OSError) as error:
             print('\n録音できませんでした。マイクと長さを確認してください。', str(error))
             continue
         print('\n停止しました。', stats['seconds'], '秒  ピーク', stats['peak_dbfs'], 'dBFS', *stats['warnings'])
         while True:
-            cmd = input('y 保存して次へ / r 今回を破棄して録り直す / q 破棄して終了 > ').strip().lower()
+            prompt = 'y 保存して次へ'
+            if course:
+                prompt = f'y 「{course.labels[label]}」で保存 / u ラベルなしで保存'
+            cmd = input(prompt+' / r 今回を破棄して録り直す / q 破棄して終了 > ').strip().lower()
             if cmd == 'q':
                 return
-            if cmd == 'y':
-                save(root, index, raw, device=device)
-                index = next((i for i in range(index+1,len(TAKES)) if not latest(root, i)),len(TAKES))
+            if cmd == 'y' or (course and cmd == 'u'):
+                if course and cmd == 'y' and not stats['spans']:
+                    print('声が確認できません。録り直すかラベルなしで保存してください。')
+                    continue
+                extra = course.metadata(index, label if cmd == 'y' else None, raw, stats) if course else None
+                save(root, index, raw, device=device, items=items, extra=extra)
+                index = missing(index+1)
                 break
             if cmd == 'r':
                 break
-    print('収録終了。保存した音声はDell内にあります。')
+    print('収録終了。保存した音声はこの端末内にあります。')
 
 
 def main():
@@ -344,7 +374,12 @@ def main():
     parser.add_argument('--port', type=int, default=8789)
     parser.add_argument('--directory', type=Path, help='Private recording directory outside the checkout')
     parser.add_argument('--device', help='ALSA capture card ID and device number, e.g. USB,0')
+    parser.add_argument('--ten', action='store_true', help='Use the longer Japanese practice script')
     args = parser.parse_args()
+    if args.ten and args.list:
+        from cohost_ten import SCRIPT
+        print(SCRIPT.read_text(encoding='utf-8'))
+        return
     if args.list:
         for i, (_, style, line, _) in enumerate(TAKES, 1):
             print(i, style, line)
@@ -353,6 +388,10 @@ def main():
         parser.error('Choose a private directory outside the checkout')
     root = args.directory.resolve()
     os.umask(0o077)
+    if args.ten and (args.status or args.analyze):
+        from cohost_ten import run
+        run(args, root)
+        return
     if args.status:
         show_status(root)
         return
@@ -364,6 +403,10 @@ def main():
         parse_device(args.device)
     except ValueError:
         parser.error('Use --device with an explicit capture card and device number')
+    if args.ten:
+        from cohost_ten import run
+        run(args, root)
+        return
     with exclusive(root):
         if args.web:
             from cohost_recorder_web import serve

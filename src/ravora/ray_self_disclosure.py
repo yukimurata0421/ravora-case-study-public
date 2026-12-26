@@ -242,7 +242,7 @@ def _thread(recent):
     return topic, progress
 
 
-def disclosure(comment, recent, language):
+def disclosure(comment, recent, language, *, luna=False):
     """Resolve a public character question against what the viewer already heard."""
     text = _question(comment)
     subject = _subject(text)
@@ -271,4 +271,11 @@ def disclosure(comment, recent, language):
             choices = (pairs[index][0 if language == 'ja' else 1],)
         else:
             action += " Answer the immediate question from the last spoken detail in fresh words; keep hypothetical examples hypothetical."
-    return f"{_CARDS[subject]} {action} Say one short reply only; save the next detail for the next question.", choices
+    card = _CARDS[subject]
+    if luna and subject == 'tech_stack':
+        card = card.replace('Gemini', 'GPT-6 Luna Fast')
+        if choices:
+            choices = ((f'声はローカルGPUで、日本語は{VOICE_JA}、英語はKokoro-82M。会話にはGPT-6 Luna Fastを使っているの。'
+                        if language == 'ja' else
+                        f'I use GPT-6 Luna Fast for chat. My local GPU runs Kokoro-82M for English and {VOICE_EN} for Japanese.'),)
+    return f"{card} {action} Say one short reply only; save the next detail for the next question.", choices

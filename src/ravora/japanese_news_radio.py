@@ -942,6 +942,15 @@ def save(bank, article, facts, story, decision, history):
 def prepare_radio(bank, slot, ask_for, deadline):
     """同じ放送枠の審査結果を再読込。生成は準備ジョブだけで、音声送出中は読み出すだけ。"""
     import time
+
+    def active():
+        return time.monotonic() < deadline and time.time() < slot-240
+
+    return edit_round(bank, slot, ask_for, active=active)
+
+
+def edit_round(bank, slot, ask_for, *, active):
+    """一回分の追加編集。過去の原稿の比較でも、課金や台帳用の時計を変えずに同じ手順を使う。"""
     from ravora.japanese_news_desk import _paragraphs
     from ravora.japanese_news_edit import expanded, revise
     from ravora.japanese_news_rewrite import rewrite_rejected
@@ -954,15 +963,18 @@ def prepare_radio(bank, slot, ask_for, deadline):
         send = ask_for(article)
 
         def guarded(*args):
-            if time.monotonic() >= deadline or time.time() >= slot-240:
+            if not active():
                 raise LookupError
             return send(*args)
         return bank.ask(article, guarded)
 
     history, todo = [], []
     for _, article in (*bank.deep(slot, slot), *bank.ready(slot, slot)):
-        if time.monotonic() >= deadline or time.time() >= slot-240:
+        if not active():
             return 0
+        if article.planned_minutes and getattr(bank,'require_feature_audit',False):
+            # 全文を審査した特集を後から別の文章に差し替えない。
+            continue
         try:
             if slot_of(article) != slot or not article.source_revision:
                 continue
@@ -985,7 +997,7 @@ def prepare_radio(bank, slot, ask_for, deadline):
             continue
     count = 0
     for article, facts, previous in todo:
-        if time.monotonic() >= deadline or time.time() >= slot-240:
+        if not active():
             break
         ask = writer(article)
         try:

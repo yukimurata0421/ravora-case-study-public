@@ -23,7 +23,8 @@ def recording_key(text):
 class IrodoriSpeech:
     local = True
     studio_02 = True
-    streams_program_pcm = False
+    streams_program_pcm = True
+    host_pcm_only = True
     voice = VOICE
     sample_rate = 48000
     ray_v2 = False
@@ -79,31 +80,49 @@ class IrodoriSpeech:
         from ravora.ray_acting import BEATS
         acting = ALIASES.get(self.acting, self.acting)
         pcm = bytearray()
+        beat = BEATS.get(self.acting, 0.)
+        pause = 0
+        published = 0
+        audible = False
+
+        def publish(packet):
+            nonlocal pause, published, audible
+            if not packet or len(packet) % 2 or len(pcm) + len(packet) > 120*self.sample_rate:
+                raise ProviderError('INVALID_TTS_RESULT')
+            pcm.extend(packet)
+            if not audible:
+                samples = np.frombuffer(packet, dtype='<i2')
+                audible = samples.max() >= 33 or samples.min() <= -33
+            if not on_pcm or not audible:
+                return
+            if not published and beat and self.pause_deadline and time.monotonic()+beat <= self.pause_deadline:
+                # 最初の送出で演技の間を固定。WAV完成時にずらさない。
+                pause = round(self.sample_rate*beat)
+                if len(pcm) + 2*pause <= 120*self.sample_rate:
+                    pcm[:0] = bytes(2*pause)
+                else:
+                    pause = 0
+            on_pcm(bytes(pcm[published:]))
+            published = len(pcm)
+
         try:
-            render(text, acting, pcm.extend, rate=self.sample_rate, path=self.socket_path,
+            render(text, acting, publish, rate=self.sample_rate, path=self.socket_path,
                    timeout=self.timeout, pace=self.pace_factor)
         except (ValueError, OSError) as exc:
             raise ProviderError('LOCAL_TTS_CONNECTION_FAILED' if isinstance(exc, OSError)
                                 else 'INVALID_TTS_RESULT') from exc
         n = len(pcm) // 2
-        if len(pcm) % 2 or not 0 < n <= 60*self.sample_rate:
-            raise ProviderError('INVALID_TTS_RESULT')
-        samples = np.frombuffer(pcm, dtype='<i2')
-        if samples.max() < 33 and samples.min() > -33:
+        if not audible:
             raise ProviderError('INVALID_TTS_RESULT')
         # 試聴時のピッチ・EQに花音用の補正を重ねない。演技の間は従来どおり期限内だけ。
-        beat = BEATS.get(self.acting, 0.)
-        pause = 0
-        if (beat and self.pause_deadline and time.monotonic()+beat <= self.pause_deadline
+        if (not on_pcm and beat and self.pause_deadline and time.monotonic()+beat <= self.pause_deadline
                 and n + round(self.sample_rate*beat) <= 60*self.sample_rate):
             pause = round(self.sample_rate*beat)
             pcm = bytes(2*pause) + pcm
         with wave.open(str(output), 'wb') as f:
             f.setparams((1, 2, self.sample_rate, 0, 'NONE', ''))
             f.writeframes(pcm)
-        if on_pcm:
-            on_pcm(bytes(pcm))
-        result = dict(source='local-irodori-cuda', voice=VOICE, duration=(n+pause)/self.sample_rate,
+        result = dict(source='local-irodori-cuda', voice=VOICE, duration=len(pcm)/(2*self.sample_rate),
                       lip_sync='decoded-waveform-spectral-heuristic', mouth_plan=[], voice_acting=acting)
         if self.ray_v2 and self.acting != 'normal':
             result.update(acting=self.acting, close_up=self.close_up, pause_ms=round(1000*pause/self.sample_rate))

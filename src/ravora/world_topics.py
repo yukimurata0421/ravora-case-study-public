@@ -227,9 +227,9 @@ def reserve(db, slot, source, region, opts, now):
                         "SELECT 1 FROM polls WHERE source=? AND region=? AND outcome!='budget' AND due>? LIMIT 1",
                         (source, region, now)).fetchone():
                     return None
-    row = db.execute('INSERT INTO polls(slot,source,region,started,due,month,reserved,outcome) VALUES(?,?,?,?,?,?,?,?)',
-                     (slot,source,region,now,now+interval,month,cost,outcome))
-    return row.lastrowid if outcome == 'pending' else None
+    row = db.execute('INSERT INTO polls(slot,source,region,started,due,month,reserved,outcome) VALUES(?,?,?,?,?,?,?,?) RETURNING id',
+                     (slot,source,region,now,now+interval,month,cost,outcome)).fetchone()
+    return row[0] if outcome == 'pending' else None
 
 
 def archived_rankings(directory, slot, region, now):
@@ -521,7 +521,7 @@ class WorldTopics:
         try:
             self.store = Database(self.path, migrations=MIGRATIONS)
             with self.store.connect() as db:
-                db.execute('INSERT OR IGNORE INTO sessions VALUES(?,?,?,?,?)',
+                db.execute('INSERT OR IGNORE INTO sessions(session,slot,language,region,budget) VALUES(?,?,?,?,?)',
                            (self.session,self.slot.start,self.opts.language,self.opts.google_region,
                             self.opts.budget_for(month_of(self.slot.start))))
                 db.execute('INSERT OR IGNORE INTO slot_goals VALUES(?,?)', (self.slot.start,self.opts.slot_topic_goal))
@@ -649,8 +649,8 @@ class WorldTopics:
         if now >= self.news_rss_due:
             with self.store.connect() as db:
                 ticket = db.execute("""INSERT INTO polls(slot,source,region,started,due,month,reserved,outcome)
-                    VALUES(?,'google_news',?,?,?,?,0,'pending')""",
-                    (self.slot.start,region,now,now+1200,month_of(now))).lastrowid
+                    VALUES(?,'google_news',?,?,?,?,0,'pending') RETURNING id""",
+                    (self.slot.start,region,now,now+1200,month_of(now))).fetchone()[0]
             try:
                 self.news_rss_signals = sources.news_rss_signals(region, terms, self.get, now)
                 self.news_rss_outcome = 'ok'
@@ -896,7 +896,10 @@ class WorldTopics:
             from ravora.japanese_news_desk import Desk
             if self.japanese_news_desk is None:
                 from ravora.japanese_news_bank import Bank
-                bank = Bank(self.path.parent/'ja-news-bank.sqlite3') if isinstance(self.path, Path) else None
+                if getattr(self.studio,'luna_only',False) is True:
+                    bank = self.studio.news_bank(self.slot)
+                else:
+                    bank = Bank(self.path.parent/'ja-news-bank.sqlite3') if isinstance(self.path, Path) else None
                 self.japanese_news_desk = Desk(bank, self.slot.start, now)
                 if self.opts.x_archive:
                     # ja_x_archive is x-hourly/hours; Google trends are archived beside it.

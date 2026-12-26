@@ -8,10 +8,11 @@ import uuid
 
 from ravora.conversation import MemoryStore
 from ravora.developer_identity import viewer_key
+from ravora.public_privacy import contact_details
 from ravora.relationships import VIEWER_PLATFORMS
 
 
-from ravora import chat_selection, viewer_recognition
+from ravora import chat_selection, viewer_recognition, twitch_privacy
 from ravora.chat_selection import VIEWER_CHAT_SOURCES
 
 
@@ -83,6 +84,8 @@ class TwitchBatch:
     def __init__(self, inbox, db, posts):
         self.inbox, self.db = inbox, db
         self.posts = posts
+        self.preferences = (twitch_privacy.preferences_for(inbox.store, {c.viewer for _, c in posts})
+                            if inbox.scope == 'cloud' else {})
         self.seen = None
         self.moderation = None
         self.rejected = []
@@ -137,6 +140,14 @@ class CommentInbox:
     def _put(self,db,comment,*,warm_start=None,relationship_evidence=None,received_at=None,twitch_batch=None):
         now=self.clock();status='queued';reason=None
         received = now if received_at is None else received_at
+        if comment.source == 'twitch':
+            if viewer_recognition.name_command(comment.text)[0] == 'forget':
+                if self.viewer_names and -5 <= received - comment.published_at < self.ttl:
+                    viewer_recognition.forget_name(db, self.scope, comment.viewer)
+                return 'private'
+            if twitch_privacy.held(self.store, comment, received, self.ttl, live=self.scope == 'cloud',
+                                   preferences=twitch_batch.preferences if twitch_batch else None):
+                return 'private'
         candidate = None
         suppressed = None
         if twitch_batch:
@@ -349,7 +360,12 @@ class CommentInbox:
                           'viewer_updated','older_update','playout_deadline','group_answer'))
                 ORDER BY (receipt=?) DESC,rowid DESC LIMIT 6) ORDER BY seq""",
                 (self.session,*VIEWER_CHAT_SOURCES,selected)).fetchall()
-            return [(receipt,name or self._display_name(db,receipt,viewer,self.clock()),text) for receipt,name,text,viewer in rows]
+            result = []
+            for receipt, name, text, viewer in rows:
+                label = name or self._display_name(db,receipt,viewer,self.clock())
+                if not contact_details(label) and not twitch_privacy.private_message(text):
+                    result.append((receipt, label, text))
+            return result
 
     def claimed(self,receipt):
         with self.store.connect() as db:

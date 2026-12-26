@@ -6,7 +6,7 @@ import unittest
 from ravora.comments import Comment, CommentInbox
 from ravora.conversation import MemoryStore
 from ravora.viewer_recall import candidates, recent_reference
-from ravora.session_window import SessionWindow, validated
+from ravora.session_window import Exchange, SessionWindow, validated
 from ravora.settings import ProviderSettings
 
 
@@ -61,17 +61,25 @@ class WindowTest(unittest.TestCase):
         self.store.played(str(self.seq),scope='cloud',memory_enabled=False,relationship_enabled=False)
         self.assertFalse(self.window.entries)
 
+    def assert_private(self, text):
+        c = Comment('twitch','s1','private','delta','Guest',text,time.time())
+        self.assertEqual(self.inbox.put(c), 'private')
+        with self.store.connect() as db:
+            self.assertIsNone(db.execute('SELECT id FROM source_events WHERE id=?', (c.receipt,)).fetchone())
+        # Exercise the window's own guard even though intake already withheld the source.
+        key = ('cloud:'+c.viewer, c.stream_id)
+        self.window.remember(key, Exchange(c.receipt, 'private', time.time(), text, 'A reply.', 0))
+        self.assertFalse(self.window.previous(key,time.time()))
+
     def test_lru_and_private_turn(self):
         _,a = self.turn()
         self.turn(user='beta')
         self.turn(user='gamma')
         self.assertFalse(self.window.previous(a['key'],time.time()))
-        _,b = self.turn(user='delta',text='off the record, I collect mugs')
-        self.assertFalse(self.window.previous(b['key'],time.time()))
+        self.assert_private('off the record, I collect mugs')
 
     def test_japanese_optout_excluded(self):
-        _,b = self.turn(text='ここだけの話、星が好き。')
-        self.assertFalse(self.window.previous(b['key'],time.time()))
+        self.assert_private('ここだけの話、星が好き。')
 
     def test_external_revocation_and_edit(self):
         c,b = self.turn()

@@ -14,6 +14,7 @@ import sqlite3
 import time
 
 from ravora.article_reading import Article, Edition
+from ravora.news_policy import excluded
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS stories(
@@ -44,7 +45,10 @@ def request_key(purpose, prompt, data, schema, tokens, temperature):
 
 
 def article_json(article):
-    return json.dumps(asdict(article), ensure_ascii=False)
+    data = asdict(article)
+    if not data.get('speech_plan'):
+        data.pop('speech_plan', None)
+    return json.dumps(data, ensure_ascii=False)
 
 
 def frozen(value):
@@ -58,10 +62,15 @@ def article_from(text):
 
 
 class Bank:
-    def __init__(self, path):
+    def __init__(self, path, *, speech_store=None):
         self.path = Path(path)
+        self.speech_store = speech_store
 
     def connect(self, *, timeout=30):
+        from ravora.database import route
+        selected = route(self.path)
+        if selected is not None:
+            return selected.connect(timeout=timeout)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(self.path, timeout=timeout)
         try:
@@ -102,8 +111,10 @@ class Bank:
     def promote(self, slot, pickup, order, article):
         """Turn a banked short story into the slot's ``order``-th deep dive."""
         with self.connect() as db, db:
-            db.execute('UPDATE stories SET deep=?, article=?, prepared=? WHERE slot=? AND pickup=? AND status=?',
-                       (int(order), article_json(article), time.time(), int(slot), pickup, 'ready'))
+            changed = db.execute('UPDATE stories SET deep=?, article=?, prepared=? WHERE slot=? AND pickup=? AND status=?',
+                                 (int(order), article_json(article), time.time(), int(slot), pickup, 'ready'))
+            if article.speech_plan and changed.rowcount != 1:
+                raise ValueError('RAY_NEWS_NOT_PROMOTED')
 
     def decline(self, slot, pickup):
         """The story stays short news; it is not offered as a deep dive again."""
@@ -159,7 +170,9 @@ class Bank:
         result = []
         for pickup, category, text in rows:
             try:
-                result.append((pickup, category, article_from(text)))
+                article = article_from(text)
+                if not excluded(article):
+                    result.append((pickup, category, article))
             except (TypeError, ValueError, KeyError):
                 continue
         return result
@@ -173,7 +186,7 @@ class Bank:
                 article = article_from(text)
             except (TypeError, ValueError, KeyError):
                 continue
-            if article.expires > now:
+            if article.expires > now and not excluded(article):
                 result.append((pickup, article))
         return result
 

@@ -473,6 +473,7 @@ class LiveTests(unittest.TestCase):
         from ravora.live_media import TWITCH_INGEST
         from ravora.live_transport import rtmps_output
         from ravora.youtube_auth import publisher_lock
+        self.addCleanup(os.umask, os.umask(0o077))
 
         from ravora import youtube_live as launcher
         with tempfile.TemporaryDirectory() as directory:
@@ -500,6 +501,9 @@ class LiveTests(unittest.TestCase):
                   patch.dict(os.environ, env, clear=True), patch.object(launcher.signal, 'signal'),
                   patch.object(launcher, 'MemoryStore', wraps=MemoryStore) as store,
                   patch.object(launcher.ChannelAPI, 'connect') as youtube,
+                  patch('ravora.providers.GeminiStreamConnection._connected', side_effect=OSError('offline')),
+                  patch('ravora.twitch_ack.TwitchPeer._resolve'),
+                  patch('ravora.twitch_audience.TwitchAudience._run'),
                   patch('ravora.input_pipeline.YouTubeReader') as reader,
                   patch('ravora.twitch_chat.TwitchReader.run', autospec=True) as twitch_reader,
                   patch('ravora.twitch_voice.warm_twitch_voices', autospec=True) as warm_voices,

@@ -216,10 +216,11 @@ class ChunkEmotions:
 
 
 def attach(stack, pipeline, slot, config, *, transport=None):
+    from ravora.avatar_rigs import RIGS
     controller = pipeline.bridge.controller
     s = controller.s
     if (getattr(slot, 'arm', None) != 'ja-19' or not controller.store.scheduled_budget
-            or config.get('program_avatar', {}).get('renderer') not in ('ray-v2', 'ray-v3')
+            or config.get('program_avatar', {}).get('renderer') not in RIGS
             or s.mode != 'cloud' or not s.api_enabled or not s.jev_key or s.jev_model not in SCHEDULED_MODELS):
         return
     engine = ChunkEmotions(controller.store, s, slot.start, transport=transport)

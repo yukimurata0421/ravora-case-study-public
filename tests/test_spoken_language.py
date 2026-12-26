@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 
 from ravora.conversation import MemoryStore, SpeechController
 from ravora.providers import GeminiText, ProviderError
@@ -28,6 +29,72 @@ class Replies(HTTP):
 
 
 class SpokenLanguageTests(unittest.TestCase):
+    def failed_twitch_reply(self, *, fail_split=False, notice='voice_error', partial=False, cancel_retry=False):
+        from ravora.spoken_language import _recording_path
+        from test_twitch_playout import _wav_bytes
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch('ravora.spoken_language.ASSETS',root))
+        settings = replace(ProviderSettings(), mode='cloud', api_enabled=True, memory_enabled=False,
+                           language='ja-JP', character_enabled=True, monthly_reply_llm_usd=20)
+        first = '今のところ夕方の便はまだ空いているみたいだから、出かける時間を少しずらしてみるのもいいと思うよ。'
+        reply = first + '帰りの時間も確認しよう。'
+        http = Replies([envelope('ja',.99,reply)])
+        store = MemoryStore(root/'db')
+        voice = Speech()
+        voice.local = voice.streams_program_pcm = True
+        voice.voice = 'ja-fixture'
+        cancel = threading.Event()
+        def speak(text, path, **kwargs):
+            voice.calls.append(text)
+            if partial:
+                kwargs['on_pcm'](b'prefix')
+            if len(voice.calls) == 1 or fail_split and len(voice.calls) == 3:
+                raise ProviderError('LOCAL_TTS_HTTP_500')
+            if cancel_retry:
+                cancel.set()
+            Path(path).write_bytes(_wav_bytes(.2))
+            return dict(source='fixture',duration=.2)
+        voice.create = speak
+        _recording_path(notice,'ja',voice.voice,FIXED[notice]['ja']).write_bytes(_wav_bytes(.35))
+        controller = SpeechController(settings,store,root,providers=(GeminiText(settings,http),Reaction(),voice))
+        controller.language_voices = {'ja':voice,'en':Speech()}
+        controller.language_voices['en'].voice = 'en-fixture'
+        controller.program_pcm = lambda *args: None
+        events = []
+        try:
+            metrics = controller.run('出発は何時がいいかな？','twitch:guest','turn',events.append,cancel)
+        finally:
+            controller.memory_worker.close()
+        with store.connect() as db:
+            spoken, status = db.execute('SELECT reply,status FROM conversation_turns WHERE turn_id="turn"').fetchone()
+            jobs = db.execute("SELECT state FROM provider_calls WHERE provider='tts' ORDER BY prepared").fetchall()
+        return voice.calls,events,metrics,spoken,status,jobs
+
+    def test_twitch_500_withholds_both_parts_and_keeps_the_answer(self):
+        calls,events,metrics,spoken,status,jobs = self.failed_twitch_reply()
+        self.assertEqual(status,'completed',events[-1].get('code'))
+        self.assertEqual(calls[0],''.join(calls[1:3]))
+        self.assertIn('帰りの時間',spoken)
+        self.assertEqual(metrics['reply_voice_recovery'][0]['outcome'],'split')
+        audio = [e for e in events if e['kind']=='audio']
+        self.assertEqual((audio[0]['text'],audio[0]['duration']),(calls[0],.4))
+        self.assertEqual(jobs[:3],[('failed',),('accepted',),('accepted',)])
+
+    def test_twitch_500_second_part_fails_only_recorded_notice_is_published(self):
+        for notice in ('voice_error','clarify'):
+            calls,events,metrics,spoken,status,jobs = self.failed_twitch_reply(fail_split=True,notice=notice)
+            self.assertEqual(status,'completed',events[-1].get('code'))
+            self.assertEqual((len(calls),spoken),(3,FIXED[notice]['ja']))
+            self.assertEqual([e['text'] for e in events if e['kind'] in ('sentence','audio')],[spoken,spoken])
+            self.assertEqual(metrics['reply_voice_recovery'][0]['notice'],notice)
+            self.assertEqual(jobs,[('failed',),('accepted',),('failed',),('accepted',)])
+
+    def test_no_retry_after_pcm_or_publication_after_cancel(self):
+        for options,count in ((dict(partial=True),1),(dict(cancel_retry=True),2)):
+            calls,events,*_ = self.failed_twitch_reply(**options)
+            self.assertEqual(len(calls),count)
+            self.assertFalse(any(e['kind']=='audio' for e in events))
+
     def run_turn(self, comment, replies):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -257,3 +257,5 @@ test('Playback gives an expressive reply priority over a late listening reaction
   assert.equal(conversationExpression('concerned',true,'neutral'),'concerned');
   assert.equal(conversationExpression('joy',true,undefined),'joy');
 });
+
+import './listening_face.mjs';

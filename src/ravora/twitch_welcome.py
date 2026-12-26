@@ -12,8 +12,10 @@ from ravora.twitch_schedule_api import HELIX, PIN_SCOPES, channel_grant, headers
 
 LOG = logging.getLogger(__name__)
 WELCOME = (
-    "I’m Ray, an AI VTuber. Say hi in English or Japanese! I reply out loud. / "
-    "AI VTuberのRayです。「こんにちは」だけでも大歓迎！ 日本語でも英語でも、声でお返事します。"
+    "AI VTuberのRayです。コメントは画面・音声に出ることがあり、外部AIで処理し履歴に保存します。個人情報は書かないでね。"
+    "保存と応答の停止は !ray-off、再開は !ray-on、過去分の削除申請は !ray-delete を単独で送ってね。申請で今後の保存も停止します。 / "
+    "I’m Ray, an AI VTuber. Chat may appear on air, go to external AI and be archived. "
+    "Send !ray-off to opt out, !ray-on to resume or !ray-delete to opt out and request deletion. Use each command alone."
 )
 
 

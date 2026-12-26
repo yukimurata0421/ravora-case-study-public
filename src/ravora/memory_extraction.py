@@ -41,6 +41,32 @@ class Extraction:
     reason: str='NO_SUPPORTED_PREFERENCE'
 
 
+JA_LOCAL_POLICY='japanese-preferences-v1'
+_JA_TOPICS={
+    'コーヒー':'coffee', '珈琲':'coffee', 'お茶':'tea', '緑茶':'green tea', 'ホットチョコレート':'hot chocolate',
+    'ジャズ':'jazz', 'クラシック音楽':'classical music', 'ピアノ':'piano', 'ギター':'guitar',
+    '読書':'reading', '料理':'cooking', 'お菓子作り':'baking', 'ガーデニング':'gardening',
+    'ハイキング':'hiking', '散歩':'walking', '写真撮影':'photography', 'お絵描き':'drawing',
+    '絵を描くこと':'drawing', '絵画':'painting', 'チェス':'chess',
+}
+_JA_LIKE=re.compile(r'(?:私|わたし|僕|ぼく|俺)は('+'|'.join(map(re.escape,_JA_TOPICS))+
+                    r')が(好き|大好き|嫌い)(?:です|だよ|だ|なの)?[。！!]?')
+
+
+class JapanesePreferenceExtractor:
+    """移行試験用。本人の一文での明示だけ。既存の固定語彙以外は残さない。"""
+    policy=JA_LOCAL_POLICY
+
+    def extract(self, text):
+        if not isinstance(text, str) or not 0 < len(text) <= 1000:
+            raise ValueError('INVALID_EXTRACTION_INPUT')
+        match=_JA_LIKE.fullmatch(text.strip())
+        if not match:
+            return Extraction()
+        polarity='like' if match[2] in ('好き','大好き') else 'dislike'
+        return Extraction((Preference(_JA_TOPICS[match[1]],polarity),),'SUPPORTED_PREFERENCE')
+
+
 class LocalPreferenceExtractor:
     policy=POLICY
 
@@ -74,6 +100,26 @@ class LocalPreferenceExtractor:
                         for topic in found:choices[topic]=polarity
         if not choices:return Extraction()
         return Extraction(tuple(Preference(topic,polarity) for topic,polarity in list(choices.items())[:4]),'SUPPORTED_PREFERENCE')
+
+
+class BroadcastPreferenceExtractor:
+    """日英の番組用。本人が一文で表明した固定語彙の好みだけを端末内に残す。"""
+    policy = 'broadcast-preferences-v1'
+
+    def extract(self, text):
+        japanese = JapanesePreferenceExtractor().extract(text)
+        if japanese.preferences:
+            return japanese
+        english = text.strip().replace('’', "'")
+        if not re.fullmatch(r"[A-Za-z][A-Za-z ,'_-]*[.!]?", english):
+            return Extraction()
+        if re.search(r'\bbut\b', english, re.I):
+            return Extraction()
+        return LocalPreferenceExtractor().extract(english)
+
+
+LOCAL_EXTRACTORS = {cls.policy: cls for cls in
+                    (LocalPreferenceExtractor, JapanesePreferenceExtractor, BroadcastPreferenceExtractor)}
 
 
 # Common conversational words provide no evidence for retrieving a different topic.

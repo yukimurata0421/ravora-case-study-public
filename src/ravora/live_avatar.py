@@ -20,13 +20,15 @@ from PIL import Image
 import numpy as np
 import websocket
 
+from ravora.avatar_rigs import RIGS, ROOM_RIGS
 from ravora.live_media import FPS, RATE, SAMPLES, Stage
 from ravora.settings import SettingsError
 
-RIGS = ('ray-v2', 'ray-v3')
-
 
 def _rig(renderer):
+    if renderer == 'ray-v4':
+        from ravora import ray_v4
+        return ray_v4
     if renderer == 'ray-v3':
         from ravora import ray_v3
         return ray_v3
@@ -38,7 +40,8 @@ def bind_program_avatar(server, root, config):
     """Load only the selected model's pinned public assets at startup."""
     section = config.get('program_avatar', {})
     if section.get('renderer') in RIGS:
-        return _rig(section['renderer']).bind(server,root,section)
+        model_root = Path(__file__).resolve().parent if section['renderer'] == 'ray-v4' else root
+        return _rig(section['renderer']).bind(server,model_root,section)
     if not section or section.get('renderer') == 'pngtuber':
         from ravora.pngtuber import pngtuber_binding
         server.avatar_assets, server.avatar_manifest = pngtuber_binding(root, config)
@@ -91,6 +94,27 @@ def _with_room(image, room):
         else:
             image.info['ray_room'] = room
     return image
+
+
+def _complete_desk(image):
+    """V4 の固定画角で、顔や衣装の大きな描画抜けを合成前に検出する。"""
+    if (image.width, image.height) != (1920, 1080):
+        return False
+    if isinstance(image, av.VideoFrame):
+        # NV12 の輝度面だけを間引く。色変換や全画面コピーを送出経路に足さない。
+        plane = image.planes[0]
+        y = np.ndarray((image.height, image.width), dtype=np.uint8,
+                       buffer=plane, strides=(plane.line_size, 1))[::8, ::8]
+    else:
+        y = np.asarray(image.resize((240, 135), Image.Resampling.NEAREST).convert('L'))
+
+    # まばたき、口形、カメラの寄りで変わる単一点には依存しない。
+    # 確認した欠けでは、顔または首から肩にかけて後ろ髪が露出した。
+    return (np.mean(y[37:67, 52:109] > 175) > .15        # 顔
+            and np.mean(y[75:96, 65:94] > 128) > .35    # 首と衣装
+            and np.mean(y[18:45, 53:104] < 92) > .30    # 髪
+            and np.mean(y[88:104, 37:52] > 158) > .22   # 画面左の肩
+            and np.mean(y[96:113, 114:121] > 82) > .20)  # 画面右の袖
 
 
 class BustPose:
@@ -148,6 +172,7 @@ class ProgramAvatar:
         self.closed = False
         self.pending = self.finished = self.worker = self.failure = None
         self.rendered = 0
+        self.incomplete = 0
         self.pose = None
         self.pose_decoder = None
         self.video_poses = True
@@ -198,6 +223,8 @@ class ProgramAvatar:
             else:
                 raise SettingsError('PROGRAM_AVATAR_NOT_READY')
             self.finished = self.draw(0, Stage(), None, None)
+            if self.renderer == 'ray-v4' and not _complete_desk(self.finished):
+                raise SettingsError('PROGRAM_AVATAR_INCOMPLETE')
             self.worker = threading.Thread(target=self._run, name='ray-avatar', daemon=True)
             self.worker.start()
         except BaseException:
@@ -259,6 +286,12 @@ class ProgramAvatar:
                 image = self.draw(*request, pipelined=True)
                 if image is None:
                     continue
+                if self.renderer == 'ray-v4' and not _complete_desk(image):
+                    # 復号は進める。Scene は直前の正常な絵に新しい字幕を合成する。
+                    self.incomplete += 1
+                    if self.incomplete == 1 or self.incomplete % 30 == 0:
+                        print(f'RAY_V4_INCOMPLETE frame={request[0]} total={self.incomplete}', flush=True)
+                    continue
                 with self.condition:
                     self.finished = image
                     self.rendered += 1
@@ -272,11 +305,11 @@ class ProgramAvatar:
             args = json.dumps([frame,FPS,*values,pipelined and self.video_poses],allow_nan=False)
             data = self.evaluate('window.programAvatar.then(a=>a.draw(...'+args+'))')
             room = None
-            if self.renderer == 'ray-v3' and isinstance(data, dict):
+            if self.renderer in ROOM_RIGS and isinstance(data, dict):
                 room = data.get('room')
                 data = data.get('jpeg', data)
-            if self.renderer == 'ray-v3' and pipelined and self.video_poses:
-                # V3 の初回は圧縮を開始し、次の呼び出しでその絵が届く。
+            if self.renderer in ROOM_RIGS and pipelined and self.video_poses:
+                # 部屋全体を描く場合、初回は圧縮を開始し、次の呼び出しでその絵が届く。
                 # 番組側の受け渡しと合わせ、確保済みの音声内だけ2枚先を読む。
                 if data is None:
                     self.pose_lead = 2

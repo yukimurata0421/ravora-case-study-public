@@ -30,6 +30,8 @@ class EarlyReactions:
         self.semantic_ready_at=None
         self.connection=None;self.warm_task=None
         self.japanese_voice = False
+        self.short_face = False
+        self.face_prefix = None
         self.delivery = {}
         self.wake=asyncio.Event();self.task=asyncio.create_task(self.run())
 
@@ -48,10 +50,24 @@ class EarlyReactions:
             candidates=self.candidates if self._phase.get()=='final' else []
             if candidates:
                 candidates=self.store.revalidate_episode_candidates(self.semantic_viewer,text,self.s,candidates)
-            options = {'host_delivery': self._phase.get()} if self.japanese_voice else {}
+            # 表情の先行と会話の参照は、話者の6分類を省いた場合も継続する。
+            options = ({'host_delivery': self._phase.get()}
+                       if self.japanese_voice and self.s.voice_classify_delivery
+                       and not self._face_only(self._phase.get(), text) else {})
             value=adapter.classify(text,dialogue=self.dialogue,candidates=candidates,previous_message=self.previous_message,**options)
             return value,adapter.usage
         return await asyncio.to_thread(call)
+
+    def _face_only(self, phase, text):
+        if not (self.short_face and phase == 'partial'):
+            return False
+        from ravora.host_delivery import compact
+        return len(compact(text)) < 18
+
+    def _stable(self, message):
+        from ravora.host_delivery import stable_interim
+        return stable_interim(message, stability=self.s.early_reaction_stability,
+                              minimum=8 if self.short_face else 18)
 
     def offer(self,value):
         if not self.active or self.sealed or not self.s.early_reaction_enabled or not self.current():return
@@ -82,15 +98,14 @@ class EarlyReactions:
         if (not self.japanese_voice or not self.active or self.partial_started or self.sealed
                 or not self.latest or self.latest['phase'] != 'partial' or not self.current()):
             return
-        from ravora.host_delivery import stable_interim
-        if stable_interim(self.latest, stability=self.s.early_reaction_stability):
+        if self._stable(self.latest):
             return
         text = message.get('text', '')
         chars = message.get('final_chars', 0)
         if not 0 < chars < len(text) or clean(text,1000) != self.latest['text']:
             return
         prefix = clean(text[:chars],1000)
-        if stable_interim(dict(text=prefix, segment_final=True)) and self.latest['key'].startswith(normalized(prefix)):
+        if self._stable(dict(text=prefix, segment_final=True)) and self.latest['key'].startswith(normalized(prefix)):
             self.latest['pause_prefix'] = prefix
             self.wake.set()
 
@@ -158,7 +173,9 @@ class EarlyReactions:
                     and before in value.get('continuity_reactions', ())):
                 value = {**value, 'reaction':before, 'jev_recommendation':value['reaction'],
                          'reaction_selection':'kept_supported_expression'}
-            payload = json.dumps(value)
+            # 8〜17文字で進めるのは表示のみ。枠・失効・順序は通常の途中判定と共通。
+            visual_only = self._face_only(snapshot['phase'], snapshot['text'])
+            payload = None if visual_only else json.dumps(value)
             changed=db.execute('''UPDATE developer_inputs SET reaction_applied_sequence=?,reaction_result=?
                 WHERE id=? AND reaction_applied_sequence<? AND input_state IN ('dispatched','simulated','accepted')
                   AND EXISTS(SELECT 1 FROM reaction_stage_claims WHERE input_id=developer_inputs.id AND stage=? AND call_id=?)
@@ -168,8 +185,12 @@ class EarlyReactions:
                     AND t.status IN ('running','completed') AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?))''',
                 (rank,payload,self.key,rank,snapshot['phase'],key,now))
             if not changed.rowcount:return None
-            if self.turn is not None:self._turn_reaction(db,self.turn,payload)
-        self.value=value
+            if self.turn is not None and not visual_only:self._turn_reaction(db,self.turn,payload)
+        self.face_prefix = snapshot['key'] if rank == 1 else None
+        if not visual_only:
+            self.value=value
+        else:
+            value = {**value, 'visual_only': True}
         transition='continue' if before==value['reaction'] else 'return_neutral' if value['reaction']=='neutral' else 'switch'
         return value, {'reaction_sequence':rank,'previous_reaction':before,'transition':transition}
 
@@ -192,8 +213,7 @@ class EarlyReactions:
                 if self.japanese_voice:
                     if prefix := snapshot.get('pause_prefix'):
                         snapshot.update(text=prefix, key=normalized(prefix), segment_final=True)
-                    from ravora.host_delivery import stable_interim
-                    if not stable_interim(snapshot, stability=self.s.early_reaction_stability):
+                    if not self._stable(snapshot):
                         continue
                 if len(snapshot['key'])<4:continue
                 stability=snapshot['stability']
@@ -236,7 +256,8 @@ class EarlyReactions:
                     self.finish(key,'superseded_or_closed',value=value,usage=usage)
                     return
                 value,update=accepted
-                if self.japanese_voice and delivery is not None:
+                if (self.japanese_voice and self.s.voice_classify_delivery and delivery is not None
+                        and not value.get('visual_only')):
                     self.delivery[snapshot['phase']] = delivery
                 if snapshot['phase']=='final' and semantic is not None:
                     self.semantic=semantic

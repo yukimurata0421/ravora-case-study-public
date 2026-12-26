@@ -11,7 +11,8 @@ from urllib.parse import unquote,urlsplit
 ROOT=Path(__file__).resolve().parents[1]
 CONTROL={'publication/source-map.json','publication/validation.json'}
 ROOM_FONTS = {
-    f'src/ravora/web/live/ray-v3/assets/fonts/{font}.ttf'
+    f'src/ravora/web/live/{room}/assets/fonts/{font}.ttf'
+    for room in ('ray-v3', 'ray-v4')
     for font in ('KleeOne-SemiBold', 'ShipporiMincho-Bold', 'YuseiMagic-Regular', 'ZenMaruGothic-Bold')
 }
 PUBLIC_MOVIES = {

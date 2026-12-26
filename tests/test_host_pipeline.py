@@ -697,10 +697,10 @@ def ordered_reaction(edge, *, late=False):
         reacted.set()
         return {'reaction': 'neutral'}, {}
 
-    async def prepare_after_cue(draft, text, estimate):
+    async def prepare_after_cue(draft, text, estimate, **options):
         if not late:
             await asyncio.wait_for(reacted.wait(), 3)
-        return await prepare(draft, text, estimate)
+        return await prepare(draft, text, estimate, **options)
 
     with (patch('ravora.early_reaction.EarlyReactions._classify', classify),
           patch.object(FastDraft, 'prepare', prepare_after_cue)):

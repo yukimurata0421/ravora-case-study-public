@@ -4,7 +4,8 @@ import time
 import queue
 
 from ravora import viewer_subject
-from ravora.memory_extraction import LocalPreferenceExtractor,POLICY
+from ravora.memory_extraction import (LocalPreferenceExtractor, POLICY, JapanesePreferenceExtractor,
+                                      BroadcastPreferenceExtractor, LOCAL_EXTRACTORS)
 from ravora.gemini_memory import GeminiMemoryExtractor,GeminiExtraction,GEMINI_POLICY,source_block_reason
 from ravora.providers import ProviderError
 from ravora.semantic_memory import EPISODE_POLICY
@@ -15,6 +16,9 @@ from ravora.ray_character import owner_hash
 class MemoryWorker:
     def __init__(self,store,settings,*,extractor=None):
         self.store=store;self.s=settings
+        if getattr(store,'luna_only',False) is True:
+            extractor=(BroadcastPreferenceExtractor() if getattr(store,'luna_public_interactions',False) is True
+                       else JapanesePreferenceExtractor())
         name=settings.memory_extractor
         if name=='auto':
             remote=settings.mode=='cloud' and (settings.comment_source!='developer' or settings.memory_api_enabled)
@@ -24,7 +28,8 @@ class MemoryWorker:
         if self.policy==GEMINI_POLICY and settings.semantic_memory_mode!='off':self.policy=EPISODE_POLICY
         self.remote=self.policy in (GEMINI_POLICY,EPISODE_POLICY)
         self.model=(settings.memory_model or settings.gemini_model) if self.remote else None
-        self.policies=(POLICY,GEMINI_POLICY,EPISODE_POLICY) if self.remote else (POLICY,)
+        self.local_policy=self.policy if self.policy in LOCAL_EXTRACTORS else POLICY
+        self.policies=(POLICY,GEMINI_POLICY,EPISODE_POLICY) if self.remote else (self.local_policy,)
         self.stop=threading.Event();self.lock=threading.Lock();self.thread=None;self.signalled=False
         self.last_error=None;self.active_viewer=None
         self.character=CharacterMemory(store,settings.mode) if settings.character_enabled else None
@@ -101,7 +106,7 @@ class MemoryWorker:
                 if self.stop.is_set():return
                 with self.lock:self.signalled=False
                 character_work=self._character_step()
-                job=self.store.claim_memory_job(self.s.mode) if self.s.memory_enabled else None
+                job=self.store.claim_memory_job(self.s.mode,policy=self.local_policy) if self.s.memory_enabled else None
                 if not job and self.remote and self.s.memory_enabled:
                     job=self.store.claim_memory_job(self.s.mode,policy=GEMINI_POLICY,
                         lease_seconds=max(15,self.s.memory_api_timeout+10))

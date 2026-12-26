@@ -53,7 +53,9 @@ class TwitchRecallTests(unittest.TestCase):
         controller = SpeechController(settings,self.store,self.root,
             providers=(generator,JevReaction(settings,Transport()),Speech()))
         self.addCleanup(controller.memory_worker.close)
-        result = controller.run(text,event.viewer,'now',lambda event: None,threading.Event())
+        events = []
+        result = controller.run(text,event.viewer,'now',events.append,threading.Event())
+        self.audio = [e for e in events if e['kind'] == 'audio']
         self.assertGreater(result['chunks'],0)
         return result['twitch_recall'],generator.memories
 
@@ -89,6 +91,8 @@ class TwitchRecallTests(unittest.TestCase):
         metrics, notes = self.turn('Do you remember my job interview?')
         self.assertEqual([m['memory_id'] for m in notes],[self.interview])
         self.assertEqual(metrics['outcome'],'selected')
+        self.assertTrue(self.audio[0]['viewer_recalled'])
+        self.assertNotIn(self.interview, json.dumps(self.audio))
         self.assertEqual(len(self.payloads),1)
         self.assertNotIn('Berlin',self.payloads[0]['state'])
 
@@ -96,6 +100,7 @@ class TwitchRecallTests(unittest.TestCase):
         metrics, notes = self.turn('Do you remember my job interview?',
                                    before_answer=lambda:self.store.delete_memory(self.interview))
         self.assertEqual((metrics['outcome'],notes),('no_longer_eligible',[]))
+        self.assertNotIn('viewer_recalled', self.audio[0])
 
     def test_late_judgment_does_not_change_prompt(self):
         metrics, notes = self.turn('Do you remember my job interview?',wait=10,before_answer=lambda:time.sleep(.1))

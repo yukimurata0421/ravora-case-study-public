@@ -241,6 +241,12 @@ class ReviewWorker:
         self.thread.join(timeout=7)
 
     def claim(self):
+        # 専用構成では従来の審査接続は引き受けない。
+        if getattr(self.store, 'luna_only', False) is True:
+            return None
+        return self._claim()
+
+    def _claim(self, *, reserve_on_dispatch=False):
         now = self.clock()
         with self.store.connect() as db:
             # Normal broadcasts incur an indexed read only. Recheck under the writer lock.
@@ -276,14 +282,15 @@ class ReviewWorker:
                 if snapshot:
                     evidence, digest = snapshot
                 state = 'claimed' if evidence else 'expired'
-                if evidence:
+                if evidence and not reserve_on_dispatch:
                     try:
                         month, reservation = twitch_review_reservation(db, self.model, now)
                     except ProviderError as exc:
                         state, code, evidence = 'quota', str(exc), None
             db.execute("""UPDATE twitch_moderation_incidents SET state=?,request_state=?,code=?,claimed_at=?,
                 finished=?,model=?,budget_month=?,reserved_microusd=?,evidence_digest=? WHERE id=?""",
-                       (state, 'dispatched' if evidence else None, code, now if evidence else None,
+                       (state, ('prepared' if reserve_on_dispatch else 'dispatched') if evidence else None,
+                        code, now if evidence else None,
                         None if evidence else now, self.model if evidence else None, month, reservation,
                         digest if evidence else None, key))
             return (key, evidence) if evidence else None

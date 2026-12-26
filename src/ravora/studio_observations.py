@@ -36,10 +36,10 @@ class StudioObservations:
         self.writer = threading.Thread(target=self._write, name='ray-studio-timing', daemon=True)
         self.writer.start()
 
-    def _enqueue(self, sql, args):
+    def _enqueue(self, sql, args, *, finished_turn=None):
         # Never stall the encoder or TTS receive callback behind a SQLite writer.
         try:
-            self.events.put_nowait((sql, args))
+            self.events.put_nowait((sql, args, finished_turn))
         except queue.Full:
             self.dropped += 1
 
@@ -50,7 +50,10 @@ class StudioObservations:
                 try:
                     with self.store.connect() as db:
                         db.execute(f'PRAGMA busy_timeout={timeout}')
-                        db.execute(*event)
+                        db.execute(*event[:2])
+                        if event[2] is not None:
+                            from ravora import ray_spoken_history
+                            ray_spoken_history.record(db, ray_spoken_history.broadcast, event[2], self.session)
                     break
                 except sqlite3.Error as exc:
                     code = getattr(exc, 'sqlite_errorcode', 0) or 0
@@ -170,7 +173,7 @@ class StudioObservations:
 
     def end_signal(self, turn, sample, stamp):
         self._enqueue('UPDATE studio_inputs SET end_sample=?, last_written=? WHERE turn_id=? AND session=?',
-                      (sample, stamp, turn, self.session))
+                      (sample, stamp, turn, self.session), finished_turn=turn)
 
     def close(self, frames, chat_status):
         stopped = time.time()

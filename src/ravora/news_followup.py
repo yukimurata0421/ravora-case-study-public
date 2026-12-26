@@ -853,7 +853,10 @@ def review_english_story(article,checks,ask,earlier,credit,context,source_ids,sc
                          sentences=[dict(id=i,text=t) for i,t in enumerate(candidates[r['index']]['sentences'])
                                     if i not in r['cuts']]) for r in reviews]
         issue = shape(paragraph={'type':'integer'},sentence={'type':'integer'},missing_evidence=S)
-        findings = ask('feature_story_source_veto',
+        # The revised script needs its own evidence check. Keep both passes
+        # identifiable even when the same article is written in one turn.
+        veto_stage = 'feature_story_revision_source_veto' if marked is not None else 'feature_story_source_veto'
+        findings = ask(veto_stage,
             "Check the proposed final broadcast against the evidence. Return ONLY concrete unsupported "
             "claims by paragraph and original sentence id. The missing_evidence field names the observation "
             "that would actually be needed. No substitute text. The other editor can miss implied chronology, "

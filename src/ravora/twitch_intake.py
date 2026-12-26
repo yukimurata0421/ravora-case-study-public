@@ -7,7 +7,7 @@ import logging
 import sqlite3
 import threading
 
-from ravora.twitch_language_hint import remember_language
+from ravora.twitch_language_hint import remember_language, reply_language
 from ravora.comments import Comment, TwitchBatch, clean, provider_name, timestamp
 from ravora.twitch_moderation import suppress
 
@@ -71,7 +71,7 @@ class TwitchIntake:
                 return
             self.pending.append((received, event))
             self.changed.notify_all()
-        if isinstance(event, Comment):
+        if isinstance(event, Comment) and self.reader.inbox.scope != 'cloud':
             remember_language(event.text)
 
     def close(self):
@@ -105,16 +105,18 @@ class TwitchIntake:
                 if db is None:
                     db = stack.enter_context(self.reader.inbox.store.connect())
                 try:
-                    removed = self._persist(db, batch)
+                    removed, hints = self._persist(db, batch)
                 except sqlite3.OperationalError as exc:
                     # Retry only after the SQLite transaction context has rolled back.
                     if db.in_transaction or (getattr(exc, 'sqlite_errorcode', 0) & 255) not in (
                             sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
                         raise
-                    removed = self._persist(db, batch)
+                    removed, hints = self._persist(db, batch)
                 committed = True
                 if removed and self.reader.on_removed:
                     self.reader.on_removed()
+                for text in hints:
+                    remember_language(text)
             except Exception:
                 with self.changed:
                     self.failed = True
@@ -129,6 +131,7 @@ class TwitchIntake:
         inbox = reader.inbox
         counts = Counter()
         removed = {}
+        hints = []
         audit_changes = 0
         with reader.event_lock:
             with db:
@@ -149,6 +152,8 @@ class TwitchIntake:
                     for received, event in events:
                         status = self.insert(db, event, received_at=received, **options)
                         counts[status] += 1
+                        if status == 'queued' and inbox.scope == 'cloud':
+                            hints.append(event.text)
                     if context:
                         context.flush()
                         audit_changes += context.audit_changes
@@ -168,7 +173,7 @@ class TwitchIntake:
                 inbox.removal_revision += 1
             if counts['queued']:
                 self.committed.set()
-        return bool(removed)
+        return bool(removed), hints
 
     def wake_idle(self, program):
         # Read only on the encoder thread, before the existing admission/priority checks.

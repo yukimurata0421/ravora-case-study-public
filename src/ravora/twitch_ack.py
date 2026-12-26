@@ -92,12 +92,15 @@ class AckProgress:
         self.connection = connection
         self.last_sample = self.last_acked = self.pending_since = None
         self.samples = 0
+        self.tcp = None
 
     def sample(self, now):
         if self.last_sample is not None and now-self.last_sample < 1:
             return None
-        gap = self.last_sample is None or now-self.last_sample > 2.5
+        elapsed = None if self.last_sample is None else now-self.last_sample
+        gap = elapsed is None or elapsed > 2.5
         self.last_sample = now
+        self.tcp = None
         try:
             info = self.connection.getsockopt(socket.IPPROTO_TCP,socket.TCP_INFO,192)
             # linux/tcp.h: tcpi_bytes_acked, tcpi_unacked and tcpi_notsent_bytes.
@@ -107,6 +110,17 @@ class AckProgress:
             self.last_acked = self.pending_since = None
             self.samples = 0
             return 'unknown'
+        # Same Linux TCP_INFO read as the ACK watchdog. Never issue another socket
+        # operation for the history. Older kernels may return a shorter structure.
+        if len(info) >= 148:
+            rate = None
+            if not gap and self.last_acked is not None and acked >= self.last_acked:
+                rate = round((acked - self.last_acked) * 8 / elapsed)
+            self.tcp = dict(bytes_acked=acked, acked_bps=rate,
+                            rtt_us=struct.unpack_from('=I', info, 68)[0],
+                            total_retrans=struct.unpack_from('=I', info, 100)[0],
+                            notsent_bytes=struct.unpack_from('=I', info, 144)[0],
+                            unacked=struct.unpack_from('=I', info, 24)[0])
         advanced = self.last_acked is not None and acked > self.last_acked
         if gap or not pending or self.last_acked != acked:
             self.pending_since = None

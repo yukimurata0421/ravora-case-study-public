@@ -103,6 +103,12 @@ class InputPipeline:
             return self.audience_present is None or bool(self.audience_present())
         return bool(self.audience_size())
 
+    @staticmethod
+    def program_greeting(beat):
+        # Prepared, fixed programme announcements only. Never exempt a news item.
+        return (getattr(beat, 'bookend', '') in ('opening', 'closing')
+                and bool(beat.clips) and not beat.article_url and not beat.offer)
+
     def _take_followup(self, character):
         if self.audience_size is None:
             if self.audience_present is not None:
@@ -120,7 +126,7 @@ class InputPipeline:
             )
         return None
 
-    def next(self, *, allow_host_input=False, allow_initiative=True, prefer_host=False, only_receipt=None):
+    def next(self, *, allow_host_input=False, allow_initiative=True, prefer_host=False, only_receipt=None, bookend=None):
         with self.lock:
             if self.paused_reason:return {'available':False,'finished':True,'held':True,'code':self.paused_reason}
             if not allow_host_input and self.reader and self.reader.status=='failed':return {'available':False,'finished':True,'error':self.reader.code}
@@ -134,11 +140,11 @@ class InputPipeline:
             live = self.s.comment_source in VIEWER_CHAT_SOURCES or (allow_host_input and self.s.comment_source=='developer')
             if (live and allow_initiative and character and self.s.character_initiative_enabled
                     and not self.retiring_initiative):
-                series_beat = (self.series.peek() if self.series and (self.audience_size or self.upcoming_desk) and self.audience_allows_initiative()
+                series_beat = bookend if self.program_greeting(bookend) else (self.series.peek() if self.series and (self.audience_size or self.upcoming_desk) and self.audience_allows_initiative()
                                and character.max_initiatives == -1 else None)
                 if desk := self.upcoming_desk:
                     # 事前に用意した挨拶と記事だけを受け取る。原稿待ちを雑談で埋めない。
-                    if not getattr(series_beat, 'article_url', ''):
+                    if not bookend and not getattr(series_beat, 'article_url', ''):
                         if desk.news_waiting is None:
                             desk.news_waiting = desk.now
                         return {'available':False, 'finished':False}
@@ -170,7 +176,7 @@ class InputPipeline:
                                          thread.message,self.inbox.clock())
                     comment = self.inbox.claim_idle_initiative(initiative)
                     if comment:
-                        if series_beat and not self.desk_show:
+                        if series_beat and not bookend and not self.desk_show:
                             self.series.claim(series_beat)
                         if offer:
                             self.world_topics.taken.add(offer.revision)
@@ -199,7 +205,7 @@ class InputPipeline:
                         self.series.interrupt()
                     self.followup_claim = None
                     raise ValueError('COMMENT_NO_LONGER_AVAILABLE')
-                if not self.audience_allows_initiative():
+                if not self.program_greeting(self.followup_claim[1]) and not self.audience_allows_initiative():
                     self.inbox.finish(receipt, 'cancelled', 'audience_unavailable')
                     if self.series:
                         self.series.interrupt()

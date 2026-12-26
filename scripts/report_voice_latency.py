@@ -14,8 +14,8 @@ from ravora.voice_evaluation import percentile
 def report(path, limit, mode='cloud'):
     stages = ('first_text_ms', 'public_output_ready_ms', 'first_pcm_ms', 'first_audio_ready_ms')
     result = {}
-    with closing(sqlite3.connect(path.resolve().as_uri()+'?mode=ro', uri=True)) as db:
-        db.execute('BEGIN')
+    from ravora.database import reader
+    with reader(path) as db:
         for route, platform in [('studio', 'live-host'), ('developer', 'developer' if mode=='cloud' else 'developer-mock')]:
             # The developer console also accepts typed turns. Include microphone input only.
             rows = db.execute("""SELECT t.metrics,

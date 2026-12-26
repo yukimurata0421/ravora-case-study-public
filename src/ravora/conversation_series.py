@@ -18,7 +18,9 @@ import uuid
 import wave
 
 
+from ravora.gemini_budget import LIMITS as GEMINI_LIMITS
 from ravora.article_reading import EditionHeld, feature_sentences
+from ravora import news_policy
 from ravora.providers import GeminiText, ProviderError
 from ravora.ray_character import CharacterOpening, INTEREST_DESCRIPTIONS, OPENING_IDEAS, PROJECTS, SETTING, PublicOutput
 from ravora.ray_memory import character_source_allowed
@@ -110,6 +112,7 @@ class SeriesOpening(CharacterOpening):
 
     reading_key: str = ''
     omitted_sentences: int = 0
+    bookend: str = ''
 
     @property
     def spoken_lines(self):
@@ -375,7 +378,20 @@ insight tied to the supplied check. Reject fabricated everyday habits for all be
 only when checking novelty; they are not evidence for factual claims."""
 
 
-def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature, *, prewrite_slot=None, prewrite_request=None, compact=False, jpeg_images=(), news_prep_slot=None):
+def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema, tokens, temperature, *,
+                     prewrite_slot=None, prewrite_request=None, compact=False, jpeg_images=(),
+                     news_prep_slot=None, news_stage=None):
+    # 枠に紐付いた原稿生成だけ。失敗後の別モデルへの二重送信をしない。
+    from ravora.luna_news import NewsModel
+    if isinstance(model, NewsModel):
+        if jpeg_images or prewrite_slot is not None or prewrite_request is not None:
+            raise ProviderError('INVALID_LUNA_NEWS_SOURCE')
+        return model.inquire(store, settings, turn, purpose, prompt, data, schema, tokens,
+                             news_prep_slot=news_prep_slot, news_stage=news_stage)
+    if getattr(store, 'luna_only', False) is True:
+        raise ProviderError('LUNA_NO_EXTERNAL_FALLBACK')
+    if purpose == 'feature_story_revision_source_veto':
+        purpose = 'feature_story_source_veto'  # 従来の台帳では同じ区分で集計する。
     summary = {'purpose': purpose}
     if news_prep_slot is not None:
         summary['ja_news_prep_slot'] = int(news_prep_slot)
@@ -400,8 +416,12 @@ def budgeted_inquiry(store, settings, model, turn, purpose, prompt, data, schema
             store.settle_reply(key,usage)
         store.call_state(key,'accepted')
         return value
-    except Exception:
-        store.call_state(key,'outcome_unknown' if sent else 'cancelled_before_send')
+    except Exception as exc:
+        state = 'outcome_unknown' if sent else 'cancelled_before_send'
+        if not sent and isinstance(exc, ProviderError) and str(exc) in GEMINI_LIMITS:
+            store.call_state(key, state, code=str(exc))
+        else:
+            store.call_state(key, state)
         raise
 
 class ConversationSeries:
@@ -435,8 +455,15 @@ class ConversationSeries:
             self.reading_voices.put(self.lookahead_voice)
             self.lookahead_pool = ThreadPoolExecutor(2, thread_name_prefix='ray-reading-ahead')
         self.lang = self.settings.language[:2]
-        self.model = model or GeminiText(self.settings)
         self.store = pipeline.inbox.store
+        if getattr(self.store, 'luna_only', False) is True:
+            from ravora.luna_news import NewsModel
+            self.model = model if model is not None else getattr(pipeline, 'luna_news', None)
+            if (not isinstance(self.model, NewsModel) or self.model.store is not self.store
+                    or self.lang != self.model.language or self.model.session != pipeline.inbox.session):
+                raise ValueError('LUNA_PROGRAM_BINDING')
+        else:
+            self.model = model or GeminiText(self.settings)
         self.clock = clock
         self.depth_limit = depth_limit
         self.awaiting_first_article = article_first
@@ -448,6 +475,7 @@ class ConversationSeries:
         self.ended_parent = None
         self.rejected_outline = ('',0)
         self.round_budget_retry_at = 0
+        self.round_budget_reason = 'LOCAL_MONTHLY_REPLY_LLM_LIMIT'
         self.reading = None
         self.read_index = 0
         self.finished_articles = set()
@@ -464,6 +492,8 @@ class ConversationSeries:
         self.prefetched_intro = {}
         self.intro_attempt = None
         self.feature_audio = {}
+        self.slot_close = None
+        self.deferred_urls = set()
         self.measuring_feature = False
         self.feature_worker = None
         self.next_feature = None
@@ -624,6 +654,22 @@ class ConversationSeries:
                 # A prior unit never reached its final encoded chunk.
                 self._invalidate()
                 return None
+            if self.slot_close:
+                # A viewer conversation may have consumed the time since preflight.
+                if beat.article_url and beat.article_index == 0 and not beat.aired_prefix:
+                    cost = news_reading_seconds(self.reading, self.feature_audio, self.settings.max_chunks)
+                    if not self.slot_close.fits(cost):
+                        self.deferred_urls.add(beat.article_url)
+                        self.reading = None
+                        self.feature_audio.clear()
+                        self._invalidate()
+                        return None
+                else:
+                    cost = beat.prepared_seconds or estimated_seconds(beat.spoken_lines, 'ja') * 1.25
+                    if beat.article_citation.get('check', '').startswith('ja-news/question/'):
+                        cost += 15
+                    if not self.slot_close.fits(cost + .6):
+                        return None
             if beat.article_url and beat.reading_key:
                 self._restore_history()
                 if beat.reading_key in self.skipped_units:
@@ -674,6 +720,29 @@ class ConversationSeries:
             beat = self.peek()
             if beat and beat.current_topic and beat.clips and (beat.article_index == 0 or self.awaiting_first_article):
                 return replace(beat.current_topic, phase='standby', unit=0, sentence=0, focus='')
+
+    def bookend(self, kind, lines):
+        """通常の音声台帳を通す。話題の消化数、記事の読み位置には触れない。"""
+        with self.lock:
+            epoch = self.epoch
+        turn = uuid.uuid4().hex
+        self.store.start(turn, 'series-preparation:ja', kind, usage_session=self.pipe.inbox.session)
+        try:
+            clips, seconds = self._render(turn, lines, epoch, False)
+            if len(clips) != len(lines):
+                raise ProviderError('INCOMPLETE_BOOKEND')
+            for clip in clips:
+                with wave.open(io.BytesIO(clip[2])) as wav:
+                    import numpy as np
+                    pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
+                    if wav.getsampwidth()!=2 or not np.any((pcm > 32) | (pcm < -32)):
+                        raise ProviderError('SILENT_BOOKEND')
+        except Exception as exc:
+            self.store.finish(turn, '', 'held', dict(reason=type(exc).__name__))
+            raise
+        self.store.finish(turn, '', 'prepared', dict(bookend=kind))
+        return SeriesOpening('learning', preparation=turn, lines=lines, clips=tuple(clips),
+                             prepared_seconds=seconds, bookend=kind)
 
     def news_writer_opened(self):
         with self.lock:
@@ -737,7 +806,10 @@ class ConversationSeries:
                 check = (getattr(beat, 'article_citation', None) or {}).get('check', '')
                 if check.startswith('ja-news/question/'):
                     desk = getattr(self.pipe, 'upcoming_desk', None)
-                    self.after += desk.question_played() if desk else .65
+                    if '/choice-' in check:
+                        self.after += 2.5
+                    else:
+                        self.after += desk.question_played() if desk else .65
                 self.lock.notify()
 
     def news_exhausted(self):
@@ -782,10 +854,12 @@ class ConversationSeries:
         from ravora.world_topics import recorded_trend_feature
         now = world.clock()
         candidates = tuple(a for a in world.articles if a.expires > now
+                     and a.edition.url not in getattr(self, 'deferred_urls', ())
                      and a.topic_key not in getattr(world, 'completed_topics', ())
                      and a.topic_key not in getattr(world, 'finished_briefs', ())
                      and a.edition.url not in self.finished_articles
                      and self.held_articles.get(a.edition.url) != a.sentences
+                     and not news_policy.excluded(a)
                      and (self.lang != 'ja' or not self.in_depth()
                           or recorded_trend_feature(a.citation(0), world.opts)))
         mix = getattr(self, 'news_airtime', None)
@@ -939,8 +1013,8 @@ class ConversationSeries:
             return not self.closed and self.epoch == epoch and self.clock() < self.until
 
     def _run(self):
-        backoff = 0
-        failures = 0
+        backoff = failures = 0
+        waiting_since = None
         while True:
             with self.lock:
                 if self.closed:
@@ -994,6 +1068,7 @@ class ConversationSeries:
                 else:
                     self._publish_ready(beat, epoch)
                 failures = 0
+                waiting_since = None
             except Exception as exc:
                 with self.lock:
                     if self.epoch != epoch:
@@ -1005,8 +1080,30 @@ class ConversationSeries:
                         self.ended_parent = parent.preparation
                     failures = min(failures+1,5)
                     backoff = self.clock() + (300 if 'LIMIT' in self.error else 2**failures)
+                    world = self.pipe.world_topics
+                    if (self.lang == 'ja' and not self.prepared_only and getattr(world, 'japanese_news_desk', None)
+                            and self.error == 'SERIES_WAITING_FOR_REVIEWED_READING'):
+                        now = self.clock()
+                        if waiting_since is None:
+                            waiting_since = now
+                        elif now - waiting_since >= 10:
+                            source = world.source_health.get('yahoo_jp_news', {})
+                            reason = ('provider_backoff' if now < self.article_backoff else
+                                      'preparing' if self.next_feature or self.measuring_feature else
+                                      'source_wait' if source.get('outcome') != 'ok' else 'empty')
+                            logging.getLogger(__name__).info(
+                                'JA_NEWS_WAIT reason=%s playable=%d held=%d', reason,
+                                len(self._available_articles(world)), len(self.held_articles))
+                            waiting_since = now
+                        # 選択のみを再評価する。外部取得、費用制限、音声再試行は別の期限に従う。
+                        backoff = now + 1
 
     def _publish_ready(self, beat, epoch):
+        controller = getattr(getattr(self.pipe, 'bridge', None), 'controller', None)
+        engine = getattr(controller, 'ray_emotions', None)
+        if (engine and self.lang == 'ja' and beat.article_url and beat.lines and beat.current_topic
+                and self._valid(epoch) and self.article_current(beat.article_url)):
+            engine.prime(beat.lines[0], beat.current_topic.section or beat.current_topic.phase)
         with self.lock:
             if not self._valid(epoch):
                 raise ProviderError('SERIES_SUPERSEDED')
@@ -1150,7 +1247,7 @@ class ConversationSeries:
                         if not 0 < duration <= 25:
                             raise ProviderError('SERIES_LINE_DURATION')
                         rendered_seconds += duration
-                        clips.append((tts_key,timing,path.read_bytes(),None))
+                        clips.append((tts_key,{**timing, 'duration':duration},path.read_bytes(),None))
                         self.store.call_state(tts_key,'accepted')
                     except Exception as exc:
                         code = str(exc) if isinstance(exc, ProviderError) else None
@@ -1445,7 +1542,7 @@ class ConversationSeries:
             raise ProviderError('SERIES_SUPERSEDED')
         planned = (getattr(world,'japanese_program',None) or {}).get(article.topic_key)
         if planned and planned[0] == article:
-            chapters = planned[1]
+            chapters = news_policy.checked_chapters(article, planned[1])
             if text_only:
                 from ravora.article_reading import Reading, FEATURE_MIN_SECONDS
                 lines = tuple(line for chapter in chapters for line in chapter)
@@ -1467,12 +1564,12 @@ class ConversationSeries:
             desk = getattr(world,'japanese_news_desk',None)
             chapters = feature_paragraphs(article,checks,ask,previous,news_bank=getattr(desk,'bank',None))
         if self.lang == 'ja' and article.discovery == 'yahoo_jp_news':
-            from ravora.japanese_news_edit import varied_delivery
+            from ravora.japanese_news_desk import reading_chapters
             with self.lock:
                 recent = list(self.delivery_history)
                 if self.reading and self.reading.article != article:
                     recent.extend(line.text for line in self.reading.lines[self.read_index:])
-            chapters = varied_delivery(chapters, recent)
+            chapters = reading_chapters(article,chapters,recent,luna=getattr(self.store,'luna_only',False) is True)
         if text_only:
             from ravora.article_reading import Reading, FEATURE_MIN_SECONDS
             lines=tuple(line for chapter in chapters if chapter for line in chapter)
@@ -1489,6 +1586,8 @@ class ConversationSeries:
     def _queue_next_feature(self):
         # All audio for the on-air subject is ready. Its voice can prepare a
         # successor without competing with the audience reply voice.
+        if self.slot_close and not self.slot_close.fits(10):
+            return
         if self.next_feature:
             article,future = self.next_feature
             if not future.done() or not future.exception():
@@ -1591,6 +1690,8 @@ class ConversationSeries:
             candidates += tuple(article for article in articles if article != selected)
         failed_voice = None
         for article in candidates:
+            if self.slot_close and not self.slot_close.fits(5):
+                break
             if self.lang == 'ja' and not self.current_edition(article):
                 continue
             prefetched = pending is not None and article == pending[0]
@@ -1620,7 +1721,7 @@ class ConversationSeries:
                     world.unavailable_readings = frozenset(self.finished_articles | self.held_articles.keys())
             except ProviderError as exc:
                 code = str(exc)
-                if code == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+                if code in GEMINI_LIMITS:
                     raise EditionHeld(article) from exc
                 if self.lang == 'ja' and code == 'LOCAL_TTS_HTTP_500' and self._valid(epoch) and failed_voice is None:
                     failed_voice = article
@@ -1629,6 +1730,12 @@ class ConversationSeries:
                         or (not prefetched and self.current_edition(article))):
                     raise
             else:
+                if self.slot_close and not self.slot_close.fits(
+                        news_reading_seconds(*result, self.settings.max_chunks)):
+                    # Skip only for this slot. No voice failure or completion credit.
+                    with self.lock:
+                        self.deferred_urls.add(article.edition.url)
+                    continue
                 if failed_voice is not None and self._valid(epoch):
                     # A successful successor distinguishes an article failure from
                     # an unavailable voice. Two errors leave provider backoff in control.
@@ -1685,6 +1792,7 @@ class ConversationSeries:
                     self.reading,self.feature_audio = reading,cache
             index = self.read_index if index is None else index
             line = reading.lines[index]
+            news_policy.check_line(reading.article, line)
             with self.lock:
                 self._restore_history()
                 speech, omitted, _ = self._remaining_facts(line)
@@ -1872,13 +1980,14 @@ class ConversationSeries:
             try:
                 return self._prepare_beat(parent,epoch,text_only=text_only)
             except ProviderError as exc:
-                if str(exc) != 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+                if str(exc) not in GEMINI_LIMITS:
                     raise
+                self.round_budget_reason = str(exc)
                 self.round_budget_retry_at = self.clock()+300
         signal = self._available_signal(world,parent,epoch)
         if signal:
             return self._read_signal(world,signal,epoch,text_only)
-        raise ProviderError('LOCAL_MONTHLY_REPLY_LLM_LIMIT')
+        raise ProviderError(self.round_budget_reason)
 
     def _prepare_beat(self, parent, epoch, *, text_only=False):
         character = self.pipe.bridge.controller.character

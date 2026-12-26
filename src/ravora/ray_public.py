@@ -126,7 +126,8 @@ def _people(db, membership):
     first, own_reply, again = {}, {}, set()
     days, ended_days = defaultdict(set), defaultdict(set)
     first_day, study_returns = {}, set()
-    has_kind = any(col[1]=='reply_kind' for col in db.execute('PRAGMA table_info(studio_inputs)'))
+    has_kind = (db.has_column('studio_inputs','reply_kind') if hasattr(type(db),'has_column') else
+                any(col[1]=='reply_kind' for col in db.execute('PRAGMA table_info(studio_inputs)')))
     individual_played = "CASE WHEN i.reply_kind='group' THEN NULL ELSE i.played_at END" if has_kind else 'i.played_at'
     events = db.execute(f"""SELECT i.session,i.viewer,i.received,{individual_played},i.status,i.intake_reason,i.reason
         FROM studio_inputs i

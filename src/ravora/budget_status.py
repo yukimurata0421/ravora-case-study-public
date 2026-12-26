@@ -1,22 +1,13 @@
 """Read-only monthly budget use, with the same counting rules the dispatch checks apply."""
 from datetime import datetime, timedelta, timezone
 
-from ravora.scheduled_budget import AUX_LIMIT, JEV_RESERVATION, MEMORY_RESERVATION
+from ravora.gemini_budget import MONTH_USD as SCHEDULED_REPLY_USD, REPLY_COST, REPLY_WHERE
+from ravora.scheduled_budget import AUX_COST, AUX_LIMIT
 
 JST = timezone(timedelta(hours=9))
-# Ceilings scheduled broadcasts apply on top of the configured limits.
-SCHEDULED_REPLY_USD, SCHEDULED_TTS_CHARS, SCHEDULED_STT_SECONDS = 20, 900_000, 21_600
+# Ceilings scheduled broadcasts apply on top of the configured limits (scripts/youtube_live.py).
+SCHEDULED_TTS_CHARS, SCHEDULED_STT_SECONDS = 900_000, 21_600
 
-REPLY_COST = """COALESCE(json_extract(p.summary,'$.reply_reserved_microusd'),
-    MAX(20000,(CASE p.operation WHEN 'stream_generate' THEN 3 ELSE 1 END)*
-        ((3*COALESCE(a.input_tokens,0)+9)/10+(5*MAX(400,COALESCE(a.output_tokens,0)+COALESCE(a.thought_tokens,0))+1)/2)))"""
-REPLY_WHERE = "p.provider='gemini' AND p.operation IN ('generate','stream_generate') AND p.attempted=1"
-AUX_COST = f"""CASE
-    WHEN p.provider='jev' AND a.model IN ('jev-1.14.0','jev-latest') AND a.input_tokens>=0 THEN (a.input_tokens*42+999)/1000
-    WHEN p.provider='gemini' AND a.model='gemini-3.5-flash-lite' AND a.total_tokens>=a.input_tokens AND a.input_tokens>=0
-      THEN (3*a.input_tokens+25*(a.total_tokens-a.input_tokens)+9)/10
-    ELSE COALESCE(json_extract(p.summary,'$.aux_reserved_usd_micros'),
-         CASE WHEN p.provider='jev' THEN {JEV_RESERVATION} ELSE {MEMORY_RESERVATION} END) END"""
 AUX_WHERE = """a.mode='cloud' AND p.attempted=1
     AND (p.provider='jev' OR (p.provider='gemini' AND p.operation='extract_memory'))"""
 
@@ -51,20 +42,22 @@ def _split(rows, scale):
 
 
 def _calls(db, cost, where, month_key, service, month, since, now):
-    in_month = "COALESCE(json_extract(p.summary,?),strftime('%Y-%m',a.created_at,'unixepoch','+9 hours'))=?"
+    column = {'reply_budget_month': "json_extract(p.summary,'$.reply_budget_month')",
+              'aux_budget_month': "json_extract(p.summary,'$.aux_budget_month')"}[month_key]
+    in_month = f"COALESCE({column},strftime('%Y-%m',a.created_at,'unixepoch','+9 hours'))=?"
     rows = db.execute(f"""SELECT {PURPOSE},{service},SUM(CASE WHEN {in_month} THEN {cost} ELSE 0 END),
-        SUM({in_month}),SUM(CASE WHEN a.created_at BETWEEN ? AND ? THEN {cost} ELSE 0 END) {CALL_JOIN}
+        SUM(CASE WHEN {in_month} THEN 1 ELSE 0 END),SUM(CASE WHEN a.created_at BETWEEN ? AND ? THEN {cost} ELSE 0 END) {CALL_JOIN}
         WHERE {where} AND ({in_month} OR a.created_at BETWEEN ? AND ?) GROUP BY 1,2""",
-        (*(f'$.{month_key}', month)*2, since, now, f'$.{month_key}', month, since, now)).fetchall()
+        (month, month, since, now, month, since, now)).fetchall()
     return {'used': sum(r[2] for r in rows)/1e6, 'last_24h': sum(r[4] for r in rows)/1e6, **_split(rows, 1e6)}
 
 
 def _speech(db, month, since, now):
     used = db.execute('SELECT COALESCE(SUM(characters),0) FROM speech_usage WHERE month=?', (month,)).fetchone()[0]
     rows = db.execute(f"""SELECT {PURPOSE},{LANGUAGE},
-        SUM(CASE WHEN {{m}} THEN a.characters ELSE 0 END),SUM({{m}} AND a.characters IS NOT NULL),
+        SUM(CASE WHEN {{m}} THEN a.characters ELSE 0 END),SUM(CASE WHEN {{m}} AND a.characters IS NOT NULL THEN 1 ELSE 0 END),
         SUM(CASE WHEN a.created_at BETWEEN ? AND ? THEN a.characters ELSE 0 END),
-        SUM(a.created_at BETWEEN ? AND ? AND a.characters IS NULL) {CALL_JOIN}
+        SUM(CASE WHEN a.created_at BETWEEN ? AND ? AND a.characters IS NULL THEN 1 ELSE 0 END) {CALL_JOIN}
         WHERE p.provider='tts' AND a.mode='cloud' AND a.attempted=1 AND ({{m}} OR a.created_at BETWEEN ? AND ?)
         GROUP BY 1,2""".replace('{m}', "strftime('%Y-%m',a.created_at,'unixepoch','+9 hours')=?"),
         (month, month, since, now, since, now, month, since, now)).fetchall()
@@ -79,7 +72,7 @@ def _speech(db, month, since, now):
 
 def _transcription(db, month, since, now):
     rows = db.execute(f"""SELECT CASE WHEN s.session IS NULL THEN 'outside' ELSE 'broadcast_other' END,{ENGINE},
-        SUM(CASE WHEN d.month=? THEN COALESCE(d.duration_seconds,0) ELSE 0 END),SUM(d.month=?),
+        SUM(CASE WHEN d.month=? THEN COALESCE(d.duration_seconds,0) ELSE 0 END),SUM(CASE WHEN d.month=? THEN 1 ELSE 0 END),
         SUM(CASE WHEN d.created_at BETWEEN ? AND ? THEN COALESCE(d.duration_seconds,0) ELSE 0 END)
         FROM developer_inputs d LEFT JOIN studio_sessions s ON s.session=d.session AND s.platform IN ('twitch','youtube')
         WHERE d.request_attempted=1 AND (d.month=? OR d.created_at BETWEEN ? AND ?) GROUP BY 1,2""",

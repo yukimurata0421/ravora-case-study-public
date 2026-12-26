@@ -5,6 +5,7 @@ import re
 import socket
 import struct
 
+from ravora.avatar_rigs import RIGS
 from ravora.providers import ProviderError
 from ravora.settings import SettingsError
 
@@ -16,7 +17,7 @@ def configure(profiles, config):
     ja, en = profiles['ja'][2], profiles['en'][2]
     live = config['twitch_live']
     if (live.get('video_encoder') != 'h264_nvenc'
-            or config.get('program_avatar', {}).get('renderer') not in ('ray-v2', 'ray-v3')
+            or config.get('program_avatar', {}).get('renderer') not in RIGS
             or not isinstance(ja, (KanonSpeech, IrodoriSpeech)) or not ja.ray_v2 or not isinstance(en, KokoroSpeech)
             or live.get('managed_preparation_voice') is not True
             or live.get('managed_preparation_voice_ja_gpu') is not True
@@ -36,7 +37,7 @@ def validate_launch(profiles, config, scene_dir):
 
 def check_avatar(avatar):
     gpu = avatar.evaluate('window.programAvatar.then(a=>a.gpu)')
-    if (avatar.renderer not in ('ray-v2', 'ray-v3') or not isinstance(gpu, str) or 'NVIDIA' not in gpu.upper()
+    if (avatar.renderer not in RIGS or not isinstance(gpu, str) or 'NVIDIA' not in gpu.upper()
             or re.search('swiftshader|llvmpipe|software|softpipe', gpu, re.I)):
         raise SettingsError('JA_SLOT_GPU_AVATAR_REQUIRED')
     return gpu

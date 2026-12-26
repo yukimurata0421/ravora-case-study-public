@@ -56,6 +56,16 @@ class Slot:
         return datetime.fromtimestamp(self.start, JST).isoformat(timespec='minutes')
 
 
+def recorded_slot(stamp, arm):
+    """Identify a ledger row under the example timetable. Never used to authorize a start."""
+    local = datetime.fromtimestamp(stamp, JST)
+    if local.minute or local.second or local.microsecond:
+        return None
+    if any(name == arm and hour == local.hour for name, hour, _ in SLOTS):
+        return Slot(stamp, arm)
+    return None
+
+
 def slots_on(day):
     midnight=datetime.combine(day,datetime.min.time(),tzinfo=JST)
     return tuple(Slot(int((midnight+timedelta(hours=hour)).timestamp()),arm)
@@ -104,15 +114,22 @@ def predecessor(database, slot):
              WHERE r.scheduled_start=?""",(slot.start-DURATION,)).fetchone()
 
 def slot_held(db, slot):
-    return db.execute("SELECT 1 FROM twitch_slot_stop_intent WHERE scheduled_start=? AND kind='operator'",
-                      (slot.start,)).fetchone() is not None
+    return db.execute("""SELECT 1 FROM twitch_slot_stop_intent WHERE scheduled_start=? AND kind='operator'
+                      UNION ALL SELECT 1 FROM twitch_topic_endings WHERE scheduled_start=? LIMIT 1""",
+                      (slot.start, slot.start)).fetchone() is not None
 
 
 def reserve_slot_restart(database, slot, original_session):
     with database.connect() as db:
         db.execute('BEGIN IMMEDIATE')
+        if slot_held(db,slot):
+            raise ValueError('TWITCH_SLOT_RESTART_CANCELLED')
         original = db.execute("""SELECT s.stream_id FROM twitch_schedule_runs r JOIN studio_sessions s USING(session)
-            WHERE r.scheduled_start=? AND r.arm=? AND r.session=? AND (r.result='stopped_early' OR (r.result='failed' AND r.reason='PUBLISH_RECOVERY_EXHAUSTED'))
+            WHERE r.scheduled_start=? AND r.arm=? AND r.session=? AND (r.result='stopped_early'
+              OR (r.result='failed' AND (r.reason='PUBLISH_RECOVERY_EXHAUSTED'
+                  OR (r.arm='ja-19' AND r.reason IN ('JA_OUTPUT_CLOSED','JA_OUTPUT_STALLED')
+                      AND EXISTS(SELECT 1 FROM twitch_fresh_triggers g WHERE g.scheduled_start=r.scheduled_start
+                                 AND g.reason='JA_CONFIRMED_OUTPUT_STOP')))))
               AND r.finished_at IS NOT NULL AND s.stopped IS NOT NULL AND s.platform='twitch'
               AND s.mode='cloud' AND s.identity_conflict=0 AND s.stream_id IS NOT NULL""",
             (slot.start, slot.arm, original_session)).fetchone()

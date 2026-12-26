@@ -16,11 +16,16 @@ except ModuleNotFoundError:
     raise unittest.SkipTest('音声オプションが必要')
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 from cohost_recorder_web import Studio, RecordingHandler
+from cohost_ten import Course, windows
 from record_cohost import BASIC, TAKES, RATE, ROOT, RequestError, analyze_takes, exclusive, latest, reading_examples, save, show_status
 from ravora.developer_http import DeveloperHTTP
 
 
 class RecordingTests(unittest.TestCase):
+    def test_short_script_matches_example(self):
+        example = (ROOT / 'examples' / 'cohost-recording.txt').read_text()
+        self.assertEqual(example.splitlines(), [f'{i} {style} {line}' for i, (_, style, line, _) in enumerate(TAKES, 1)])
+
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.pcm = b'\0\x01'*RATE
@@ -38,13 +43,87 @@ class RecordingTests(unittest.TestCase):
         self.assertIn('基本 1/18',out.getvalue())
         self.assertIn('要確認 なし',out.getvalue())
 
+    def test_ten_minute_script_uses_new_language_and_two_situations_per_label(self):
+        course = Course()
+        self.assertEqual(len(course.cues), 12)
+        self.assertTrue(570 <= sum(course.summary()['estimated']) <= 630)
+        labels = [row[0] for row in course.items]
+        self.assertEqual(len(set(labels)), 6)
+        self.assertCountEqual(labels[:6], labels[6:])
+        replies = [text for _,_,line,_ in course.items for text in line.splitlines()]
+        self.assertEqual(len(replies), 120)
+        self.assertEqual(len(set(replies)), 120)
+        self.assertFalse(set(replies).intersection(row[2] for row in TAKES))
+
+    def test_silence_and_short_internal_pauses_do_not_create_spurious_examples(self):
+        self.assertEqual(windows(bytes(2*RATE)), [])
+        voice = (5000*numpy.sin(2*numpy.pi*150*numpy.arange(RATE)/RATE)).astype('<i2').tobytes()
+        raw = bytes(RATE) + voice + bytes(RATE//2) + voice + bytes(RATE*2) + voice
+        spans = windows(raw)
+        self.assertEqual(len(spans), 2)
+        self.assertEqual(spans[0]['start_ms'], 500)
+        # 250msの間は20ms窓に揃わない。境界の推定は窓1つ分まで。
+        self.assertAlmostEqual(spans[1]['silence_before_ms'], 1000, delta=20)
+        self.assertAlmostEqual(spans[1]['end_ms'], 4750, delta=20)
+
+    def test_ten_minute_web_labels_are_explicit_and_older_takes_survive(self):
+        course = Course()
+        studio = Studio(self.root, lambda *_: self.pcm*2, course=course)
+        for command in ('save', 'label/happy'):
+            result = studio.command('start', 0, '')
+            studio.worker.join(2)
+            key = result['take']
+            with self.assertRaises(RequestError):
+                studio.command('label/bad', 0, key)
+            self.assertEqual(studio.state, 'review')
+            data = studio.command(command, 0, key)
+            self.assertEqual(data['index'], 1)
+            record = json.loads(latest(self.root, 0, items=course.items).read_text())
+            self.assertEqual(record['self_label'], 'happy' if command != 'save' else None)
+            self.assertFalse(record['prompt_is_transcript'])
+            self.assertEqual(record['intent'], 'plain')
+            self.assertEqual(len(record['spans']), 1)
+            self.assertEqual(record['label_scope'], 'scene' if command != 'save' else None)
+        self.assertEqual(len(list(self.root.glob('*.wav'))), 2)
+        self.assertIsNone(latest(self.root,0))
+        again = Studio(self.root, course=course)
+        self.assertEqual(again.index, 1)
+        self.assertEqual(sum(again.duration), 2)
+
+    def test_silent_scene_cannot_be_confirmed_as_emotion(self):
+        studio = Studio(self.root, lambda *_: bytes(2*RATE), course=Course())
+        r = studio.command('start', 2, '')
+        studio.worker.join(2)
+        with self.assertRaises(RequestError):
+            studio.command('label/annoyed', 2, r['take'])
+        self.assertFalse(list(self.root.glob('*.wav')))
+        studio.command('discard', 2, r['take'])
+
+    def test_terminal_confirmation_resume_and_offline_status(self):
+        from contextlib import redirect_stdout
+        from unittest.mock import patch
+        from record_cohost import menu
+        import io
+        course = Course()
+        out = io.StringIO()
+        with patch('record_cohost.capture', return_value=self.pcm) as mic, redirect_stdout(out):
+            with patch('builtins.input', side_effect=['', 'y', '', 'u', 'q']):
+                menu(self.root, course=course)
+            with patch('builtins.input', return_value='q'):
+                menu(self.root, course=course)
+            course.report(self.root, analyze=True)
+            self.assertEqual(mic.call_count, 2)
+        self.assertIn('保存 2/12 場面', out.getvalue())
+        self.assertIn('本人の指定あり 1場面', out.getvalue())
+        self.assertEqual(out.getvalue().count('【03 / 12】'), 2)
+
     def test_numbering_and_script(self):
         self.assertEqual((BASIC,len(TAKES)), (18,30))
         for pos in [4,8]:
             self.assertEqual(len(set(row[2] for row in TAKES[pos:pos+4])),1)
             self.assertEqual(len(set(row[0] for row in TAKES[pos:pos+4])),4)
-        example = (ROOT / 'examples' / 'cohost-recording.txt').read_text()
-        self.assertEqual(example.splitlines(), [f'{i} {style} {line}' for i, (_, style, line, _) in enumerate(TAKES, 1)])
+        for row in TAKES:
+            self.assertIn(row[2],(ROOT / 'examples' / 'cohost-recording.txt').read_text())
 
     def test_duplicate_recording_leaves_existing_audio_unchanged(self):
         first = save(self.root,1,self.pcm)
@@ -78,6 +157,8 @@ class RecordingTests(unittest.TestCase):
              redirect_stdout(io.StringIO()) as out:
             analyze_takes(self.root)
         self.assertEqual(out.getvalue().count('基準差 +12.0半音'),2)
+        self.assertIn('出だし ', out.getvalue())
+        self.assertNotIn('返事まで', out.getvalue())
         self.assertEqual(set(self.root.iterdir()),before)
 
     def test_replay_uses_only_pinned_recordings_and_separates_reference_from_target(self):

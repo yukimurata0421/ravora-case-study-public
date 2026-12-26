@@ -1,10 +1,13 @@
-"""Versioned local SQLite schema. No network or provider calls."""
+"""RAYの保存先を明示的に選択する。未指定の開発環境では既存のSQLiteを使う。"""
 import datetime as dt
-from contextlib import closing
+from contextlib import closing, contextmanager
+import errno
 import hashlib
 import os
 from pathlib import Path
 import sqlite3
+import stat
+from threading import Lock
 import time
 
 
@@ -14,12 +17,91 @@ LOGICAL_TABLES = ('source_events','conversation_turns','utterances','memory_item
                   'memory_sources','action_events','api_usage')
 
 
+_creation = Lock()
+
+
+def route(path):
+    """配備先を明示したプロセスだけで有効。接続失敗時に別の予算台帳を作らない。"""
+    spec = os.environ.get('RAVORA_DATA_BINDING')
+    if spec is None:
+        return None
+    from ravora.postgres.runtime import site
+    return site(spec).route(Path(path))
+
+
+@contextmanager
+def reader(path, *, timeout=5, named=False):
+    """複数ページにまたがるアーカイブや日報は一つの読み取り時点に固定する。"""
+    selected = route(path)
+    if selected is None:
+        source = Path(path).resolve(strict=True).as_uri() + '?mode=ro'
+        with closing(sqlite3.connect(source, uri=True, timeout=timeout)) as db:
+            if named:
+                db.row_factory = sqlite3.Row
+            db.execute('PRAGMA query_only=ON')
+            db.execute('BEGIN')
+            yield db
+        return
+    with selected.connect(readonly=True, timeout=timeout) as db:
+        if named:
+            db.row_factory = sqlite3.Row
+        yield db
+
+
+def sqlite_metadata(path, *, create_mode=None):
+    """既存DBの検査でfdを開閉すると同一プロセスのSQLiteロックも消える。"""
+    # 生のfdを取得するのは、自分が排他的に新規作成できた場合だけ。
+    with _creation:
+        try:
+            return path.lstat()
+        except FileNotFoundError:
+            if create_mode is None:
+                raise
+        try:
+            fd = os.open(path, os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW, create_mode)
+        except FileExistsError:
+            pass
+        else:
+            try:
+                os.fchmod(fd, create_mode)
+            finally:
+                os.close(fd)
+        return path.lstat()
+
+
+def _database_file(path, *, create=False):
+    info = sqlite_metadata(path, create_mode=0o660 if create else None)
+    if stat.S_ISLNK(info.st_mode):
+        raise OSError(errno.ELOOP, os.strerror(errno.ELOOP), str(path))
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError('DATABASE_REGULAR_FILE_REQUIRED')
+    if info.st_mode & 0o007:
+        if not create or info.st_uid != os.geteuid():
+            raise ValueError('DATABASE_MUST_NOT_BE_WORLD_ACCESSIBLE')
+        # 従来DBの移行時は権限を狭めるだけにする。非公開ファイルの権限は維持。
+        os.chmod(path, info.st_mode & 0o660, follow_symlinks=False)
+        return _database_file(path)
+    return info
+
+
 class Connection:
     """A short transaction on its own connection; settings apply to every reader/writer."""
-    def __init__(self,path,*,readonly=False,timeout=5):
-        target=Path(path).absolute().as_uri()+'?mode=ro' if readonly else path
-        self.db=sqlite3.connect(target,timeout=timeout,uri=readonly)
+    def __new__(cls,path,*,readonly=False,timeout=5,identity=None):
+        selected = route(path)
+        if selected is not None:
+            if identity is not None:
+                raise ValueError('DATABASE_BACKEND_CHANGED')
+            return selected.connect(readonly=readonly, timeout=timeout)
+        return super().__new__(cls)
+
+    def __init__(self,path,*,readonly=False,timeout=5,identity=None):
+        target=path
+        if readonly or identity is not None:
+            target=Path(path).absolute().as_uri()+('?mode=ro' if readonly else '?mode=rw')
+        self.db=sqlite3.connect(target,timeout=timeout,uri=readonly or identity is not None)
         try:
+            if identity is not None and not os.path.samestat(identity,_database_file(path)):
+                raise sqlite3.OperationalError('DATABASE_FILE_CHANGED')
             self.db.execute('PRAGMA foreign_keys=ON')
             self.db.execute('PRAGMA synchronous=FULL')
             self.db.execute('PRAGMA recursive_triggers=ON')
@@ -47,29 +129,36 @@ def statements(script):
 
 class Database:
     def __init__(self,path,*,migrations=MIGRATIONS):
-        self.path=Path(path);self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
-        flags=os.O_RDWR|os.O_NOFOLLOW
-        try:fd=os.open(self.path,flags|os.O_CREAT|os.O_EXCL,0o660)
-        except FileExistsError:fd=os.open(self.path,flags)
-        try:
-            if os.fstat(fd).st_uid==os.geteuid():os.fchmod(fd,0o660)
-            if os.fstat(fd).st_mode & 0o007:raise ValueError('DATABASE_MUST_NOT_BE_WORLD_ACCESSIBLE')
-        finally:os.close(fd)
+        self.path=Path(path)
+        self._route=route(self.path)
+        if self._route is not None:
+            self._route.check(migrations)
+            return
+        self.path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        _database_file(self.path,create=True)
         self.migrate(Path(migrations))
 
     @classmethod
     def existing(cls,path,*,readonly=True):
         """Open an existing schema for inspection/backup, without creating or migrating it."""
         instance=cls.__new__(cls);instance.path=Path(path);instance.readonly=readonly
-        fd=os.open(instance.path,os.O_RDONLY|os.O_NOFOLLOW)
-        try:
-            if os.fstat(fd).st_mode & 0o007:raise ValueError('DATABASE_MUST_NOT_BE_WORLD_ACCESSIBLE')
-        finally:os.close(fd)
+        instance._route=route(instance.path)
+        if instance._route is not None:
+            return instance
+        instance._existing_file=_database_file(instance.path)
         return instance
 
-    def connect(self):return Connection(self.path,readonly=getattr(self,'readonly',False))
+    def connect(self):
+        if getattr(self,'_route',None) is not None:
+            return self._route.connect(readonly=getattr(self,'readonly',False))
+        identity=getattr(self,'_existing_file',None)
+        if identity is not None and not os.path.samestat(identity,_database_file(self.path)):
+            raise sqlite3.OperationalError('DATABASE_FILE_CHANGED')
+        return Connection(self.path,readonly=getattr(self,'readonly',False),identity=identity)
 
     def migrate(self,directory):
+        if getattr(self,'_route',None) is not None:
+            raise ValueError('USE_POSTGRES_MIGRATIONS')
         files=sorted(directory.glob('[0-9][0-9][0-9]_*.sql'))
         if not files:raise ValueError('MIGRATIONS_MISSING')
         with self.connect() as db:
@@ -103,6 +192,8 @@ class Database:
             if db.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('MIGRATION_FOREIGN_KEY_FAILURE')
 
     def status(self):
+        if getattr(self,'_route',None) is not None:
+            return self._route.status()
         with self.connect() as db:
             result={name:db.execute('PRAGMA '+name).fetchone()[0]
                     for name in ('user_version','journal_mode','foreign_keys','busy_timeout','synchronous')}
@@ -114,6 +205,11 @@ class Database:
         return result
 
     def backup(self,destination):
+        if getattr(self,'_route',None) is not None:
+            if self._route.group!='main':
+                raise ValueError('BACKUP_FROM_MAIN_ONLY')
+            from ravora.postgres.backup import backup
+            return backup(self._route.store(True),destination)
         destination=Path(destination)
         destination.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
         fd=os.open(destination,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600);os.close(fd)

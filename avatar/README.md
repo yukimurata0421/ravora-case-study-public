@@ -1,6 +1,6 @@
 # Ray avatars
 
-[Render the v3 room](../README.md#render-this-preview-offline) to see Ray in
+[Render the v4 desk](../README.md#render-this-preview-offline) to see Ray in
 the studio. The package includes the artwork, fonts and compiled browser code.
 You only need the JavaScript build tools when changing the renderer.
 
@@ -8,6 +8,7 @@ You only need the JavaScript build tools when changing the renderer.
 
 | Version | What you see | How to explore it |
 | --- | --- | --- |
+| [Ray v4](#ray-v4-desk) | A fixed front view, layered character and desk, with the question and caption beside Ray | `ravora-ray-preview --desk desk.png` |
 | [Ray v3](#ray-v3-room) | A room at night with a moving camera, viewer letters and two discussion boards | `ravora-ray-preview --room room.png` |
 | [Ray v2](#ray-v2) | A news desk with a separate observation, caption and chat | `ravora-ray-preview desk.png` |
 | [Early portrait](#early-portrait) | A close-up face alongside a panel of conversation events | [Watch the recorded exchange](../docs/recording-history.md#november-21-conversational-smile) |
@@ -15,6 +16,37 @@ You only need the JavaScript build tools when changing the renderer.
 The [offline console](../README.md#offline-console) is a separate tool for
 checking turn-taking. Its default face makes microphone and playback states
 visible even when no portrait is configured.
+
+## Ray v4 desk
+
+![Ray at the desk with a question and a Japanese caption](../docs/media/ray-v4-desk.png)
+
+To use this view, replace the whole `[program_avatar]` table in a copy of
+[the example studio configuration](../examples/studio-nvenc.toml) with [the v4 table](../examples/ray-v4.toml).
+Keep a copy of the previous table to switch back. A restart of your local preview
+loads the new selection. The command `ravora-ray-preview --desk desk.png` selects
+the same built-in renderer directly.
+
+The [browser entry point](v4/src/program.ts) draws the [rig](v4/src/rig.ts)
+between the background and the foreground. The camera stays in front of the
+desk. The scene preserves the character’s original color and outline.
+The [overlay](../src/ravora/desk_v4.py) positions the onscreen text.
+The [manifest](../src/ravora/web/live/ray-v4/manifest.json) binds 61 PNG files,
+three data files, four fonts and the compiled renderer. The editable drawing
+project and the studio editor are outside this package.
+
+From the repository root, use the Node.js version described under
+[Rebuild the room](#rebuild-the-room).
+
+```bash
+npm --prefix avatar ci --ignore-scripts
+npm --prefix avatar run test:v4
+npm --prefix avatar run build:v4
+cmp avatar/v4/dist/ray-v4.js src/ravora/web/live/ray-v4/ray-v4.js
+```
+
+The build writes to `avatar/v4/dist/`. It leaves the packaged renderer and
+its digest intact. The comparison should be silent on the pinned toolchain.
 
 ## Ray v3 room
 

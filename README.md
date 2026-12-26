@@ -5,13 +5,13 @@ stories she takes questions from chat and invites viewers to challenge her
 rankings. RAVORA brings her voice, expressions, subtitles and chat together
 in a live video stream.
 
-[Render the room](#render-this-preview-offline) · [Try a conversation](#offline-console) · [Explore the code](#how-it-works) · [Set up the studio](#live-studio)
+[Render this desk](#render-this-preview-offline) · [Try a conversation](#offline-console) · [Explore the code](#how-it-works) · [Set up the studio](#live-studio)
 
-![Ray in the v3 room beside a handwritten question about a weekend night train. Her reply appears as a subtitle.](docs/media/ray-v3-room.png)
+![Ray behind a desk with a question about a weekend night train and a subtitle for her reply.](docs/media/ray-v4-desk.png)
 
-*Ray’s room, v3. In this fictional segment, the card asks how far you would
+*Ray’s desk, v4. In this fictional segment, a viewer asks how far Ray would
 travel on a weekend night train. Ray would go for breakfast at the harbor
-market.*
+market.* [See the v3 room with the same question](avatar/README.md#ray-v3-room).
 
 ## How it works
 
@@ -37,9 +37,9 @@ it’s safe to speak.
    keep private conversations out of public replies unless a summary
    has been approved for sharing.
 
-On screen, the [v3 rig](avatar/README.md#ray-v3-room) follows the sound of
-Ray’s voice. The [room overlay](src/ravora/room_overlay.py) keeps the topic
-on the wall and the spoken line below. When Ray pauses to think, the
+On screen, the [v4 rig](avatar/README.md#ray-v4-desk) follows the sound of
+Ray’s voice. The [desk overlay](src/ravora/desk_v4.py) keeps the topic
+in view and the spoken line below. When Ray pauses to think, the
 previous subtitle clears. Her gaze and expression carry the pause.
 
 ## Try it offline
@@ -68,12 +68,11 @@ and Noto CJK fonts. Choose a new output filename.
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install '.[youtube-live]'
-.venv/bin/ravora-ray-preview --room "$HOME/ray-room.png"
+.venv/bin/ravora-ray-preview --desk "$HOME/ray-desk.png"
 ```
 
 The command starts a temporary local server, draws one 1920 × 1080 frame
-and exits. **Keep `--room` for v3.** The command without that flag and the
-[example studio configuration](examples/studio-nvenc.toml) select the v2 desk.
+and exits. Use `--desk` for v4, `--room` for v3 or omit both flags for v2.
 The [avatar guide](avatar/README.md) covers switching renderers and rebuilding the browser code.
 
 ### Offline console
@@ -97,9 +96,12 @@ retains evaluation data, including microphone input and transcripts, under
 
 The studio mixes Ray’s voice and a host microphone into a 1080p30 program.
 Start with a [local recording](docs/youtube-live.md#start-a-local-recording).
-For the room shown above, use the [v3 configuration](examples/ray-v3.toml)
-or [switch an existing studio](avatar/README.md#select-the-studio-renderer) to v3. Publishing and real speech
-services require separate setup and can incur charges.
+To use the desk shown above, copy the [v4 configuration](examples/ray-v4.toml)
+into your studio settings as described in the [avatar guide](avatar/README.md#ray-v4-desk).
+Publishing and real speech services require separate setup and can incur charges.
+
+You can also [rehearse a storage migration](docs/storage-rehearsal.md) and
+[trace one scheduled reply](docs/scheduled-replies.md) without a stream key.
 
 | I want to… | Start here |
 | --- | --- |
@@ -113,9 +115,9 @@ services require separate setup and can incur charges.
 
 - [Architecture](docs/case-study.md) explains how recognition, speech, cancellation and memory interact.
 - [Reproduction guide](docs/reproduce.md) lists focused tests, sample reports and the limits of simulated playback. [CI runs on main](https://github.com/yukimurata0421/ravora-case-study-public/actions/workflows/ci.yml?query=branch%3Amain) show the results for each push.
-- [Avatar versions](avatar/README.md#avatar-versions) shows how to render both studio layouts. The [recording archive](docs/recording-history.md) preserves the original portrait demos.
+- [Avatar versions](avatar/README.md#avatar-versions) shows how to render all three studio layouts. The [recording archive](docs/recording-history.md) preserves the original portrait demos.
 
 The [public package](publication/README.md) includes the artwork and renderer
-source for both studio versions. Voice weights, private recordings, conversation
+source for all three studio versions. Voice weights, private recordings, conversation
 databases and credentials stay outside the repository. See [NOTICE](NOTICE.md)
 before reusing the code or artwork. The project has no general redistribution license.

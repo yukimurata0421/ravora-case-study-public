@@ -136,6 +136,7 @@ class NewsFollowupTests(TestCase):
         context=dict(subject='The lake survey',opening_credit='',evidence=[dict(id=0,facts=self.check.evidence)])
         chapters,_=review_english_story(self.article,[self.check],ask,[],None,context,{0},[],False,
                         dict(question=self.question,paragraphs=paragraphs),'feature_story_revision_review', [[],[]])
+        self.assertEqual(ask.call_args.args[0], 'feature_story_revision_source_veto')
         text=' '.join(line.text for row in chapters for line in row)
         self.assertEqual(text.count(fact),1)
         self.assertNotIn(unsupported,text)

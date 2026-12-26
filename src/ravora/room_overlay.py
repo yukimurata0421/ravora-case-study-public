@@ -3,7 +3,8 @@
 背景、Ray、机、カメラはブラウザーが1枚の絵として描く（avatar/v3/src/program.ts）。
 ここは文字の透明レイヤーを作り、映像に付いた紙の位置と表示割合に合わせる。
 """
-from functools import lru_cache
+from functools import lru_cache, partial
+from weakref import proxy
 from itertools import islice
 import math
 import re
@@ -61,8 +62,16 @@ class Face:
         self.path, self.size = path, size
         self.main = ImageFont.truetype(path, size)
         self.spare = ImageFont.truetype(NOTO_SANS_BOLD, round(size * .94))
-        self.getlength = lru_cache(maxsize=512)(self._length)
-        self.advance = lru_cache(maxsize=4000)(self._length)
+        # A bound method here keeps every face and its mapped fonts alive until a cyclic GC.
+        measure = partial(Face._length, proxy(self))
+        self._width = lru_cache(maxsize=512)(measure)
+        self._advance = lru_cache(maxsize=4000)(measure)
+
+    def getlength(self, text):
+        return self._width(text)
+
+    def advance(self, text):
+        return self._advance(text)
 
     def _pick(self, char):
         if char.isspace():

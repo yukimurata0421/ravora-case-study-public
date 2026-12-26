@@ -17,3 +17,32 @@ aside{padding:22px}nav{display:grid;gap:5px;max-height:490px;overflow:auto}
 nav button{text-align:left;font-size:14px;padding:10px;border-color:transparent;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 nav button[aria-current=true]{background:#263c44;color:var(--mint)}nav button.done{color:#9bd8c9}
 @media(max-width:760px){main{grid-template-columns:1fr}.cue{min-height:160px;margin:28px 0}header{font-size:16px;margin-bottom:18px}header span{font-size:12px}nav{max-height:240px}}
+
+.ten{max-width:1230px;padding:clamp(12px,2vw,28px)}
+.ten header{margin-bottom:18px}
+.ten section,.ten aside{padding:clamp(16px,2vw,28px);min-width:0}
+.ten aside{align-self:start}
+.ten .cue{margin:14px 0 10px}
+.ten #style{font-size:21px;margin:0 0 14px}
+.ten #ray{padding:13px 16px;background:#222b3e;border-radius:0 10px 10px 0;border-left:3px solid #8aa6ee;line-height:1.55}
+.ten #instruction,.ten #total{color:var(--dim);font-size:14px}
+.ten #total{margin:0 0 14px;font-variant-numeric:tabular-nums}
+.ten h1.long{display:grid;gap:.44em;font-size:clamp(17px,1.55vw,21px);font-weight:500;line-height:1.5;margin:14px 0}
+.ten h1 span{overflow-wrap:anywhere}
+.ten .deck{position:sticky;bottom:0;background:#1a1f2d;border-top:1px solid var(--border);padding:14px 0 8px}
+.ten .actions{margin-top:10px;flex-wrap:wrap;gap:8px}
+.ten .actions button{padding:12px 10px;flex:1 1 auto;font-size:15px}
+.ten #confirm{background:var(--mint);color:#0d2420}
+.ten #save{background:transparent;color:#eef2fd}
+.ten #msg:empty{display:none}
+.ten #clock{color:var(--mint)}
+.ten:has(.live) #clock{color:#ffbda4}
+.ten meter{height:14px}
+.ten #feeling{display:block;margin-top:8px;font-size:14px;color:var(--dim)}
+.ten #label{font:inherit;padding:6px 12px;border-radius:7px;background:#222b3e;color:#fff;border:1px solid var(--border)}
+.ten [hidden]{display:none!important}
+.ten nav{max-height:65vh}
+.ten nav button{font-size:13px}
+.ten nav small{float:right;color:var(--dim);padding-left:5px}
+.ten .hint{margin:6px 0 0;font-size:13px}
+@media(max-width:760px){.ten header{font-size:15px}.ten header span{font-size:11px}.ten .cue{margin-top:8px}.ten .deck{padding-top:9px}.ten main{gap:12px}.ten #ray{font-size:15px}.ten nav{max-height:300px}.ten #style{font-size:18px}}

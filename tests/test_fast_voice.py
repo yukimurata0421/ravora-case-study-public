@@ -1,5 +1,5 @@
 import asyncio
-from contextlib import asynccontextmanager, redirect_stdout
+from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
 from dataclasses import replace
 from datetime import timedelta
 import hashlib

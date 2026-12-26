@@ -68,6 +68,9 @@ class PublishFIFO:
         self.reopen_requested = False
         self.overflow_events = self.write_outcome_unknown = 0
         self.attempts = self.connections = self.dropped = self.muxed = 0
+        self._tcp = None
+        self._overflows = deque(maxlen=128)
+        self._lost_events = 0
         self.thread = threading.Thread(target=self._run, name='ray-rtmps', daemon=True)
         self.thread.start()
 
@@ -86,6 +89,27 @@ class PublishFIFO:
                     'writes_unknown': self.write_outcome_unknown,
                     'last_mux_age_seconds': None if self.last_mux_at is None else round(time.monotonic() - self.last_mux_at, 2),
                     'last_io_error': self.last_io_error, 'error': self.error}
+
+    def _history_row(self, event):
+        # Caller holds condition. Copy only counters, never the target or errors.
+        now = time.monotonic()
+        tcp = None
+        if self._tcp is not None:
+            sampled_at, metrics = self._tcp
+            tcp = dict(metrics, age_ms=round((now - sampled_at) * 1000))
+        return dict(event=event, timestamp=time.time(), monotonic=now,
+                    attempt=self.attempts, state=self.state,
+                    queue_packets=len(self.packets), queue_limit=self.capacity,
+                    queue_overflows=self.overflow_events, overflow_records_lost=self._lost_events,
+                    packets_dropped=self.dropped, muxed_bytes=self.muxed_bytes,
+                    tcp_ack_state=self.ack_state, tcp=tcp)
+
+    def history_batch(self, *, final=False):
+        with self.condition:
+            rows = list(self._overflows)
+            self._overflows.clear()
+            rows.append(self._history_row('final' if final else 'sample'))
+            return rows
 
     def _discard(self):
         self.dropped += len(self.packets)
@@ -108,6 +132,10 @@ class PublishFIFO:
                 raise PublishError('PUBLISH_CLOSED')
             if len(self.packets) >= self.capacity:
                 self.overflow_events += 1
+                if self.peer is not None:
+                    if len(self._overflows) == self._overflows.maxlen:
+                        self._lost_events += 1
+                    self._overflows.append(self._history_row('overflow'))
                 self._discard()
             if not self.accepting or self.need_keyframe and not (packet.stream.type == 'video' and packet.is_keyframe):
                 self.dropped += 1
@@ -156,6 +184,8 @@ class PublishFIFO:
                 if sample:
                     with self.condition:
                         self.ack_state = sample
+                        tcp = getattr(probe, 'tcp', None)
+                        self._tcp = (now, tcp) if isinstance(tcp, dict) else None
                         if sample == 'progress':
                             self.last_ack_at = now
                             if not acknowledged:
@@ -198,6 +228,7 @@ class PublishFIFO:
                         self.error = 'PUBLISH_RECOVERY_EXHAUSTED'
                         break
                     self.ack_state = 'unknown'
+                    self._tcp = None
                     self.reopen_requested = False
                     self.last_ack_at = None
                     self.state = 'connecting'
@@ -259,6 +290,7 @@ class PublishFIFO:
                     break
                 except (OSError, av.FFmpegError) as exc:
                     with self.condition:
+                        self._tcp = None
                         if not isinstance(exc, _PublicOffline):
                             self.io_errors += 1
                             self.last_io_error = ('PUBLISH_TCP_ACK_STALLED'

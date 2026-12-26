@@ -287,6 +287,7 @@ def redundant_view(line, text, seen):
 def finish_script(article, chapters):
     """保存済みの原稿も同じ処理を通す。元の審査済みキャッシュは変更しない。"""
     from ravora.japanese_news_radio import persona_ok, restates, unsupported_blame
+    from ravora.ray_register import register
     sources = {url: body for _, body, url, _ in article.source_sections}
     used = Counter()
     opinions = set()
@@ -322,7 +323,10 @@ def finish_script(article, chapters):
                 following = chapter[index+1:index+2]
                 if not following or not re.match(r'だから|それ|そう|この|その|つまり|でも', following[0].text):
                     continue
-            if article.planned_minutes or line.check.endswith('/trend'):
+            # 口調を選択済みの特集は、審査した「わね」「のよ」や敬体をここで崩さない。
+            preserve = (getattr(article, 'speech_plan', '') and
+                        register(text) in ('feminine', 'polite'))
+            if not preserve and (article.planned_minutes or line.check.endswith('/trend')):
                 text = conversational(text)
             if article.planned_minutes:
                 amounts = set(AMOUNT.findall(numbers(QUOTED.sub('', text))))

@@ -44,8 +44,8 @@ def request_spelling(text):
     return re.sub(r'(?<=[てで])欲しい(?=(?:です(?:か)?|な|よ|ね)?[。？！!?]?$)', 'ほしい', text)
 
 
-def stable_interim(message, *, stability=.8):
-    return (len(compact(message.get('text') or '')) >= 18 and
+def stable_interim(message, *, stability=.8, minimum=18):
+    return (len(compact(message.get('text') or '')) >= minimum and
             (message.get('segment_final') is True or (message.get('stability') or 0) >= stability))
 
 

@@ -150,8 +150,9 @@ def plan(state, slot, mode, *, refresh=None, now=None):
     """候補の正本は同梱の辞書。DBが壊れても再生成や削除をせず、今回だけメモリで選ぶ。"""
     path = state/DB_NAME
     with Connection(path, timeout=.2) as db:
-        db.execute('PRAGMA journal_mode=WAL')
-        db.executescript(SCHEMA)
+        if isinstance(db,sqlite3.Connection):
+            db.execute('PRAGMA journal_mode=WAL')
+            db.executescript(SCHEMA)
         db.execute('BEGIN IMMEDIATE')
         if refresh is not None:
             db.execute('DELETE FROM signals')
@@ -198,9 +199,9 @@ class History:
             with Connection(self.path, timeout=.2) as db:
                 db.execute("""INSERT INTO plays VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(slot,title) DO UPDATE SET
-                    participants=participants+excluded.participants, objections=objections+excluded.objections,
-                    additions=additions+excluded.additions, submissions=submissions+excluded.submissions,
-                    appeals=appeals+excluded.appeals""",
+                    participants=plays.participants+excluded.participants, objections=plays.objections+excluded.objections,
+                    additions=plays.additions+excluded.additions, submissions=plays.submissions+excluded.submissions,
+                    appeals=plays.appeals+excluded.appeals""",
                     (self.slot, title, first, int(action == 'objection'), int(action == 'add'),
                      int(action == 'judge'), int(action == 'appeal')))
         except sqlite3.Error as exc:
@@ -211,7 +212,7 @@ class History:
             try:
                 with Connection(self.path, timeout=.2) as db:
                     db.execute('''INSERT INTO judge_airtime VALUES(?,?) ON CONFLICT(slot)
-                                  DO UPDATE SET seconds=seconds+excluded.seconds''', (self.slot, seconds))
+                                  DO UPDATE SET seconds=judge_airtime.seconds+excluded.seconds''', (self.slot, seconds))
             except sqlite3.Error as exc:
                 LOG.warning('DESK_HISTORY_UNAVAILABLE %s', type(exc).__name__)
         self.worker.submit(write)

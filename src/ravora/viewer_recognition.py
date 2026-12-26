@@ -54,6 +54,12 @@ def fill_missing_name(db, comment, scope, now):
                    (comment.display_name,comment.receipt))
 
 
+def forget_name(db, scope, viewer):
+    db.execute('INSERT OR IGNORE INTO viewer_name_optouts VALUES(?,?)', (scope,viewer))
+    db.execute('UPDATE relationship_events SET display_name=NULL,preferred_name=NULL,name_missing=0 WHERE scope=? AND viewer_key=?',
+               (scope,viewer))
+
+
 def observe(db, comment, session, scope):
     viewer = comment.viewer
     event = db.execute('SELECT fresh,eligible FROM relationship_events WHERE source_event_id=?',
@@ -62,9 +68,7 @@ def observe(db, comment, session, scope):
         return
     command, preferred = name_command(comment.text)
     if command == 'forget':
-        db.execute('INSERT OR IGNORE INTO viewer_name_optouts VALUES(?,?)', (scope,viewer))
-        db.execute('UPDATE relationship_events SET display_name=NULL,preferred_name=NULL,name_missing=0 WHERE scope=? AND viewer_key=?',
-                   (scope,viewer))
+        forget_name(db, scope, viewer)
     if not event[1]:
         return
     if command == 'set':

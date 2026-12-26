@@ -1,6 +1,6 @@
 # Reproduce Ray’s offline examples
 
-[Run five examples](#checkout-only-replay) · [Test a correction](#focused-checks) · [Try the console](#optional-browser-console) · [Draw the v3 room](../README.md#render-this-preview-offline)
+[Run five examples](#checkout-only-replay) · [Test a correction](#focused-checks) · [Try the console](#optional-browser-console) · [Draw the v4 desk](../README.md#render-this-preview-offline)
 
 ## Checkout-only replay
 
@@ -110,7 +110,7 @@ individual skips for each environment. [Local record for `b1ea343`](https://gith
 ## Optional browser console
 
 The console uses a simple face and scripted replies. To see the studio artwork,
-[render the v3 room](../README.md#render-this-preview-offline) separately.
+[render the v4 desk](../README.md#render-this-preview-offline) separately.
 
 ```bash
 .venv/bin/python -m pip install '.[console]'

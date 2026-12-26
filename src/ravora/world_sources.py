@@ -171,7 +171,11 @@ def news_rss_signals(region, terms, get, now):
         if not url or SENSITIVE_EVENT.search(title):
             continue
         try:
-            published = parsedate_to_datetime(item.findtext('pubDate') or '').timestamp()
+            stamp = parsedate_to_datetime(item.findtext('pubDate') or '')
+            # RSSの -0000 はUTC。naiveなままtimestamp()に渡すとJSTで9時間ずれる。
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            published = stamp.timestamp()
         except (ValueError, TypeError, OverflowError):
             continue
         if not now-86400 < published <= now:

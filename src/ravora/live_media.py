@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import io
+from hashlib import sha256
 import re
 from bisect import bisect_right
 import threading
@@ -201,25 +202,49 @@ class SpeechPrefix:
     """Frame-aligned 48 kHz playout before the complete, claimable WAV is ready."""
     window = 12 * len(SILENCE)  # 400 ms; also an immutable clip for the operator monitor
 
-    def __init__(self, text):
+    def __init__(self, text, *, sample_rate=24000, acting='normal', close_up=False):
+        if sample_rate not in (24000, RATE):
+            raise ValueError('INVALID_PROGRAM_PCM_RATE')
         self.text = text
+        self.sample_rate, self.acting, self.close_up = sample_rate, acting, close_up
         self.layout = caption_layout(text)
         self.single_page = len(self.layout[1]) == 1
-        self.converter = av.AudioResampler(format='s16', layout='mono', rate=RATE, threads=1)
+        if sample_rate == RATE:
+            self.window = 10 * len(SILENCE)  # 333 ms。48 kHzの先頭パケットから番組10フレーム。
+            self.digest = sha256()
+        else:
+            self.converter = av.AudioResampler(format='s16', layout='mono', rate=RATE, threads=1)
         self.pending = bytearray()
         self.consumed = 0
 
     def feed(self, packet):
         if self.single_page:
+            if not packet or len(packet) % 2:
+                raise ValueError('INVALID_PROGRAM_PCM')
+            if self.sample_rate == RATE:
+                if self.consumed + len(self.pending) + len(packet) > 60 * RATE * 2:
+                    raise ValueError('PROGRAM_AUDIO_TOO_LONG')
+                self.digest.update(packet)
+                self.pending.extend(packet)
+                return
             frame = av.AudioFrame.from_ndarray(np.frombuffer(packet, '<i2').reshape(1,-1), format='s16', layout='mono')
-            frame.sample_rate = 24000
+            frame.sample_rate = self.sample_rate
             for converted in self.converter.resample(frame):
                 self.pending.extend(converted.to_ndarray().tobytes())
+
+    def matches(self, text, pcm):
+        if self.sample_rate != RATE or not self.single_page:
+            return self.consumed <= len(pcm)
+        return (self.text == text and self.consumed + len(self.pending) == len(pcm)
+                and self.digest.digest() == sha256(pcm).digest())
 
     def take(self):
         if len(self.pending) < self.window:
             return None
         clip = Clip('Ray', self.text, pcm=bytes(self.pending[:self.window]), layout=self.layout)
+        clip.chunk_index = 0
+        clip.acting = self.acting
+        clip.close_up = self.close_up
         # Word timing needs the complete sentence. Never restart its highlight at each window.
         clip.starts = []
         clip.highlight = (-1,-1)
@@ -267,6 +292,13 @@ class Scene:
                 self.revision+=1
                 self._jpeg=None
         return self.frame
+
+    def present_movie(self, frame):
+        with self.lock:
+            self.last = None  # Recompose the studio on the first live frame.
+            self.image = frame
+            self.revision += 1
+            self._jpeg = None
 
     def preview(self, after=None):
         # JPEG encoding is on the HTTP thread. No browser work on the media clock.
@@ -359,14 +391,20 @@ class ProgramWriter:
         self.mux = self.transport.put
 
     def write(self, stage, pcm):
-        frame = self.scene.render(stage)
+        self._encode(self.scene.render(stage), program_audio(pcm, self.bgm))
+
+    def write_movie(self, frame, pcm):
+        """The soundtrack already contains the complete mix. Keep the same output clock."""
+        self._encode(frame, program_audio(pcm, None))
+        self.scene.present_movie(frame)
+
+    def _encode(self, frame, stereo):
         if self.transport:
             # Scene can return the same frame on the next tick. Clear a previous I request.
             frame.pict_type = (av.video.frame.PictureType.I if self.transport.take_keyframe_request()
                                else av.video.frame.PictureType.NONE)
         frame.pts = self.frames
         frame.time_base = Fraction(1, FPS)
-        stereo = program_audio(pcm, self.bgm)
         sound = av.AudioFrame.from_ndarray(stereo, format='s16', layout='stereo')
         sound.sample_rate = RATE
         sound.pts = self.frames * SAMPLES

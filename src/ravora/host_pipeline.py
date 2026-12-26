@@ -46,6 +46,7 @@ _ASK = re.compile(
 
 
 _OPEN_TAIL = re.compile(r'(?:どこまで|聞いて|聞かせて)[。！!]*$')
+_UNSETTLED_TAIL = re.compile(r'(?:して|[てで]みて)[。！!]?$')
 
 
 def turn_cue(tail):
@@ -58,6 +59,25 @@ def turn_cue(tail):
     if _ADVICE.search(text) or _ASK.search(text):
         return 'request'
     return ''
+
+
+_STOP_REQUEST = re.compile(
+    r'(?:(?:やめ|止め)(?:よう|ておこう|とこう)(?:か|ね)?|(?:やめ|止め|中止し)て(?:ください)?|'
+    r'ここまでにしよう(?:か)?|(?:答え|続け|話さ|聞か)なくていい(?:よ|からね)?)$')
+
+
+def continuation_request(rest, *, stable):
+    """前半の依頼を手掛かりにせず、言い直した部分の完結だけを見る。"""
+    text = re.sub(r'\s+', '', rest)
+    if not stable and not text.endswith(('。', '！', '？', '!', '?')):
+        return False
+    tail = re.split(r'[。？！!?]', text.rstrip('。？！!?'))[-1]
+    cue = turn_cue(tail)
+    if (not tail or cue == 'wait' or '待って' in tail or _OPEN_TAIL.search(tail)
+            or re.search(r'[「」『』“”"]', text)):
+        return False
+    return bool(_STOP_REQUEST.search(tail) or _DIRECT.search(tail)
+                or (stable and (cue == 'request' or asks_for_reply(tail))))
 
 
 class PhrasePause:
@@ -128,8 +148,9 @@ class StreamingTranscript:
 
 class VoiceLead:
     """入力限定の先読み。記憶本文を保存せず、確定時には通常の権限・関連性検査を通す。"""
-    def __init__(self, lookup, *, quiet_ms=300, max_drafts=2):
+    def __init__(self, lookup, *, quiet_ms=300, max_drafts=2, adaptive=False):
         self.lookup = lookup
+        self.adaptive = adaptive
         self.quiet_ms = quiet_ms
         self.max_drafts = max_drafts
         self.attempts = 0
@@ -143,6 +164,7 @@ class VoiceLead:
         self.latest = None
         self.position = 0
         self.draft_pause = None
+        self.draft_through = None
         self.delivery = None
         self.checked = None
 
@@ -173,9 +195,10 @@ class VoiceLead:
         if pause.count:
             self.metrics.update(phrase_pauses=pause.count, phrase_resumes=pause.resumed,
                                 first_phrase_ms=pause.first_ms)
-        if self.draft_pause is not None and pause.resumed >= self.draft_pause and self.binding:
-            self.binding = None
-            self.metrics['draft_result'] = 'voice_resumed'
+        if ((self.draft_pause is not None and pause.resumed >= self.draft_pause)
+                or (self.draft_through is not None and pause.voice and pause.voice[-1][0] > self.draft_through)):
+            # 認識が明瞭で通常の区切りより先に準備した場合も、次の有声区間で無効にする。
+            self.resumed()
         if not pause.active or not self.latest or self.position > position:
             return
         stamp = (pause.count, self.position, self.latest.get('final_chars'), self.latest['text'])
@@ -215,7 +238,8 @@ class VoiceLead:
         return self.attempts < self.max_drafts and (
             not self.binding or request_spelling(self.binding[0]) != request_spelling(text))
 
-    def offer(self, position, quiet_ms, stopped, delivery, prepare, *, update=False, pause=None):
+    def offer(self, position, quiet_ms, stopped, delivery, prepare, *, update=False, pause=None,
+              continuation=False):
         """有効な仮案は常に一つ。短い無音だけで発話を閉じたり再生したりしない。"""
         msg = self.latest
         paused = pause is not None and pause.active
@@ -224,11 +248,25 @@ class VoiceLead:
         text = ' '.join(msg['text'].split())
         if not self.replaceable(text):
             return
-        # 長い口述の途中の相づちで2回目の枠を使い切らない。
-        if (self.attempts and len(text) >= 100 and not stopped and
-                (not paused or quiet_ms < 200 or self.position < position - quiet_ms
-                 or _OPEN_TAIL.search(text))):
+        # 弱い語尾に対する認識のずれは先行合成と同じく最大100 ms。
+        # 一度区切った後、最後の有声音が短く次の区切りが立たない場合は200 ms待つ。
+        if (self.adaptive and continuation and not stopped and pause and pause.count
+                and quiet_ms >= (pause.minimum_ms if paused else 200)
+                and self.position >= position - quiet_ms - 100
+                and (self.draft_through is None or self.position > self.draft_through)
+                and len(text) <= 1000):
+            self._start(text, position, quiet_ms, stopped, delivery, prepare, pause, continuation=True)
             return
+        # 長い口述の途中の相づちで2回目の枠を使い切らない。
+        if self.attempts and len(text) >= 100 and not stopped:
+            # 弱い語末だけでは音声区間の長さが足りず pause が立たない場合がある。
+            # 旧案を破棄した後に届いた明確な依頼・指摘なら通常の間で作り直せる。
+            renewed = (self.adaptive and self.binding is None and self.draft_through is not None
+                       and self.position > self.draft_through and quiet_ms >= self.quiet_ms
+                       and (turn_cue(text) == 'feedback' or _DIRECT.search(text) or asks_for_reply(text)))
+            if (not (paused or renewed) or quiet_ms < 200 or self.position < position - quiet_ms
+                    or _OPEN_TAIL.search(text)):
+                return
         # A short, settled question can finish before the normal five-second
         # prefetch window. Keep the same final text, delivery and cancellation gates.
         short = position < 5000
@@ -243,15 +281,21 @@ class VoiceLead:
         complete = msg.get('segment_final')
         request = _REQUEST.search(text)
         age = position - self.position
-        cue = turn_cue(text) if pause and pause.count else ''
+        cue = turn_cue(text) if self.adaptive or (pause and pause.count) else ''
         if cue == 'wait':
             return
-        direct = _DIRECT.search(text) or asks_for_reply(text) or cue == 'request'
+        invitation = _DIRECT.search(text) or asks_for_reply(text)
+        direct = invitation or cue == 'request'
         if not stopped:
             stable = complete or (msg.get('stability') or 0) >= .8
             # 長い説明の「どこまで」「聞いて」は依頼の途中でも現れる。
             # 明確な呼びかけだけ、最初の区切りで仮案を作れる。音声の確定は別。
             long_turn = position >= 8000 and len(text) >= 40
+            # 「～して。」→「～してくれる？」「～してみて。」→「～してみても…」。
+            # 部分認識の句点だけで枠を消費せず、語尾が伸びたらすぐ再評価する。
+            if (self.adaptive and long_turn and not stable and _UNSETTLED_TAIL.search(text)
+                    and quiet_ms < self.quiet_ms + 200):
+                return
             if long_turn and not direct and cue != 'feedback' and re.search(r'いいよ[。！!]?$', text):
                 return
             if long_turn and not complete and _OPEN_TAIL.search(text) and quiet_ms < self.quiet_ms+200:
@@ -261,7 +305,15 @@ class VoiceLead:
             slack = 100 if long_turn and complete_tail else 0
             # 口述の終わりで語尾まで認識済みなら、最初の区切りで生成だけを始める。
             # 新しい部分認識で末尾が揺れただけでは、二つ目の枠は消費しない。
-            ready = (long_turn and len(text) >= 100 and paused and complete_tail
+            # 「〜して。」は「〜してくれる？」に伸びる。安定度の低い途中認識では
+            # 呼びかけと終止記号がそろい、末尾まで聞いた場合に限り100msから仮案を作る。
+            explicit = invitation and text.endswith(('。','？','?','！','!'))
+            adaptive = (self.adaptive and long_turn and len(text) >= 100 and pause is not None and pause.voice
+                        and self.attempts == 0 and direct and not _OPEN_TAIL.search(text)
+                        and self.position >= position - quiet_ms
+                        and ((explicit and quiet_ms >= 100) or (stable and paused and quiet_ms >= 120))
+                        and (update or age <= 300))
+            ready = adaptive or (long_turn and len(text) >= 100 and paused and complete_tail
                      and self.attempts == 0 and self.quiet_ms == 300
                      and self.position >= position-quiet_ms and quiet_ms >= 200
                      and (update or 70 <= age <= 300)
@@ -278,9 +330,14 @@ class VoiceLead:
                 return
             if ready:
                 self.metrics['first_pause_draft'] = True
+            if adaptive:
+                self.metrics['adaptive_pause_ms'] = round(quiet_ms)
         elif not (complete or (age <= 380 and (direct or _CLOSED.search(text)))
                   or (update and quiet_ms >= 270 and (msg.get('stability') or 0) >= .8)):
             return
+        self._start(text, position, quiet_ms, stopped, delivery, prepare, pause)
+
+    def _start(self, text, position, quiet_ms, stopped, delivery, prepare, pause, *, continuation=False):
         estimate = select(text, delivery)
         if self.draft:
             # 条件がそろってから差し替える。認識の一時的な揺れだけで有効な案を捨てない。
@@ -288,9 +345,11 @@ class VoiceLead:
             self.metrics.pop('draft_result', None)
         self.attempts += 1
         self.binding = (text, estimate)
-        self.draft_pause = pause.count if paused and not stopped else None
+        self.draft_pause = pause.count if pause and pause.active and not stopped else None
+        self.draft_through = position if self.adaptive and not stopped else None
         self.metrics.update(draft_attempts=self.attempts,
-                            draft_position_ms=position, draft_final_segment=bool(complete),
+                            draft_position_ms=position, draft_final_segment=bool(self.latest.get('segment_final')),
+                            continuation_draft=continuation,
                             draft_before_stop=not stopped, draft_quiet_ms=round(quiet_ms))
         self.draft = asyncio.create_task(prepare(text, estimate))
 
@@ -323,9 +382,9 @@ class VoiceLead:
 
 class PrivateSpeech:
     """プレビューは合成専用。受信完了後に同一本文・演技・出力形式を再検査する。"""
-    def __init__(self, estimate, limit, *, kanon=False, source='', local_preview=False):
+    def __init__(self, estimate, limit, *, kanon=False, source='', local_preview=False, classify=True):
         self.local_preview = local_preview
-        self.reply = HostReply(estimate, limit, kanon=kanon, focus=True, source=source)
+        self.reply = HostReply(estimate, limit, kanon=kanon, focus=True, source=source, classify=classify)
         self.decoder = PublicDecoder(structured=True, expand_wire=self.reply.expand, limit=limit)
         self.final = None
 

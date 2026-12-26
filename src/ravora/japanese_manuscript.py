@@ -6,6 +6,7 @@ import json
 import re
 import unicodedata
 
+from ravora.gemini_budget import LIMITS as GEMINI_LIMITS
 from ravora.article_reading import EditionHeld, Line, feature_sentences, safe_text
 from ravora.news_followup import feature_prose, passages, shape
 from ravora.providers import ProviderError
@@ -196,7 +197,7 @@ def _reviewed_chapters(article, checks, ask, previous):
         except EditionHeld:
             break
         except ProviderError as exc:
-            if texts and str(exc)=='LOCAL_MONTHLY_REPLY_LLM_LIMIT':break
+            if texts and str(exc) in GEMINI_LIMITS:break
             raise
         if len(texts)==before or estimated_seconds(spoken,'ja')>=FEATURE_MIN_SECONDS:
             break
@@ -221,7 +222,7 @@ def _reviewed_chapters(article, checks, ask, previous):
             except EditionHeld:
                 pass
             except ProviderError as exc:
-                if not spoken or str(exc)!='LOCAL_MONTHLY_REPLY_LLM_LIMIT':raise
+                if not spoken or str(exc) not in GEMINI_LIMITS:raise
             if sources_used and article.wiki_url not in sources_used:
                 quote = quoted_definition(article, *subset[0])
                 if quote and estimated_seconds([*spoken, quote[0].text], 'ja') <= FEATURE_MAX_SECONDS:
@@ -324,10 +325,10 @@ def chapters(article, checks, ask, previous=()):
             spoken.append(''.join(line.text for line in chapter))
             yield chapter
     except ProviderError as exc:
-        if spoken or str(exc) not in ('LOCAL_MONTHLY_REPLY_LLM_LIMIT','ARTICLE_EDITORIAL_HOLD'):
+        if spoken or str(exc) not in GEMINI_LIMITS | {'ARTICLE_EDITORIAL_HOLD'}:
             raise
         fallback = campaign_brief(core, base_checks)
-        if not fallback and core.origin == 'wiki_background' and str(exc) == 'LOCAL_MONTHLY_REPLY_LLM_LIMIT' and base:
+        if not fallback and core.origin == 'wiki_background' and str(exc) in GEMINI_LIMITS and base:
             fallback = quoted_definition(core, *base[0])
         if not fallback:
             raise
@@ -365,14 +366,15 @@ def chapters(article, checks, ask, previous=()):
     except EditionHeld:
         return
     except ProviderError as exc:
-        if str(exc) != 'LOCAL_MONTHLY_REPLY_LLM_LIMIT':
+        if str(exc) not in GEMINI_LIMITS:
             raise
 
 
 def reviewed_background(article, checks, write, database, *, reuse=None):
     """Reuse only a complete, dated-independent explanation of the exact same verified material."""
     import sqlite3
-    from contextlib import closing
+    from contextlib import closing, contextmanager
+    from ravora.database import route
     from ravora.article_reading import FEATURE_MIN_SECONDS, FEATURE_MAX_SECONDS
     from ravora.conversation_series import estimated_seconds
     from ravora.news_followup import feature_evidence_key
@@ -384,13 +386,19 @@ def reviewed_background(article, checks, write, database, *, reuse=None):
     key = sha256(json.dumps(['ja-background-2',article.topic_key,article.edition.title,sorted(article.event_terms),
                              feature_evidence_key(checks)],ensure_ascii=False).encode()).hexdigest()
     day = datetime.fromtimestamp(article.x_observed,timezone(timedelta(hours=9))).date().isoformat()
+    @contextmanager
     def connection():
-        db = sqlite3.connect(database, timeout=2)
-        db.execute('CREATE TABLE IF NOT EXISTS scripts (source TEXT PRIMARY KEY, day TEXT NOT NULL, body TEXT NOT NULL)')
-        return db
+        selected=route(database)
+        if selected is not None:
+            with selected.connect(timeout=2) as db:
+                yield db
+        else:
+            with closing(sqlite3.connect(database, timeout=2)) as db, db:
+                db.execute('CREATE TABLE IF NOT EXISTS scripts (source TEXT PRIMARY KEY, day TEXT NOT NULL, body TEXT NOT NULL)')
+                yield db
     row = None
     try:
-        with closing(connection()) as db, db:
+        with connection() as db:
             row = db.execute('SELECT day,body FROM scripts WHERE source=? AND day<?',(key,day)).fetchone()
     except sqlite3.Error:
         pass
@@ -422,7 +430,7 @@ def reviewed_background(article, checks, write, database, *, reuse=None):
         yield chapter
     if eligible and FEATURE_MIN_SECONDS <= estimated_seconds([r[1] for r in saved],'ja') <= FEATURE_MAX_SECONDS:
         try:
-            with closing(connection()) as db, db:
+            with connection() as db:
                 db.execute('''INSERT INTO scripts VALUES(?,?,?) ON CONFLICT(source) DO UPDATE
                               SET day=excluded.day,body=excluded.body WHERE excluded.day<scripts.day''',
                            (key,day,json.dumps(saved,ensure_ascii=False)))

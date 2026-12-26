@@ -33,11 +33,19 @@
 .run-meta dd{font-size:13px;margin:3px 0 0;overflow-wrap:anywhere;line-height:1.45}
 #run-build{font-family:ui-monospace,Consolas,monospace}
 .studio .controls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);gap:12px;margin:0;align-items:stretch}
-.voice-panel,#host-comment-form{padding:16px 18px}
-#host-comment-form{margin:0}
-#host-comment-form label{display:block;margin-bottom:12px;font-weight:600}
-#host-comment-form .actions{align-items:stretch}
-#host-comment{min-width:0;flex:1 1 14ch;padding:9px 12px;font:inherit;color:var(--ink);background:#111c2c;border:1px solid #647893;border-radius:7px}
+.voice-panel,#host-comment-form{padding:16px 18px;container-type:inline-size}
+#host-comment-form{margin:0;display:flex;flex-direction:column}
+#host-comment-form label{display:flex;align-items:center;min-height:36px;margin-bottom:12px;font-weight:600}
+#host-comment-form .actions:not(.take-row){display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:10px}
+#host-comment{min-width:0;width:100%;padding:7px 12px;font:inherit;color:var(--ink);background:#111c2c;border:1px solid #647893;border-radius:7px}
+.take-row{border-top:1px solid var(--edge);padding-top:16px}
+#take-status{flex:1 1 9em;color:var(--muted);font-size:13px}
+#host-comment-status{padding-bottom:16px}
+@container (width < 304px){
+  #host-comment-form .actions:not(.take-row){grid-template-columns:minmax(0,1fr)}
+  .take-row{gap:8px}
+  #take-status{flex-basis:6em}
+}
 #host-comment::placeholder{color:#9aaec4}
 .studio button,.studio select{background:var(--raised);color:var(--ink);border:1px solid #51647a;border-radius:7px;padding:7px 12px;font:inherit;font-size:13px;line-height:1.45}
 .studio button:hover:enabled{background:#34475e}
@@ -46,14 +54,36 @@
 .studio #host-comment-send:hover:enabled,.studio #mic:hover:enabled{background:#d4ebff}
 .studio #mic[aria-pressed=true],.studio #record[aria-pressed=true]{background:#852e43;color:white;border-color:#e98e9c}
 .studio #monitor[aria-pressed=true]{border-color:var(--blue);color:var(--blue)}
-.voice-title{margin-bottom:10px}
+.voice-title{margin-bottom:12px}
 #conversation{display:block}
+.voice-actions{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:stretch}
+.mode-picker{display:flex;align-items:center;gap:10px}
+#talk-mode{flex:1;height:100%}
+.mic-actions{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:10px}
+.studio .controls button,.studio #talk-mode{min-height:40px;white-space:nowrap}
 .studio #language-tabs:not([hidden]){background:#142031}
-.studio #language-tabs button{padding:3px 10px}
+.studio #language-tabs button{padding:3px 10px;min-height:30px}
 .studio #language-tabs [aria-selected=true]{background:#b4dbf8;color:#102237}
-.volume-row{display:flex;flex-wrap:wrap;gap:8px 18px;margin:10px 0}
+.volume-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:8px 22px;margin:16px 0 12px}
 .mic-volume,.actions label,#notice,#reply-mode,#host-comment-status,#language-error,#host-volume-error,#bgm-volume-error,#transport-status,#chat-status{font-size:12px;line-height:1.6;color:var(--muted)}
-.volume-row input{accent-color:#a4d4fb;width:clamp(64px,7vw,125px)}
+.volume-row .mic-volume{display:grid;grid-template-columns:auto minmax(0,1fr) 6.5ch;row-gap:4px}
+.mic-volume output{white-space:nowrap}
+.volume-row input{accent-color:#a4d4fb;margin:0;width:100%;min-width:0}
+#bgm-track{grid-column:1/-1;overflow-wrap:anywhere}
+#bgm-track:empty{display:none}
+@container (width < 688px){
+  .voice-actions{grid-template-columns:minmax(0,1fr) auto}
+  .mode-picker{grid-column:1/-1}
+}
+@container (width < 496px){
+  .voice-actions,.volume-row{grid-template-columns:minmax(0,1fr)}
+  .volume-row .mic-volume{grid-template-columns:7em minmax(0,1fr) 6.5ch}
+  .mic-actions{gap:8px}
+  .studio .mic-actions button{padding-inline:6px}
+}
+@container (width < 290px){
+  .mic-actions{grid-auto-flow:row}
+}
 #host-comment-status:not(:empty){margin-top:10px;color:var(--ink)}
 #studio-metrics{margin-top:22px;border-top:1px solid var(--edge);padding-top:15px}
 .metrics-head h2{margin:0 0 2px}

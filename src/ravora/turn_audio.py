@@ -4,6 +4,7 @@ from concurrent import futures
 from concurrent.futures import Future
 from copy import copy
 from pathlib import Path
+from queue import Empty, SimpleQueue
 from tempfile import TemporaryDirectory
 import threading
 import time
@@ -14,6 +15,63 @@ from ravora.public_privacy import contact_details
 from ravora.ray_character import PublicOutput
 from ravora.speech import utterance_word_starts
 from ravora.spoken_language import RecordedReply
+
+
+class SpeculativeLead:
+    """共演者向けの一文目。採用前のワーカーには番組の送出先を渡さない。"""
+
+    def __init__(self, sentence, voice, output, *, stream):
+        self.sentence, self.voice, self.output = sentence, voice, output
+        self.result = Future()
+        # Irodori の上限は一発話60秒。送出しなかった候補も独立して取り切る。
+        self.packets = SimpleQueue() if stream and getattr(voice, 'studio_02', False) else None
+
+    def render(self):
+        options = {'on_pcm': self.packets.put} if self.packets is not None else {}
+        try:
+            with TemporaryDirectory(dir=self.output) as directory:
+                target = Path(directory) / 'spec.wav'
+                timing = self.voice.create(self.sentence, target, **options)
+                audio = target.read_bytes()
+            self.result.set_result((timing, audio))
+        except Exception as exc:
+            self.result.set_exception(exc)
+        finally:
+            if self.packets is not None:
+                self.packets.put(None)
+
+    def adopt(self, turn, sentence, voice, path, on_pcm):
+        if (sentence != self.sentence or type(voice) is not type(self.voice)
+                or any(getattr(self.voice, k, None) != getattr(voice, k, None)
+                       for k in ('voice','acting','close_up','pace_factor','sample_rate'))):
+            return
+        sent = False
+        try:
+            # 本文・演技の照合を通った後だけ、検査済みの通常経路と同じ送出先に渡す。
+            # 既に完成していれば通常のWAVを一度だけ流す。
+            if on_pcm and self.packets is not None and not self.result.done():
+                while turn.current():
+                    remaining = turn.deadline - turn.controller.clock()
+                    if remaining <= 0:
+                        raise TimeoutError
+                    try:
+                        packet = self.packets.get(timeout=min(.04, remaining))
+                    except Empty:
+                        continue
+                    if packet is None:
+                        break
+                    sent = True
+                    on_pcm(packet)
+            if not turn.current():
+                return
+            timing, audio = self.result.result(timeout=max(.001, turn.deadline-turn.controller.clock()))
+            path.write_bytes(audio)
+            return timing
+        except Exception as exc:
+            if sent:
+                # 既に番組へ渡した後の再合成・別話者への切替は二重発話になる。
+                raise ProviderError('PARTIAL_TTS_FAILED') from exc
+            return None
 
 
 def render_optional(output, voice, line, extension, current):
@@ -152,6 +210,7 @@ def synthesize(turn, sentence):
             and controller.character
             and sink
             and getattr(turn.speech, 'streams_program_pcm', False)
+            and (not getattr(turn.speech, 'host_pcm_only', False) or turn.live_host)
             and index == 0
         ):
 
@@ -163,7 +222,12 @@ def synthesize(turn, sentence):
                     delivery = turn.metrics.get('voice_delivery')
                     if delivery and delivery['supported']:
                         delivery.update(applied=True, voice=used_voice.voice)
-                sink(turn.turn_id, getattr(used_voice, 'preview_caption', None) or sentence, packet)
+                caption = getattr(used_voice, 'preview_caption', None) or sentence
+                if getattr(used_voice, 'studio_02', False):
+                    sink(turn.turn_id, caption, packet, sample_rate=used_voice.sample_rate,
+                         acting=used_voice.acting, close_up=used_voice.close_up)
+                else:
+                    sink(turn.turn_id, caption, packet)
 
             options['on_pcm'] = on_pcm
         try:
@@ -188,27 +252,17 @@ def synthesize(turn, sentence):
                 timing, wav = result
                 path.write_bytes(wav)
             else:
-                if turn.live_host:
+                if turn.live_host and not turn.reversal_tail:
                     used_voice = directed_voice(
                         controller.text, turn.speech, index, turn.metrics, controller.clock, turn.start
                     )
-                spec_hit = (
-                    not index
-                    and turn.spec_render is not None
-                    and sentence == turn.spec_render[0]
-                    and getattr(used_voice, 'acting', 'normal') == turn.spec_render[1]
-                    and getattr(used_voice, 'close_up', False) == turn.spec_render[2]
-                )
                 timing = None
-                if spec_hit:
-                    try:
-                        timing, spec_wav = turn.spec_render[3].result(
-                            timeout=max(0.001, turn.deadline - controller.clock())
-                        )
-                        path.write_bytes(spec_wav)
+                if not index and turn.spec_render is not None:
+                    timing = turn.spec_render.adopt(turn, sentence, used_voice, path, options.get('on_pcm'))
+                    if not turn.current():
+                        raise ProviderError('TURN_CANCELLED')
+                    if timing is not None:
                         turn.metrics['speculative_lead_used'] = True
-                    except Exception:
-                        timing = None
                 if timing is None:
                     # Only the synthesizer drops the leading ellipsis. Keep the approved caption.
                     line = turn.reversal_tail if index == 1 and turn.reversal_tail else sentence
@@ -351,7 +405,7 @@ def _publish_audio(turn, sentence, index, path, timing, tts_start, *, emotions, 
     if (
         index == 1 and turn.reversal_tail and not stop_after_notice
         and not turn.metrics.get('reply_voice_recovery')
-        and timing['source'] == 'local-aivis-cuda'
+        and timing['source'] in ('local-aivis-cuda', 'local-irodori-cuda')
     ):
         audio_event['reversal_pause'] = True
     if turn.live_host and not stop_after_notice and timing.get('acting', 'normal') != 'normal':

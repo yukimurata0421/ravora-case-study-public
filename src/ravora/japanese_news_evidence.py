@@ -245,28 +245,33 @@ def equivalent(left, right):
             or len(numbers) >= 3 and shared >= .55 * max(len(words), len(terms)))
 
 
+def source_groups(article, references):
+    """同文・転載をまとめる。事前の視点判定と実際の章割りで同じ代表番号を使う。"""
+    digests = {}
+    groups = {}
+    for key, (source, text) in references.items():
+        if (len(text) < 8 or re.match(r'^(?:【(?:動画|写真|画像)|[◆■]|関連記事|こちらも)', text)
+                or text.endswith('編集部') or re.fullmatch(r'[A-Z .&-]+', text)):
+            continue
+        url = article.source_sections[int(source)][2]
+        digest = sha256((url+'\n'+text).encode()).hexdigest()
+        sig = signature(text)
+        group = next((k for k, other in groups.items() if equivalent(sig, other)), None)
+        digests[digest] = group or key
+        if not group:
+            groups[key] = sig
+    return digests, groups
+
+
 class ChapterSources:
     """共有の原文番号を保ったまま、採用した根拠だけを後続の候補から引く。"""
 
     def __init__(self, article, material, references, *, ask=None):
         self.material = material
         self.references = references
-        self.digests = {}
+        self.digests, groups = source_groups(article, references)
         self.owner = {}
         self.used = set()
-        groups = {}
-        for key, (source, text) in references.items():
-            if (len(text) < 8 or re.match(r'^(?:【(?:動画|写真|画像)|[◆■]|関連記事|こちらも)', text)
-                    or text.endswith('編集部') or re.fullmatch(r'[A-Z .&-]+', text)):
-                continue
-            url = article.source_sections[int(source)][2]
-            digest = sha256((url+'\n'+text).encode()).hexdigest()
-            sig = signature(text)
-            group = next((k for k, other in groups.items() if equivalent(sig, other)), None)
-            self.digests[digest] = group or key
-            if not group:
-                groups[key] = sig
-
         pool = list(groups)
         planned = broadcast_at(article)
         if planned:

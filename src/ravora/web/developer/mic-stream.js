@@ -4,9 +4,14 @@ class RavoraMicStream extends AudioWorkletProcessor {
     super();
     const chunkMs = options.processorOptions.chunk_ms ?? 100;
     this.chunk = new Int16Array(Math.round(sampleRate * chunkMs / 1000));
+    this.limit = this.chunk.length;
     this.used = 0;
     this.stopped = false;
     this.port.onmessage = ({data}) => {
+      if (data.kind === 'monitor' && !this.stopped) {
+        this.flush(currentTime);
+        this.limit = data.active ? Math.min(this.chunk.length, Math.round(sampleRate*.020)) : this.chunk.length;
+      }
       if (data.kind === 'stop' && !this.stopped) {
         this.stopped = true;
         this.flush(currentTime);
@@ -29,7 +34,7 @@ class RavoraMicStream extends AudioWorkletProcessor {
     for (let i = 0; i < channel.length; i++) {
       const sample = Math.min(1, Math.max(-1, channel[i]));
       this.chunk[this.used++] = Math.round(sample * (sample < 0 ? 32768 : 32767));
-      if (this.used === this.chunk.length) this.flush((currentFrame + i + 1) / sampleRate);
+      if (this.used === this.limit) this.flush((currentFrame + i + 1) / sampleRate);
     }
     return true;
   }

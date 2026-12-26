@@ -110,7 +110,7 @@ def bind_turn(text, inbox, receipt, name, cohost=None, *, rehearsal=None, revers
                             and re.search(r'[ぁ-ヿ一-龯]', query)):
                         text.cohost_direction = replace(text.cohost_direction, voice_request=query)
                     text.cohost_features = None
-                    # Leave the existing two-part measurement exchange to the playout clock.
+                    # 反応速度を測り返す一往復だけは、別のいじりや演技の間を重ねない。
                     if getattr(text, 'reversal_turn', None) == turn and text.cohost_direction.move == 'reversal':
                         text.cohost_direction = replace(text.cohost_direction, move='ordinary', isolated=True)
                 # Per-request studio instruction, never added to the public output schema.
@@ -186,9 +186,20 @@ def configure(program, voice):
     current = getattr(program, 'cohost', None)
     if current is None or current.variant != variant:
         program.cohost = Cohost(variant) if variant != 'A' else None
-        if (program.cohost and program.cohost.analyzer
-                and getattr(getattr(program, 'handsfree', None), 'language', None) == 'ja'):
-            program.cohost.analyzer.warmup()
+    if program.cohost and program.cohost.analyzer:
+        analyzer = program.cohost.analyzer
+        evaluation = voice.get('evaluation', {})
+        if (evaluation.get('enabled') is True and evaluation.get('emotion_review') is True
+                and evaluation.get('provenance', 'microphone_route') == 'microphone_route'
+                and program.pipeline.s.mode == 'cloud'):
+            from ravora.emotion_review import EmotionReview
+            review = EmotionReview(program.pipeline.inbox.store.path.parent, program.pipeline.s.developer_id, 'studio/' + name)
+            if not analyzer.review or analyzer.review.path != review.path:
+                analyzer.review = review
+        else:
+            analyzer.review = None
+        if current is not program.cohost and getattr(getattr(program, 'handsfree', None), 'language', None) == 'ja':
+            analyzer.warmup()
     for _, text, _ in (program.reply_profiles or {}).values():
         if hasattr(text, 'prompt'):
             text.reserved_operator_name = name

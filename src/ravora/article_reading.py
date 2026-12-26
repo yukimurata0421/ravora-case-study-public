@@ -200,6 +200,8 @@ class Article:
     retrieval: tuple = ()
     # Digests of source pairs that passed the Japanese trend event review.
     event_checks: tuple = ()
+    # 準備時に選んだレイの表現。再読用の原稿にだけ保存し、出典や引用には載せない。
+    speech_plan: str = ""
 
     @property
     def us_trend_feature(self):
