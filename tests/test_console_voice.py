@@ -148,6 +148,30 @@ class OwnerVoice(unittest.IsolatedAsyncioTestCase):
                     await self.generate(turn,text,ctx)
         self.assertEqual(len(self.client.ws.sent),1)
 
+    async def test_dedicated_server_hides_the_other_providers_cache_report(self):
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock
+        from ravora.fast_voice_server import FastVoiceServer
+
+        server = FastVoiceServer(self.settings,self.store,self.directory,luna=self.client)
+        session = SimpleNamespace(closed=True,public=lambda: {},close=AsyncMock(),
+                                  inbox=SimpleNamespace(session='fixture'))
+        messages = []
+        class Socket:
+            close_code = None
+            async def send(self, data):
+                messages.append(json.loads(data))
+            async def __aiter__(self):
+                yield json.dumps({'kind':'reply_cache_savings'})
+
+        with patch('ravora.fast_voice_server.FastVoiceSession',return_value=session), \
+                patch.object(self.store,'reply_cache_savings') as read_cache:
+            await server.handle_ws(Socket())
+            read_cache.assert_not_called()
+        self.assertEqual([m['kind'] for m in messages], ['ready'])
+        self.assertFalse(messages[0]['config']['cache_savings_supported'])
+        session.close.assert_awaited_once()
+
     def test_no_legacy_or_credential_downgrade(self):
         self.assertFalse(self.settings.gemini_key)
         self.assertFalse(self.settings.memory_api_enabled)

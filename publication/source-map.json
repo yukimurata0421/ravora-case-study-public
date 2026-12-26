@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T21:22:23+09:00",
+  "updated_at_jst": "2026-12-26T21:31:24+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -1084,7 +1084,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "98af644bb07ca2e26b50871acd29246281249019c05f6c6a08234fe440578ac7",
+      "sha256": "93529ef749a0b8d2f8542200f0915230658e6925d6772e9ab6e641f865be4eba",
       "source": "case-study"
     },
     {
@@ -1390,6 +1390,13 @@
       "source": "case-study",
       "sha256": "7d5b067bd7f72d4e21ec68c1b3559dcdd7814fc8110caeb8d0e781ade4f84850",
       "note": "Earlier local checks for the desk and storage rehearsal."
+    },
+    {
+      "path": "publication/history/2026-12-26-owner-reference-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "9895d8da94935931b7743e1aab793c5e36a3aad7dc7edc5dbb43598ef4bd50a2",
+      "note": "Local checks for speaker-specific recall and spending limits."
     },
     {
       "path": "publication/history/2026-12-26-review-times-validation.json",
@@ -2152,9 +2159,9 @@
       "path": "src/ravora/fast_voice_server.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice_server.py",
-      "source_sha256": "83f121b6866a8d7446eb3d240b14b5fcb921a645ecee3cd2a3ad57c2842ff6fe",
-      "sha256": "509e2942b30a19be2f524587efef4b3aafb211c8c3c30ef250b939cb46a42d5e",
-      "note": "Keep the demo server separate from the private voice route."
+      "source_sha256": "5d3e30bc8faf0af4f8d27a139e4977dc021a524914815934bc52613f92811da2",
+      "sha256": "1fabf3f1cc3092ca8e6976de0436ea8ea96295d945327f12bd273025310151b5",
+      "note": "Keep the offline server independent of private settings. Do not offer a cache report when the session has no matching pricing handler."
     },
     {
       "path": "src/ravora/fixture_evidence.py",
@@ -6280,9 +6287,9 @@
       "path": "tests/test_console_voice.py",
       "kind": "adapted",
       "source": "tests/test_console_voice.py",
-      "source_sha256": "79ba315727ffe2e1270f466ac2395916abb716a70c5c6eac93c6e10c0a90eeb0",
-      "sha256": "0a385b4e9d25a4b350b90ef0f655d990f8c219d3edb03e517655eb3c6fe8bb00",
-      "note": "Exercise an illustrative allowance and month boundary with a simulated transport."
+      "source_sha256": "26376a15776bfd591cb946c5c580156cc4c6519c4f3faf8d93f48d4dada6e32f",
+      "sha256": "b039fac80d8bf1b9dfdb9a79e4bd0c920e845ebf362d752597c51a4e5271f588",
+      "note": "Use synthetic spending limits, simulate a transport and verify the browser receives only supported options."
     },
     {
       "path": "tests/test_conversation_context.py",

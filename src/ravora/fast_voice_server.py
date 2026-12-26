@@ -251,7 +251,7 @@ class FastVoiceServer:
                 'dell_mic_available':self.dell_device is not None,'end_mode':self.default_end_mode,'handsfree':True,'mic_mute_supported':True,
                 'emotion_review_enabled':self.analyzer is not None,
                 'emotion_review_unavailable':self.review_unavailable,
-                'evaluation_enabled':self.evaluation is not None,'cache_savings_supported':self.mode=='cloud' and self.presentation=='console'}})
+                'evaluation_enabled':self.evaluation is not None,'cache_savings_supported':False}})
             async for raw in ws:
                 try:
                     if isinstance(raw,bytes):
@@ -266,6 +266,8 @@ class FastVoiceServer:
                         except (EvaluationError,OSError,ValueError) as exc:
                             await send({'kind':'evaluation_error','code':str(exc) if isinstance(exc,EvaluationError) else 'EVALUATION_WRITE_FAILED'})
                         continue
+                    # The public server has no session pricing handler.
+                    if kind=='reply_cache_savings' and set(value)=={'kind'}:continue
                     if kind=='mic_mute' and set(value)=={'kind','muted'} and type(value['muted']) is bool:
                         await session.set_mic_muted(value['muted'])
                         await send({'kind':'mic_mute_ack','muted':session.mic_muted})
