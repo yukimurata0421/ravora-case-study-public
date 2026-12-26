@@ -45,6 +45,30 @@ Known secret, email, and opt-out patterns are filtered. This is a conservative
 string check, not a complete sensitive-data classifier. Review remains necessary
 before sharing a developer summary.
 
+## Questions from the owner
+
+The [owner lookup](../src/ravora/developer_reference.py) checks the current
+turn against its speaker and source before and after reading the database.
+A question such as “What did we discuss yesterday?” can retrieve a past
+conversation with that owner. The lookup excludes viewer messages, replies
+based on them, revoked material and unplayed answers. For a question about a
+show, it distinguishes a prepared script from confirmed playback.
+
+When an integration enables the owner route, the voice adapter accepts a
+short list of excerpts for that question.
+It treats quotations as data. The full history, raw audio and database records
+stay outside the text request. The public demonstration uses synthetic data.
+It includes no grants for a deployment account.
+
+An integration can give this route its own spending allowance. A reservation
+belongs to the owner only when the sender marks it at dispatch. Older charges
+stay in their original account. An interrupted call with an unknown result
+still counts against its limit. The monthly check includes both accounts.
+
+[Speaker and source tests](../tests/test_developer_reference.py) ·
+[Request tests](../tests/test_console_voice.py) ·
+[Reservation tests](../tests/test_console_budget.py)
+
 ## Console boundary
 
 The server binds to loopback, checks the HTTP host and WebSocket origin, requires

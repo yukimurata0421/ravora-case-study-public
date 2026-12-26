@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v4 desk, listening expressions, story references, reply controls and a storage rehearsal covering broadcast times and audience identity.",
+  "source_state": "Ray v4 desk, listening reactions, owner questions with source checks, separate spending limits and a storage rehearsal with synthetic data.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T19:13:25+09:00",
+  "updated_at_jst": "2026-12-26T21:15:40+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -794,7 +794,7 @@
       "path": "docs/privacy.md",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "d4fe1b30a3f2745f5684cba9d3a5bbee4623fe12a7ea3a2b3ce21e3bf29551da",
+      "sha256": "49edb54ccdc12b8fb65bea79889c69e987ebff87341d3b6107593135e8e553d3",
       "note": "Public documentation, entrypoint, packaging, validation or synthetic replay."
     },
     {
@@ -1084,7 +1084,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "8a36e71813d9d2ea7e4e016248122d67e547193588bfe0e311cb0e7ef1810945",
+      "sha256": "98af644bb07ca2e26b50871acd29246281249019c05f6c6a08234fe440578ac7",
       "source": "case-study"
     },
     {
@@ -1376,6 +1376,13 @@
       "path": "publication/history/2026-12-23-commentary-validation.json",
       "sha256": "279379f4c5b85b60650b507de0b3ae8c082b6574c79141fcceb7353634c72615",
       "source": "case-study"
+    },
+    {
+      "path": "publication/history/2026-12-26-audience-binding-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "d8c02a56b25f65dc233f11cd213387bd8b80bc8dd3f2bb5f25befad11c96fc3c",
+      "note": "Local checks for audience observations and broadcast identity."
     },
     {
       "path": "publication/history/2026-12-26-desk-validation.json",
@@ -1903,12 +1910,12 @@
       "kind": "copied"
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/conversation.py",
-      "sha256": "25952c9b7f73e17a9207e5778eae08620ad62b4db1d94e4f95e6c821addccc9e",
+      "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "31935bf9073de64a11e3b86588f8e484c209e30d1aa28b1cec6476ec116feb60"
+      "source_sha256": "0e49fae9506fc08a8ed95b88169431e58cfc059d3aab38b7c203d27ff2b0a87b",
+      "sha256": "12291dbb5c1e82abca8b94a0053db382f7149e64c8d7fc8a0430d82a4bf3617b",
+      "note": "Keep the portable storage initializer and check the origin of owner messages."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -2045,19 +2052,39 @@
     },
     {
       "path": "src/ravora/developer_identity.py",
-      "sha256": "e470ad62cbcf806dfedfa8bf9c6ab6184ed748259aa38ae32e1cacd419c0f6db",
-      "source": "src/ravora/developer_identity.py",
-      "source_sha256": "e470ad62cbcf806dfedfa8bf9c6ab6184ed748259aa38ae32e1cacd419c0f6db",
       "kind": "copied",
-      "note": "Exact source snapshot."
+      "source": "src/ravora/developer_identity.py",
+      "source_sha256": "661a46225d47d856c8ba8187b165e1740759ce3e90b7732dacfd494722426128",
+      "sha256": "661a46225d47d856c8ba8187b165e1740759ce3e90b7732dacfd494722426128"
     },
     {
+      "path": "src/ravora/developer_inbox.py",
       "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
+      "source": "src/ravora/developer_inbox.py",
+      "source_sha256": "5a5f4fca18dca905fdd3f5f273329e82c393dc21e5b2b0ed43f414eefdcec255",
+      "sha256": "5a5f4fca18dca905fdd3f5f273329e82c393dc21e5b2b0ed43f414eefdcec255"
+    },
+    {
       "path": "src/ravora/developer_profile.py",
-      "sha256": "22ab1ef025fa8f3197414247d8a2e08984f43d2c0797e10d5a1f0b270b47fc52",
+      "kind": "copied",
       "source": "src/ravora/developer_profile.py",
-      "source_sha256": "22ab1ef025fa8f3197414247d8a2e08984f43d2c0797e10d5a1f0b270b47fc52"
+      "source_sha256": "48847b5d0ed5c6d2cfd4c76b8162c9ae2e25b4caf4f51151e95ed3d754c03335",
+      "sha256": "48847b5d0ed5c6d2cfd4c76b8162c9ae2e25b4caf4f51151e95ed3d754c03335"
+    },
+    {
+      "path": "src/ravora/developer_reference.py",
+      "kind": "copied",
+      "source": "src/ravora/developer_reference.py",
+      "source_sha256": "03e2ed55d17fa18c1ae70d8fcd3b0bf2b8ea9da29f7acfc92e8b016471256125",
+      "sha256": "03e2ed55d17fa18c1ae70d8fcd3b0bf2b8ea9da29f7acfc92e8b016471256125"
+    },
+    {
+      "path": "src/ravora/developer_views.py",
+      "kind": "adapted",
+      "source": "src/ravora/developer_views.py",
+      "source_sha256": "d9e94c67acf7823559192ca0d703bbf60dab9e8e7aece7f33d94166d2de13476",
+      "sha256": "79b28945a6f78879f233cf977521894311ad27902515ee46c0b9b97879ef18e9",
+      "note": "Project program details and aggregate expenses without granting database permissions."
     },
     {
       "path": "src/ravora/dialogue_router.py",
@@ -2076,20 +2103,19 @@
       "source_sha256": "a89835c47b68f0dfc42595ec3b6f920f40289e9756f5030dbe3d2f1a1ad4367c"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/early_reaction.py",
-      "sha256": "7ca4267ef87b7bbdc09470c07a44cd62ac9058c72489dfb6ed1319d5340f82b1",
+      "kind": "copied",
       "source": "src/ravora/early_reaction.py",
-      "source_sha256": "7ca4267ef87b7bbdc09470c07a44cd62ac9058c72489dfb6ed1319d5340f82b1"
+      "source_sha256": "9b755fda087d0a44c778a26faec52be721be804958de4cbd55ebd55ed4f65052",
+      "sha256": "9b755fda087d0a44c778a26faec52be721be804958de4cbd55ebd55ed4f65052"
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/edge_grpc.py",
-      "sha256": "38df19783c62e12bb932275ebf006dbf6400d12b8ee5a1afedf639c896b6ce62",
+      "kind": "adapted",
       "source": "src/ravora/edge_grpc.py",
-      "source_sha256": "ef6deb68d60724324048498d8a4cd08060c0fe79a5e431c6e7b430e1e340dbae"
+      "source_sha256": "f2008be2268ab5802210ce4227561e9ca0c60fbc3b647774c35acac62207e227",
+      "sha256": "e7aaea38b71c560d98f1b6096d9de4f653f426b548df8c135e62c64ebb25114f",
+      "note": "Use a question-specific context only for the authenticated owner route."
     },
     {
       "kind": "copied",
@@ -2108,28 +2134,27 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/fast_draft.py",
-      "sha256": "e8cdce672671f993bcca940b4aa8219b6af3641d28378cb7de7ed4be86daf4eb",
+      "kind": "copied",
       "source": "src/ravora/fast_draft.py",
-      "source_sha256": "e8cdce672671f993bcca940b4aa8219b6af3641d28378cb7de7ed4be86daf4eb"
+      "source_sha256": "c3231d7dcf1d6b0a5c58897e959f99f359d3b300c42ea779bbc27b46bbcb87ba",
+      "sha256": "c3231d7dcf1d6b0a5c58897e959f99f359d3b300c42ea779bbc27b46bbcb87ba"
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/fast_voice.py",
-      "sha256": "0175a75e3dcb4e5b753a65530f2f220107764dc355793c3e0792eb9dba99fdce",
+      "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
-      "source_sha256": "72e9bcde2518c907af6d9c9840e5dea95d49913e871c00e556812bc09f672e9c"
+      "source_sha256": "06197a59f0531a4768121f08ea09306856901485bd0a828cd1a2ce1eac1fa764",
+      "sha256": "f7a3739b05250a48caa71e353995d7672575da8c565b71bf891f019b6b82a524",
+      "note": "Preserve the offline session and check the owner before sending a draft or reply."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/fast_voice_server.py",
-      "sha256": "a8a4bcb6ff2d8a73096f4a0acaa7929039de361b598717f3bf6e8777257e09ce",
+      "kind": "adapted",
       "source": "src/ravora/fast_voice_server.py",
-      "source_sha256": "379cd7c67a877561fdf66b603f15e1414af24cf4d5e2613eb8b41094003e7ee0"
+      "source_sha256": "83f121b6866a8d7446eb3d240b14b5fcb921a645ecee3cd2a3ad57c2842ff6fe",
+      "sha256": "509e2942b30a19be2f524587efef4b3aafb211c8c3c30ef250b939cb46a42d5e",
+      "note": "Keep the demo server separate from the private voice route."
     },
     {
       "path": "src/ravora/fixture_evidence.py",
@@ -2212,12 +2237,12 @@
       "source_sha256": "ad7f926e47ba2741bd9e6e83f795bd4be65a665b23b77dd1c1971dd3a4f88c6c"
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/input_pipeline.py",
-      "sha256": "c23ea7ca024c7890658cb4e828435addb329789b556956d42bc32c6ebb739623",
+      "kind": "adapted",
       "source": "src/ravora/input_pipeline.py",
-      "source_sha256": "e6ca44bfbd6188601a2b85709242da815e0e7d67e3d56b9ebc38569ef4be308c"
+      "source_sha256": "de08093f4859af1aa77bd8047196b4511d865a1d512a7a8ed6061a70be029469",
+      "sha256": "43c7b373bc423bcc20c125e78a9cb35c72e5a62c434e89b8ee3d0f617a845a7e",
+      "note": "Keep sample input support and isolate owner submissions from chat."
     },
     {
       "path": "src/ravora/input_records.py",
@@ -2771,12 +2796,11 @@
       "source_sha256": "544ee52be13fdb3abcebf6c7f4fafd5697055b5ce1484dfdf6cc5d965765f505"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/llm/openai/voice.py",
-      "sha256": "b24bac4b098ba0e7d13c369e58137feeec20542a6dcc91bb69d9f5ef711b689a",
+      "kind": "copied",
       "source": "src/ravora/llm/openai/voice.py",
-      "source_sha256": "b24bac4b098ba0e7d13c369e58137feeec20542a6dcc91bb69d9f5ef711b689a"
+      "source_sha256": "425900c318c0c9d121db3ea684722cb84b22cd5c700018be3b83e569b0d6ae89",
+      "sha256": "425900c318c0c9d121db3ea684722cb84b22cd5c700018be3b83e569b0d6ae89"
     },
     {
       "kind": "copied",
@@ -2827,12 +2851,11 @@
       "source_sha256": "42427e74c188aa6230fd8bc6a98fa6d1723ad82e7d7c37a99df09243ca77a05c"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/luna_budget.py",
-      "sha256": "359abf04f0e118e90ec29299af6404cfc7bf4bc339eb687c8bf29aa4c2c9cb65",
+      "kind": "copied",
       "source": "src/ravora/luna_budget.py",
-      "source_sha256": "359abf04f0e118e90ec29299af6404cfc7bf4bc339eb687c8bf29aa4c2c9cb65"
+      "source_sha256": "7b9f87090aa4f5cf55b4d9048d9dc16f282a506cced545eadad9ada0a5cd06de",
+      "sha256": "7b9f87090aa4f5cf55b4d9048d9dc16f282a506cced545eadad9ada0a5cd06de"
     },
     {
       "kind": "copied",
@@ -2915,12 +2938,11 @@
       "source_sha256": "9a9bfe7a6d5f416032d09ad0c7e96b7a795c58cabe475cd19dde92127a84a4b1"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/luna_voice.py",
-      "sha256": "564ceba3df6b8b6b1b9f8c67aa56245f1a2e97fcccaea8c23872d31f245aeb77",
+      "kind": "copied",
       "source": "src/ravora/luna_voice.py",
-      "source_sha256": "564ceba3df6b8b6b1b9f8c67aa56245f1a2e97fcccaea8c23872d31f245aeb77"
+      "source_sha256": "92bd81f8c4866ddcd90d46ca66b38f5d045ce6b6458f95def35ae76a7a9a4654",
+      "sha256": "92bd81f8c4866ddcd90d46ca66b38f5d045ce6b6458f95def35ae76a7a9a4654"
     },
     {
       "path": "src/ravora/marked_speech.py",
@@ -2938,12 +2960,11 @@
       "note": "English trend feature preparation, editorial balance, playback or public verification."
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/memory.py",
-      "sha256": "9dcbf276ce0ad14bff5818f3e7f2dedc8a4b331ec2786c9e73285abb46309e5b",
+      "kind": "copied",
       "source": "src/ravora/memory.py",
-      "source_sha256": "9dcbf276ce0ad14bff5818f3e7f2dedc8a4b331ec2786c9e73285abb46309e5b"
+      "source_sha256": "8066fea17b39dc0d6102512d36d054c78b8a515ba21998f28474b1cf937dcca7",
+      "sha256": "8066fea17b39dc0d6102512d36d054c78b8a515ba21998f28474b1cf937dcca7"
     },
     {
       "kind": "copied",
@@ -3425,12 +3446,11 @@
       "source_sha256": "fd8b37fd364745b57302e742dfbacb8467bf04813592cbdb16e42726c2daa39e"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/openai_voice.py",
-      "sha256": "c325895d287a530a80ceb336b2cd15efacc14b96b91f157d9b630d802b47e521",
+      "kind": "copied",
       "source": "src/ravora/openai_voice.py",
-      "source_sha256": "c325895d287a530a80ceb336b2cd15efacc14b96b91f157d9b630d802b47e521"
+      "source_sha256": "c0ec5bfc63c4bb95ccc66a9ffa596c326d0a737c220c7f62cdab260a0871dd00",
+      "sha256": "c0ec5bfc63c4bb95ccc66a9ffa596c326d0a737c220c7f62cdab260a0871dd00"
     },
     {
       "kind": "copied",
@@ -3537,12 +3557,11 @@
       "source_sha256": "21125c7ce6229f1871e245c6c34a76dceed60a711472155a8377b59ddafe9a14"
     },
     {
-      "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/postgres/dialect.py",
-      "sha256": "32d06610e7fefcf3d0465017ed451cb22b0fcdb78a9324bb3d603810d594bd03",
+      "kind": "copied",
       "source": "src/ravora/postgres/dialect.py",
-      "source_sha256": "32d06610e7fefcf3d0465017ed451cb22b0fcdb78a9324bb3d603810d594bd03"
+      "source_sha256": "27b0ccaf870e08d10899e0cbc804baa73f464bf313009b11c1a54e6d82c63973",
+      "sha256": "27b0ccaf870e08d10899e0cbc804baa73f464bf313009b11c1a54e6d82c63973"
     },
     {
       "kind": "adapted",
@@ -3716,9 +3735,9 @@
       "path": "src/ravora/ray_memory.py",
       "kind": "adapted",
       "source": "src/ravora/ray_memory.py",
-      "source_sha256": "f7d188b8cd13e6552db1f2a46d3de6cc5a1ea472dd2e2b800d78db06785d468b",
-      "sha256": "cbe104232d18815aee73f00f7f277968a6fb0b49ee959a0847587eda611fdad2",
-      "note": "Host dialogue, playback timing and separation of fictional and factual memory."
+      "source_sha256": "d338ab413d9a61ff8fdf15372b7416a01f8c60c65613daf8d6fb6a64216df06d",
+      "sha256": "882a4a9266a7a5e5e1d959e6f76dfb0f8b4edd4dbc5397d452aed2e11157c076",
+      "note": "Keep portable paths and restrict personal recall to eligible sources."
     },
     {
       "path": "src/ravora/ray_page.py",
@@ -6251,6 +6270,21 @@
       "note": "Studio runtime or synthetic regression port from the development snapshot."
     },
     {
+      "path": "tests/test_console_budget.py",
+      "kind": "copied",
+      "source": "tests/test_console_budget.py",
+      "source_sha256": "eae1ee7d6b12c53b7b5a8ceae791b7ec164e19fc12a04ad444a713931f18221d",
+      "sha256": "eae1ee7d6b12c53b7b5a8ceae791b7ec164e19fc12a04ad444a713931f18221d"
+    },
+    {
+      "path": "tests/test_console_voice.py",
+      "kind": "adapted",
+      "source": "tests/test_console_voice.py",
+      "source_sha256": "79ba315727ffe2e1270f466ac2395916abb716a70c5c6eac93c6e10c0a90eeb0",
+      "sha256": "0a385b4e9d25a4b350b90ef0f655d990f8c219d3edb03e517655eb3c6fe8bb00",
+      "note": "Exercise an illustrative allowance and month boundary with a simulated transport."
+    },
+    {
       "path": "tests/test_conversation_context.py",
       "kind": "generated",
       "source": "case-study",
@@ -6312,6 +6346,13 @@
       "source_sha256": "161a82fefb1d5093861e62351d99900891cceb273bd720985f58a8b756317adc",
       "sha256": "521075c355af2c70eae00ca15e2aba85a0901722d166c674025f52b321fcdfb7",
       "note": "Offline regression coverage for the portable studio."
+    },
+    {
+      "path": "tests/test_developer_reference.py",
+      "kind": "copied",
+      "source": "tests/test_developer_reference.py",
+      "source_sha256": "5f00f84139329fcffc2e3e3ff24423adfefb9546a9189d25d4ae35c07c55162f",
+      "sha256": "5f00f84139329fcffc2e3e3ff24423adfefb9546a9189d25d4ae35c07c55162f"
     },
     {
       "path": "tests/test_dialogue_router.py",
@@ -6960,12 +7001,12 @@
       "sha256": "65e6dbefdfca1780080d60b3bce89533bf95bd4be2aa2016f1dcdfc266d5391e"
     },
     {
-      "kind": "adapted",
-      "note": "Use synthetic broadcasts to exercise identity conflicts, reconnection, feature review times and restoration.",
       "path": "tests/test_ray_data_trial.py",
-      "sha256": "8022df02c716ffef8a1c7d480c1a926c11456417e1fc4e6d529e22a5092425fe",
+      "kind": "adapted",
       "source": "tests/test_ray_data_trial.py",
-      "source_sha256": "d474bf1466c0a0ee0859d336a2fcbd9dd207ab4daabc8029573e6ec7700f398f"
+      "source_sha256": "5adc1c2c20d30fde27150a303a45c6e261db115fa19dc4b6b9927ec0de3d0224",
+      "sha256": "92f9f6624cd94919ff8b17306a28254290edb33d2c8d4d2af0905ea66e27650f",
+      "note": "Check synthetic owner recall, audience identity, memory expiry and return to SQLite."
     },
     {
       "path": "tests/test_ray_desk.py",

@@ -153,8 +153,12 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         now=time.time()
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
-            source=db.execute('''SELECT s.id,s.is_deleted,s.raw_purged_at,i.session,s.stream_id,s.received_at,s.viewer_key
-                FROM source_events s JOIN comment_inbox i ON i.receipt=s.id WHERE i.turn_id=?''',(turn_id,)).fetchone()
+            private = getattr(self,'private_inputs',None)
+            if private is not None:
+                source=private.consume(db,turn_id,viewer,comment,now)
+            else:
+                source=db.execute('''SELECT s.id,s.is_deleted,s.raw_purged_at,i.session,s.stream_id,s.received_at,s.viewer_key
+                    FROM source_events s JOIN comment_inbox i ON i.receipt=s.id WHERE i.turn_id=?''',(turn_id,)).fetchone()
             status='source_removed' if source and source[1] else 'source_expired' if source and source[2] is not None else 'running'
             db.execute('''INSERT INTO conversation_turns(id,turn_id,source_event_id,viewer,comment,status,started,state,created_at,usage_session)
                 VALUES(?,?,?,?,?,?,?,?,?,?)''',(turn_id,turn_id,source[0] if source else None,viewer,
@@ -180,6 +184,11 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         owner=viewer.partition(':')[2]
         where="t.viewer=? AND t.played=1 AND t.status='completed' AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0"
         args=[viewer]
+        if getattr(self,'console_owner',None) is not None:
+            from ravora.developer_identity import PRIVATE_TURN
+            if viewer != 'cloud:'+self.console_owner:
+                return []
+            where += PRIVATE_TURN
         if owner.partition(':')[0] in DEVELOPER_PLATFORMS:
             where+=''' AND EXISTS(SELECT 1 FROM developer_memory_sources d JOIN source_events s ON s.id=d.event_id
                 WHERE d.event_id=t.source_event_id AND d.owner_key=? AND s.viewer_key=d.owner_key
@@ -215,6 +224,9 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         with self.connect() as db:
             rows=db.execute('SELECT t.comment,t.reply FROM '+lookup+' WHERE '+where+
                             ' ORDER BY t.rowid DESC LIMIT ?',(*args,count*4 if turn_id or developer_session else count)).fetchall()
+        if getattr(self,'console_owner',None) is not None:
+            from ravora.developer_reference import safe
+            rows = [(q,a) for q,a in rows if safe(q) and safe(a)]
         if turn_id is not None or developer_session:
             viewer_chat = owner.partition(':')[0] in VIEWER_PLATFORMS
             eligible = []
@@ -1161,7 +1173,8 @@ class _SpeechTurn:
             )
             if not self.take
             and not self.session_mode
-            and self.rag
+            and (self.rag or (self.developer_speaker and
+                 getattr(controller.store, 'needs_reference', lambda _: False)(self.comment)))
             and controller.s.memory_enabled
             and controller.s.context_enabled
             else []

@@ -64,6 +64,151 @@ class DataTrial(unittest.TestCase):
             mode='cloud',
         )
 
+    def test_private_program_and_owner_lookup(self):
+        from ravora.context_prompt import context_text
+        from ravora.developer_identity import viewer_key
+        from ravora.developer_profile import PrivateConsoleMemory
+        from ravora.developer_views import create_views, VIEWS
+        from ravora.postgres.store import _PostgresBackend
+        from test_developer_reference import bind, lookup
+
+        class Console(_PostgresBackend, PrivateConsoleMemory):
+            pass
+
+        console = self.enterContext(closing(Console(self.db, self.path)))
+        console.profile = None
+        console.console_owner = viewer_key('developer', 'example-owner')
+        stamp = int(time.time())
+        with console.connect() as db:
+            create_views(db.connection)
+            for name in VIEWS:
+                db.execute('SELECT * FROM ' + name + ' LIMIT 1').fetchall()
+            db.execute(
+                """INSERT INTO twitch_schedule_runs(scheduled_start,arm,claimed_at,result)
+                       VALUES(?,?,?,?)""",
+                (stamp, 'ja-19', stamp, 'finished'),
+            )
+            article = json.dumps(
+                dict(
+                    edition=dict(title='有馬記念', publisher='試験報道'),
+                    sentences=['中山競馬場で開かれるレースです。'],
+                )
+            )
+            db.execute(
+                """INSERT INTO news_stories(slot,pickup,status,listed,prepared,article,bank)
+                       VALUES(?,?,'ready',1,?,?,?)""",
+                (stamp, 'topic', stamp, article, stamp),
+            )
+        inbox, comment, turn = bind(console, '植物園で花を見たよ。')
+        with closing(inbox):
+            console.finish(turn, 'ハスが大きいね。', 'completed', {})
+            console.played(turn, scope='cloud', relationship_enabled=False, developer_id='example-owner')
+            inbox.finish(comment.receipt, 'played')
+        self.assertIn('ハス', context_text(lookup(console, '植物園の話を覚えてる？')))
+        self.assertIn('ja-19', context_text(lookup(console, '今日の配信は？')))
+        self.assertIn('中山競馬場', context_text(lookup(console, '有馬記念の原稿は？')))
+        self.assertNotIn('中山競馬場', context_text(lookup(console, '有馬記念のコメントは？')))
+        self.assertIn('直近60分', context_text(lookup(console, '費用は？')))
+
+    def test_private_played_articles_use_only_verified_public_audio(self):
+        from ravora.context_prompt import context_text
+        from ravora.developer_identity import viewer_key
+        from ravora.developer_profile import PrivateConsoleMemory
+        from ravora.developer_views import create_views
+        from ravora.postgres.store import _PostgresBackend
+        from test_developer_reference import lookup
+
+        class Console(_PostgresBackend, PrivateConsoleMemory):
+            pass
+
+        console = self.enterContext(closing(Console(self.db, self.path)))
+        console.profile = None
+        console.console_owner = viewer_key('developer', 'example-owner')
+        now = int(time.time())
+        with console.connect() as db:
+            create_views(db.connection)
+            db.execute(
+                """INSERT INTO studio_sessions(session,platform,mode,sample_rate,fps,prefetch,chat_source,started)
+                          VALUES('lab','twitch','cloud',48000,30,2,'disabled',?)""",
+                (now - 90,),
+            )
+            db.execute(
+                """INSERT INTO twitch_schedule_runs(scheduled_start,arm,claimed_at,result,session)
+                          VALUES(?,'ja-19',?,'finished','lab')""",
+                (now - 90, now - 90),
+            )
+
+            def insert(n, title, body, source='ray-initiative', status='played', expiry=3600):
+                stamp, key = now - 70 + n, 'story' + str(n)
+                db.execute(
+                    """INSERT INTO source_events(id,platform,external_event_id,stream_id,viewer_key,text,
+                           received_at,expires_at) VALUES(?,?,?,'lab','sample','非公開の入力',?,?)""",
+                    (key, source, key, stamp, now + expiry),
+                )
+                details = json.dumps(
+                    {'conversation_series': {'article': {'title': title}}, 'other': '非公開の値'}
+                )
+                db.execute(
+                    """INSERT INTO conversation_turns(id,viewer,comment,reply,status,played,started,metrics,
+                           turn_id,source_event_id,usage_session) VALUES(?,'cloud:sample','非公開の入力',
+                           '未再生の原稿','completed',1,'now',?,?,?,'lab')""",
+                    (key, details, key, key),
+                )
+                db.execute(
+                    """INSERT INTO studio_inputs(receipt,session,source,viewer,published,received,status,turn_id,
+                           played_at,first_sample,end_sample,first_written,last_written)
+                           VALUES(?,'lab',?,'sample',?,?,?,?,?,1,100,?,?)""",
+                    (key, source, stamp, stamp, status, key, stamp, stamp, stamp + 1),
+                )
+                db.execute(
+                    """INSERT INTO studio_program_units(turn_id,session,phase,opened,clip_samples)
+                            VALUES(?,'lab','discussion',?,99)""",
+                    (key, stamp),
+                )
+                db.execute(
+                    """INSERT INTO utterances(utterance_id,turn_id,chunk_index,text,duration_seconds,status,
+                            created_at,playback_ack_at) VALUES(?,?,0,?,1,'playback_acknowledged',?,?)""",
+                    (key, key, body, stamp, stamp + 1),
+                )
+
+            insert(1, '江戸の歴史', '期限切れ本文', expiry=-1)
+            insert(2, '鉄道の話', '新幹線の試運転')
+            insert(3, '植物園', '睡蓮の花')
+            insert(4, '植物園', '熱帯の花')
+            insert(5, '異物', '本人以外の入力への返答', source='twitch')
+            insert(6, '異物', '未送出本文', status='failed')
+            insert(7, '異物', '反応由来の内容')
+            db.execute(
+                """INSERT INTO context_retrievals(turn_id,context_id,tier,source_event_id,position,
+                          context_chars,context_prepared,selected_at) VALUES('story7','old',2,'story5',0,5,1,?)""",
+                (now,),
+            )
+            rows = db.execute('SELECT title,passage FROM ray_console_articles ORDER BY spoken').fetchall()
+            self.assertEqual(
+                rows,
+                [
+                    ('江戸の歴史', ''),
+                    ('鉄道の話', '新幹線の試運転'),
+                    ('植物園', '睡蓮の花'),
+                    ('植物園', '熱帯の花'),
+                ],
+            )
+        result = context_text(lookup(console, '一つ前の記事で何を話した？'))
+        self.assertIn('新幹線', result)
+        for forbidden in [
+            '植物園',
+            '睡蓮',
+            '異物',
+            '未再生',
+            '期限切れ',
+            '非公開',
+            '本人以外',
+            '未送出',
+            '反応由来',
+        ]:
+            self.assertNotIn(forbidden, result)
+        self.assertIn('睡蓮', context_text(lookup(console, '睡蓮の話題は覚えてる？')))
+
     def test_luna_indexes_use_native_catalog_and_never_repair(self):
         from ravora.llm import ledger
         from ravora.luna_program import PILOT_INDEXES
@@ -515,6 +660,76 @@ class DataTrial(unittest.TestCase):
                 db.execute('SELECT status,played FROM conversation_turns WHERE id=?', ('first',)).fetchone(),
                 ('cancelled', 0),
             )
+
+    def test_character_expiry_only_advances_on_new_played_evidence(self):
+        from ravora import ray_memory
+        from ravora.comments import Comment, CommentInbox
+
+        now = time.time()
+        stamp = now
+        inbox = self.enterContext(closing(CommentInbox(self.store, scope='cloud', clock=lambda: stamp)))
+        memories = ray_memory.CharacterMemory(self.store, 'cloud')
+
+        def exchange(turn, day=0, *, played=True):
+            nonlocal stamp
+            stamp = now + day * 86400
+            text = 'Let us talk about science next time.'
+            comment = Comment('twitch', 'slot', turn, 'sample', 'test', text, stamp)
+            self.assertEqual(inbox.put(comment), 'queued')
+            self.assertTrue(inbox.bind(inbox.take()['receipt'], turn))
+            self.store.start(turn, 'cloud:' + comment.viewer, text)
+            self.store.finish(turn, 'We can continue with science next time.', 'completed', {})
+            if played:
+                self.assertTrue(
+                    self.store.played(turn, scope='cloud', memory_enabled=False, relationship_enabled=False)
+                )
+            inbox.finish(comment.receipt, 'played' if played else 'cancelled')
+
+        def current():
+            with self.store.connect() as db:
+                return db.execute(
+                    'SELECT memory_id, expires_at, status FROM character_memories WHERE kind=? AND topic=?',
+                    ('goal', 'science'),
+                ).fetchone()
+
+        def promote(turn):
+            # Only one contribution per topic, owner and JST day.
+            with patch.object(ray_memory, 'time', wraps=time) as clock:
+                clock.time.return_value = stamp
+                return memories.promote(turn)
+
+        exchange('unplayed', played=False)
+        self.assertEqual(memories.promote('unplayed'), 0)
+        self.assertIsNone(current())
+        exchange('first')
+        self.assertEqual(promote('first'), 1)
+        key, expiry, status = current()
+        self.assertEqual(status, 'active')
+        self.assertEqual(expiry, now + 30 * 86400)
+
+        # A replay cannot extend a deadline. A later existing deadline must survive a new turn.
+        with self.store.connect() as db:
+            db.execute('UPDATE character_memories SET expires_at=? WHERE memory_id=?', (now + 3600, key))
+        self.assertEqual(promote('first'), 0)
+        self.assertEqual(current()[1], now + 3600)
+        exchange('second', 1)
+        self.assertEqual(promote('second'), 1)
+        self.assertEqual(current()[1], now + 31 * 86400)
+        later = now + 90 * 86400
+        with self.store.connect() as db:
+            db.execute('UPDATE character_memories SET expires_at=? WHERE memory_id=?', (later, key))
+        exchange('third', 2)
+        self.assertEqual(promote('third'), 1)
+        self.assertEqual(current(), (key, later, 'active'))
+        with self.store.connect() as db:
+            self.assertEqual(
+                db.execute('SELECT MAX(expires_at) FROM character_memories WHERE memory_id=?', (key,)).fetchone(),
+                (later,),
+            )
+        memories.delete(key)
+        exchange('fourth', 3)
+        self.assertEqual(promote('fourth'), 0)
+        self.assertEqual(current(), (key, later, 'deleted'))
 
     def test_recent_is_scoped_and_checks_revocation_in_postgres(self):
         from ravora.comments import Comment, CommentInbox

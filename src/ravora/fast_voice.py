@@ -363,7 +363,8 @@ class FastVoiceSession:
             self.s = settings_for_voice(self.s)
         self.mic_trial=bool(mock and getattr(clients,'mic_trial',False))
         self.phone_aligner=phone_aligner;self.dialogue_reactions=dialogue_reactions
-        self.inbox=CommentInbox(store,capacity=settings.comment_queue_size,ttl=settings.comment_ttl,
+        inbox_type = getattr(store, 'private_inputs', CommentInbox)
+        self.inbox=inbox_type(store,capacity=settings.comment_queue_size,ttl=settings.comment_ttl,
             scope=self.s.mode,relationships_enabled=self.s.memory_enabled and self.s.relationship_enabled)
         self.records=InputRecords(store,self.inbox.session,'mock' if mock else 'cloud',reaction_limit=self.s.early_reaction_max_requests)
         self.memory=MemoryWorker(store,self.s);self.memory.wake();self.fence=TurnFence();self.token=None;self.task=None
@@ -393,7 +394,9 @@ class FastVoiceSession:
         return self.clients.local_speech(language) if isinstance(self.clients,EdgeClients) else None
     def reply_prompt(self, language, text, *, spoken):
         extra = ''
-        if (language == 'ja-JP' and not self.mock and self.s.memory_enabled
+        # The dedicated voice request supplies its own style. Do not fetch
+        # another provider's prompt or broadcast history for this route.
+        if (self.luna is None and language == 'ja-JP' and not self.mock and self.s.memory_enabled
                 and self.s.developer_id and not self.initiative):
             from ravora.ray_speech import conversation_choice
             owner = self.s.mode + ':' + viewer_key('developer', self.s.developer_id)
@@ -1231,6 +1234,8 @@ class FastVoiceSession:
                 route_history += self.store.opening_history(self.character,self.character_epoch,self.s.mode)
                 route = self.character.route(self.character_epoch,text,route_history,initiative=self.initiative)
             rag = route.allow_retrieval(metrics, text)
+            owner_lookup = (developer_speaker and self.s.memory_enabled and self.s.context_enabled
+                            and getattr(self.store, 'needs_reference', lambda _: False)(text))
             semantic_enabled=rag and self.s.memory_enabled and self.s.semantic_memory_mode!='off'
             candidates = ()
             if semantic_enabled:
@@ -1276,6 +1281,21 @@ class FastVoiceSession:
                 usage={}
                 generation_started=False
                 try:
+                    if getattr(self.store, 'console_allowance', None) is not None:
+                        from ravora.developer_reference import held
+                        if held(text):
+                            if draft:
+                                draft.discard()
+                            metrics['private_input_held'] = True
+                            line = ('個人情報や投稿の内容は扱わないようにしているの。' if language == 'ja-JP'
+                                    else 'I keep sensitive details and viewer messages private.')
+                            output = PublicOutput(line,'neutral','none')
+                            reply.append(line)
+                            metrics.update(characters=len(line),first_text_ms=elapsed(),public_output_ready_ms=elapsed())
+                            await emit({'kind':'character_action',**output.action()})
+                            await emit({'kind':'text','text':line})
+                            await put(output)
+                            return
                     # Bound the final JEV wait independently of provider setup.
                     wait_started=time.monotonic()
                     if self.early.candidates:
@@ -1307,11 +1327,14 @@ class FastVoiceSession:
                     self.store.record_retrievals(turn,notes,context_prepared=True,strategy=strategy,call_id=call)
                     metrics['memory_ids']=[x['memory_id'] for x in notes]
                     def read_context():
-                        if not (rag and self.s.memory_enabled and self.s.context_enabled):return []
+                        if not (owner_lookup or (rag and self.s.memory_enabled and self.s.context_enabled)):return []
                         return self.store.recall_context(viewer,text,scope=self.s.mode,developer_id=self.s.developer_id,
                             limit=self.s.context_max_items,max_chars=self.s.context_max_chars,turn_id=turn)
                     history,context=load_speech_background(self.s,text,bool(self.early.candidates),semantic_decision,
-                        lambda:self.store.history(self.s.mode+':'+viewer,self.s.memory_turns,turn_id=turn),read_context,selected=notes)
+                        lambda:self.store.history(self.s.mode+':'+viewer,self.s.memory_turns,turn_id=turn),
+                        (lambda: []) if owner_lookup else read_context,selected=notes)
+                    if owner_lookup:
+                        context = read_context()
                     ground = dialogue_evidence(text, history) if not self.initiative and self.character else None
                     opening = (self.store.opening_history(self.character,self.character_epoch,self.s.mode)
                                if self.followup is None else [])

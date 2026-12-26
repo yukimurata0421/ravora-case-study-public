@@ -22,7 +22,8 @@ class PreparedReply:
 
 class InputPipeline:
     def __init__(self,settings,store,bridge,fixtures,*,memory_fixture_comments=None):
-        self.s=settings;self.bridge=bridge;self.inbox=CommentInbox(store,capacity=settings.comment_queue_size,ttl=settings.comment_ttl,
+        inbox_type = getattr(store, 'private_inputs', CommentInbox)
+        self.s=settings;self.bridge=bridge;self.inbox=inbox_type(store,capacity=settings.comment_queue_size,ttl=settings.comment_ttl,
             scope=settings.mode,relationships_enabled=settings.memory_enabled and settings.relationship_enabled)
         self.fixtures=fixtures;self.stop=threading.Event();self.reader=None;self.thread=None
         self.last_source=None

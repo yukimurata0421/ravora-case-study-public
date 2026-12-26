@@ -7,12 +7,11 @@ import re
 import time
 import unicodedata
 
-from ravora.context_prompt import context_text
+from ravora import developer_reference
 from ravora.conversation import MemoryStore
 from ravora.database import Connection, route
 from ravora.developer_identity import viewer_key
 from ravora.gemini_memory import source_block_reason
-from ravora.llm.ledger import LunaDispatch, require_current
 from ravora.memory import safe_summary
 
 CATEGORIES = ('Identity', 'Values', 'Preferences', 'Relationship')
@@ -111,26 +110,55 @@ class DeveloperProfile:
         return [(item,event) for _,item,event in ranked]
 
 
+class OwnerExcerpts(list):
+    """Issued only after lookup has been bound to an active console turn."""
+    def __init__(self, items, query):
+        super().__init__(items)
+        self.query = query
+        self._selected = tuple(dict(item) for item in items)
+
+    def projection(self, query):
+        if query != self.query:
+            raise ValueError('CONSOLE_EXCERPTS_WRONG_QUESTION')
+        # Never serialize the general retrieval dictionaries, IDs or provenance.
+        result = []
+        for item in self._selected:
+            if item.get('kind') not in (developer_reference.PRIVATE, PRIVATE_KIND):
+                continue
+            row = {k: item[k] for k in ('subject', 'source', 'text') if k in item}
+            if 'text' in row and all(developer_reference.safe(v) for v in row.values()):
+                for key, fmt in (('jst','%Y-%m-%d %H:%M'),('as_of','%Y-%m-%d')):
+                    if key in item:
+                        row[key] = datetime.strptime(item[key],fmt).strftime(fmt)
+                result.append(row)
+        return result
+
+
 class PrivateConsoleMemory(MemoryStore):
     """Only the authenticated one-to-one console constructs this store."""
-    def __init__(self, path, profile):
+    def __init__(self, path, profile, owner):
         super().__init__(path)
         self.profile = profile
+        self.console_owner = owner
+
+    @staticmethod
+    def needs_reference(query):
+        return developer_reference.explicit(query) or bool(developer_reference.EXCLUDED.search(normalized(query)))
 
     def _input(self, turn, viewer, developer_id, text):
-        if viewer != viewer_key('developer',developer_id):
+        if not developer_id or viewer != self.console_owner or viewer != viewer_key('developer',developer_id):
             return None
         with self.connect() as db:
             return db.execute("""SELECT s.id,s.received_at FROM conversation_turns t
                 JOIN source_events s ON s.id=t.source_event_id JOIN developer_memory_sources d ON d.event_id=s.id
                 WHERE t.turn_id=? AND t.status='running' AND t.viewer=? AND t.comment=s.text AND s.text=? AND s.platform='developer'
                 AND s.viewer_id=? AND s.viewer_key=? AND d.owner_key=s.viewer_key
-                AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>unixepoch()""",
-                (turn, 'cloud:'+viewer, text, developer_id, viewer)).fetchone()
+                AND s.is_deleted=0 AND s.raw_purged_at IS NULL AND s.expires_at>?""",
+                (turn, 'cloud:'+viewer, text, developer_id, viewer,time.time())).fetchone()
 
     def start(self, turn_id, viewer, comment, *, developer_id=None, **options):
         verified = super().start(turn_id,viewer,comment,developer_id=developer_id,**options)
-        if not verified:
+        if not verified or self.profile is None:
             return verified
         edit = EDIT.fullmatch(comment.strip())
         correction = CORRECTION.fullmatch(comment.strip())
@@ -152,70 +180,83 @@ class PrivateConsoleMemory(MemoryStore):
             except ValueError:
                 return verified
             if subject.strip():
-                self.profile.write(owner,[(category,subject,[],statement)],source[1],event=source[0])
+                if developer_reference.safe(subject) and developer_reference.safe(statement):
+                    self.profile.write(owner,[(category,subject,[],statement)],source[1],event=source[0])
         return verified
 
     def recall_context(self,viewer,query,*,scope,developer_id,limit=8,max_chars=3600,turn_id=None):
-        context = super().recall_context(viewer,query,scope=scope,developer_id=developer_id,limit=limit,
-                                         max_chars=max_chars,turn_id=turn_id)
+        if type(limit) is not int or not 3<=limit<=12 or type(max_chars) is not int or not 1200<=max_chars<=8000:
+            raise ValueError('INVALID_CONTEXT_LIMITS')
         source = self._input(turn_id,viewer,developer_id,query) if scope=='cloud' and turn_id else None
-        if not source or not query.strip() or source_block_reason(query) or asks_about_ray(normalized(query)):
-            return context
+        if not source or not query.strip() or len(query)>1000 or source_block_reason(query):
+            return []
         notes = []
-        with self.connect() as db:
-            for item,event in self.profile.matches(viewer,query,source[1]):
-                if event and not db.execute("""SELECT 1 FROM source_events WHERE id=?
-                        AND platform='developer' AND viewer_key=? AND is_deleted=0""",(event,viewer)).fetchone():
-                    continue
-                if len(context_text(notes+[item])) <= max_chars//2:
+        if (self.profile is not None and not asks_about_ray(normalized(query))
+                and not developer_reference.EXCLUDED.search(normalized(query))):
+            with self.connect() as db:
+                for item,event in self.profile.matches(viewer,query,source[1]):
+                    if not developer_reference.safe(item['subject']):
+                        continue
+                    if event and not db.execute("""SELECT 1 FROM source_events s
+                            JOIN developer_memory_sources d ON d.event_id=s.id AND d.owner_key=s.viewer_key
+                            WHERE s.id=? AND s.platform='developer' AND s.viewer_key=? AND s.viewer_id=?
+                            AND s.is_deleted=0""",(event,viewer,developer_id)).fetchone():
+                        continue
                     notes.append(item)
-                if len(notes)==3:
-                    break
-        if not notes:
-            return context
-        notes[0]['interpretation'] = USAGE
-        selected = []
-        for item in notes + context:
-            if len(selected)<limit and len(context_text(selected+[item]))<=max_chars:
-                selected.append(item)
-        return selected
+            if notes:
+                notes[0]['interpretation'] = USAGE
+        result = developer_reference.references(self,viewer,developer_id,query,source[1],notes,limit,max_chars)
+        if not result or self._input(turn_id,viewer,developer_id,query)!=source:
+            return []
+        return OwnerExcerpts(result,query) if getattr(self, 'console_allowance', None) else result
 
     def record_context_retrievals(self,turn,entries,*,call_id,prepared):
         # Profile notes have their own dated provenance. A seed is not a spoken turn.
-        super().record_context_retrievals(turn,[e for e in entries if e['kind']!=PRIVATE_KIND],
-                                          call_id=call_id,prepared=prepared)
-
-
-class LunaConsoleMemory(LunaDispatch, MemoryStore):
-    """高速会話の台帳。配信専用の予算処理は使用しない。"""
-
-
-class LunaPrivateMemory(LunaDispatch, PrivateConsoleMemory):
-    """本人用の記憶と訂正は端末内で扱う。"""
+        linked = [e for e in entries if e['kind'] not in (PRIVATE_KIND,developer_reference.PRIVATE)]
+        if linked:
+            super().record_context_retrievals(turn,linked,call_id=call_id,prepared=prepared)
 
 
 def console_store(path, settings, mode, *, luna_limits=None, readonly=False):
     profile = Path(path).parent / 'developer-profile' / 'notes.sqlite3'
     selected = route(path)
-    private = (mode=='cloud' and settings.memory_enabled and settings.context_enabled
-               and (selected.site.profile if selected else profile.is_file()))
+    if selected is not None and mode!='cloud':
+        raise ValueError('CLOUD_ONLY_DATA_BINDING')
+    private = mode=='cloud' and settings.memory_enabled and settings.context_enabled and settings.developer_id
+    if private:
+        owner = viewer_key('developer',settings.developer_id)
+        present = selected.site.profile if selected else profile.is_file()
+        notes = DeveloperProfile(profile) if present else None
     if luna_limits is not None:
         from ravora import luna_budget
+        from ravora.llm.ledger import LunaDispatch, require_current
         from ravora.llm.openai.voice import settings_for_voice
         if mode != 'cloud' or settings_for_voice(settings) != settings:
             raise ValueError('LUNA_VOICE_SETTINGS_MISMATCH')
-        cls = LunaPrivateMemory if private else LunaConsoleMemory
+        class VoiceStore(LunaDispatch, PrivateConsoleMemory if private else MemoryStore):
+            pass
         # 旧版も開くDBを会話の起動で自動更新したり、空の台帳で上限を再開したりしない。
-        store = cls.existing(path, readonly=readonly)
+        store = VoiceStore.existing(path, readonly=readonly)
         with store.connect() as db:
             db.execute('BEGIN')
             require_current(db)
             luna_budget.usage(db, time.time(), luna_limits)
         if private:
-            store.profile = DeveloperProfile(profile)
-        return store
-    if readonly:
+            store.profile,store.console_owner = notes,owner
+        if isinstance(luna_limits, luna_budget.ConsoleLimits):
+            if not private:
+                raise ValueError('MISSING_CONSOLE_OWNER')
+            store.console_allowance = luna_limits
+    elif readonly:
         raise ValueError('LUNA_VOICE_LIMITS_REQUIRED')
-    if private:
-        return PrivateConsoleMemory(path, DeveloperProfile(profile))
-    return MemoryStore(path)
+    else:
+        store = PrivateConsoleMemory(path,notes,owner) if private else MemoryStore(path)
+    if selected is not None:
+        from contextlib import nullcontext
+        if not settings.developer_id:
+            raise ValueError('MISSING_CONSOLE_OWNER')
+        from ravora.developer_inbox import PrivateInputs
+        store.console_owner = viewer_key('developer',settings.developer_id)
+        store.private_inputs = PrivateInputs(store.console_owner)
+        store.voice_input_connection = nullcontext
+    return store

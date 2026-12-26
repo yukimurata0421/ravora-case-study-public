@@ -100,7 +100,7 @@ def translate(statement):
     sql = re.sub(r'\? IS (NOT )?NULL', r'?::text IS \1NULL', sql, flags=re.I)
     # 集計MAXは変換しない。
     sql = re.sub(
-        r'\bMAX\((attempted|ended|selected|name_missing|updated_at|[0-9]+),', r'greatest(\1,', sql, flags=re.I
+        r'\bMAX\((attempted|ended|selected|name_missing|updated_at|expires_at|[0-9]+),', r'greatest(\1,', sql, flags=re.I
     )
     sql = re.sub(r'\bIS\s+\?', 'IS NOT DISTINCT FROM ?', sql, flags=re.I)
     sql = re.sub(r'\bIS NOT\s+\?', 'IS DISTINCT FROM ?', sql, flags=re.I)

@@ -46,6 +46,22 @@ class Limits:
             raise ValueError('INVALID_LUNA_DEVELOPMENT')
 
 
+@dataclass(frozen=True)
+class ConsoleLimits(Limits):
+    """One independent allowance for the owner console, across turns and restarts."""
+
+    def __post_init__(self):
+        super().__post_init__()
+        if (self.development_sha256 is not None or not 0 < self.total <= 1_000_000
+                or not 0 < self.hour <= HOUR or not 0 < self.day <= DAY):
+            raise ValueError('INVALID_CONSOLE_ALLOWANCE')
+
+
+_CONSOLE = """(COALESCE(json_extract(summary,'$.luna_account'),'')='owner_voice_v1'
+               AND operation='stream_generate'
+               AND COALESCE(json_extract(summary,'$.purpose'),'') IN ('voice_reply','voice_draft'))"""
+
+
 def comparison_balance(db, now):
     """共有台帳に既にある開発試験。専用の親行、送信と利用記録が揃ったものに限定する。"""
     rows = db.execute("""SELECT p.id,p.turn_id,t.usage_session,p.state,p.prepared,
@@ -87,6 +103,10 @@ def usage(db, now, limits=None):
     """前準備・別枠・失敗も含む。送信時刻を固定し、日付や起動単位でリセットしない。"""
     # PostgreSQLは同じ行の生成列を参照する。時間窓と精算条件は両DBで共通。
     bookings = getattr(type(db),'luna_bookings',_BOOKINGS)
+    # The all-accounts audit keeps every row. A named limit excludes only new
+    # voice reservations explicitly tagged by the dispatch transaction below.
+    if limits is not None:
+        bookings += (' AND ' if isinstance(limits, ConsoleLimits) else ' AND NOT ') + _CONSOLE
     row = db.execute(f"""WITH bookings AS ({bookings})
         SELECT COALESCE(SUM(COALESCE(charged,held)) FILTER (WHERE sent>?),0),
              COALESCE(SUM(COALESCE(charged,held)) FILTER (WHERE sent>?),0),
@@ -119,8 +139,15 @@ def reserve(store, key, size, output, attempts, limits, *, check=None, news=None
             JOIN conversation_turns t ON t.turn_id=p.turn_id
             WHERE p.id=? AND p.provider='openai' AND a.provider=p.provider AND a.mode='cloud'
                 AND p.state='prepared' AND a.status=p.state AND t.status='running'
+                AND json_extract(p.summary,'$.luna_account') IS NULL
                 AND p.operation='stream_generate' AND p.attempted=0 AND a.attempted=0""", (key,)).fetchone()
         profile = PROFILES.get(row[4]) if row else None
+        console = isinstance(limits, ConsoleLimits)
+        account = getattr(store, 'console_allowance', None)
+        if (console or account is not None) and (
+                not console or account != limits or not row or row[4] not in VOICE_ACTIONS
+                or not getattr(store, 'console_owner', None)):
+            raise ProviderError('INVALID_CONSOLE_ALLOWANCE')
         if row and row[4] in VOICE_ACTIONS and (not callable(check) or store.scheduled_budget
                                                or getattr(store,'luna_only',False) is not True):
             raise ProviderError('LUNA_SOURCE_UNAVAILABLE')
@@ -149,6 +176,9 @@ def reserve(store, key, size, output, attempts, limits, *, check=None, news=None
             check(db, row[5], row[4], hold)
         if news is not None:
             news.admit(db, key, hold, now)
+        if console:
+            db.execute("UPDATE provider_calls SET summary=json_set(summary,'$.luna_account',?) WHERE id=?",
+                       ('owner_voice_v1', key))
         db.execute("""UPDATE provider_calls SET summary=json_set(summary,
                 '$.openai_reserved_microusd',?,'$.luna_sent_at',?) WHERE id=?""", (hold,now,key))
         store._call_state(db, key, 'dispatched', attempted=True)

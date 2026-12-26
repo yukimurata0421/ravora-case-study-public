@@ -1,0 +1,55 @@
+{
+  "status": "PASS_PUBLIC_AUDIENCE_BINDING",
+  "validated_at_jst": "2026-12-26T19:14:42+09:00",
+  "scope": "Targeted local tests with synthetic broadcast IDs. The storage rehearsal records repeated live observations and distinguishes conflicting IDs from a verified reconnection. The observation tests run separately on SQLite.",
+  "checks": {
+    "storage_rehearsal": {
+      "source": "synthetic",
+      "postgresql": "18.7",
+      "pgvector": "0.8.1",
+      "redis": "8.0.5",
+      "duckdb": "1.5.6",
+      "checks": 28,
+      "restore": {
+        "source": "synthetic",
+        "tables": 87,
+        "sequences": 20,
+        "matched": true,
+        "new_turn": true,
+        "unknown_preserved": true
+      },
+      "redis_stop_fallback": true,
+      "unknown_retained_after_restart": true,
+      "return_to_sqlite": true,
+      "zero_viewers_recorded": true,
+      "repeated_id_accepted": true,
+      "unverified_change_blocked": true,
+      "fresh_connection_required": true,
+      "rollover_confirmed": true
+    },
+    "studio_observations": {
+      "3.11.18": {
+        "discovered": 8,
+        "passed": 7,
+        "skipped": 1,
+        "failures": 0,
+        "errors": 0
+      },
+      "3.13.18": {
+        "discovered": 8,
+        "passed": 8,
+        "skipped": 0,
+        "failures": 0,
+        "errors": 0
+      }
+    },
+    "selected_files": {
+      "added": 1,
+      "updated": 3,
+      "total_hashed": 949,
+      "unlisted": 0
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0
+}

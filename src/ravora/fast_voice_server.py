@@ -81,6 +81,9 @@ class FastVoiceServer:
                  default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation=None,luna=None):
         self.presentation = 'console'
         self.demo_assets,self.demo_avatar=avatar_binding or ({},None)
+        if getattr(store,'console_allowance',None) is not None and (
+                luna is None or luna.limits != store.console_allowance):
+            raise EdgeError('INVALID_LUNA_VOICE_BINDING')
         if luna is not None:
             from ravora.llm.openai.voice import settings_for_voice
             if mode != 'cloud' or clients is not None:

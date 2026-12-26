@@ -71,11 +71,26 @@ class CharacterMemory:
             traits = json.loads(row[0]) if row else list(TRAITS)
             if not isinstance(traits, list) or set(traits) != set(TRAITS):
                 raise ValueError('CHARACTER_PROFILE_INVALID')
+            owner = getattr(self.store, 'console_owner', None)
+            params = (self.scope, time.time())
+            private = ''
+            if owner is not None:
+                # Only operator settings and this owner's experiences are eligible.
+                private = """ AND m.owner_hash IN ('',?)
+                    AND (EXISTS(SELECT 1 FROM character_preference_history h
+                                WHERE h.memory_id=m.memory_id AND h.reason='operator_update')
+                         OR EXISTS(SELECT 1 FROM character_experiences x WHERE x.memory_id=m.memory_id))
+                    AND NOT EXISTS (
+                        SELECT 1 FROM character_experiences x WHERE x.memory_id=m.memory_id
+                        AND NOT EXISTS (SELECT 1 FROM developer_memory_sources d JOIN source_events e ON e.id=d.event_id
+                            WHERE d.event_id=x.event_id AND d.owner_key=? AND e.viewer_key=d.owner_key
+                            AND e.platform='developer' AND e.is_deleted=0))"""
+                params += (owner_hash(self.scope,owner),owner)
             rows = db.execute("""SELECT m.memory_id,owner_hash,kind,topic,strength,importance,
                     EXISTS(SELECT 1 FROM character_preference_history h WHERE h.memory_id=m.memory_id
                            AND h.reason='operator_update')
                 FROM character_memories m WHERE scope=? AND status='active' AND expires_at>?
-                ORDER BY importance DESC,updated_at DESC LIMIT 64""", (self.scope, time.time())).fetchall()
+                """+private+" ORDER BY importance DESC,updated_at DESC LIMIT 64", params).fetchall()
         return tuple(dict(zip(('id','owner_hash','kind','topic','strength','importance','configured'), r))
                      for r in rows if r[3] in TOPICS)
 

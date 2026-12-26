@@ -48,11 +48,32 @@ PROFILES = {
 }
 
 
+def _unit_credential(path, fd, info):
+    """Only a root-managed read-only service credential for this UID."""
+    import struct
+    path = Path(path)
+    if (path.name != 'ravora-luna' or path.parent.parent != Path('/run/credentials')
+            or str(path.parent) != os.environ.get('CREDENTIALS_DIRECTORY')
+            or not path.parent.name.endswith('.service') or path.resolve(strict=True) != path
+            or not os.getuid() or info.st_uid or info.st_gid or stat.S_IMODE(info.st_mode) != 0o440
+            or not (os.fstatvfs(fd).f_flag & os.ST_RDONLY)):
+        return False
+    directory = path.parent.stat()
+    if directory.st_uid or directory.st_gid or stat.S_IMODE(directory.st_mode) != 0o550:
+        return False
+    # Linux POSIX ACL: only the owner and this service user may read the file.
+    acl = os.getxattr(fd,'system.posix_acl_access')
+    any_id = 0xffffffff
+    return acl[:4] == struct.pack('<I',2) and list(struct.iter_unpack('<HHI',acl[4:])) == [
+        (1,4,any_id), (2,4,os.getuid()), (4,0,any_id), (16,4,any_id), (32,0,any_id)]
+
+
 def load_key(path: Path):
     with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
         info = os.fstat(stream.fileno())
-        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
-                or info.st_mode & 0o077 or info.st_size > 16384 or info.st_nlink != 1):
+        private = info.st_uid == os.getuid() and not info.st_mode & 0o077
+        if (not stat.S_ISREG(info.st_mode) or info.st_size > 16384 or info.st_nlink != 1
+                or not (private or _unit_credential(path,stream.fileno(),info))):
             raise ValueError('UNSAFE_OPENAI_ENV')
         lines = [line.strip() for line in stream if line.strip() and not line.lstrip().startswith('#')]
     if len(lines) != 1:

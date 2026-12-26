@@ -111,6 +111,8 @@ class FastDraft:
 
     def plan(self, text, estimate, history, *, classify=True, observation=None):
         s = self.session
+        if getattr(self.store, 'needs_reference', lambda _: False)(text):
+            return
         viewer = viewer_key('developer', s.s.developer_id)
         character = s.character.draft_copy()
         epoch = character.begin(self.key, text, viewer=viewer)

@@ -124,6 +124,10 @@ class EarlyReactions:
 
     def prepare(self,snapshot):
         if not self.current() or not self.mock and not (self.s.api_enabled and self.s.stt_api_enabled):return None
+        if getattr(self.store, 'console_allowance', None) is not None:
+            from ravora.developer_reference import held
+            if held(snapshot['text']):
+                return None
         if snapshot['phase']=='final':
             if self.turn is None:return None
             key=self.store.prepare_call(self.turn,'jev','reaction',{'profile':'fast_streaming','characters':len(snapshot['text'])},

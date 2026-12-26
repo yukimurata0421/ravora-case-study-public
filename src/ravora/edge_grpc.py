@@ -190,7 +190,8 @@ class EdgeClients:
             acting = getattr(self.local_speech(language),'native_acting',False) is True
             stream = self.luna.generate(text,language,host=host_reply,acting=acting,classify=classify_host,
                                         focus=focus_host_tail,usage=usage,before_send=before_send,
-                                        continuation=continuation,sent=luna_sent)
+                                        continuation=continuation,sent=luna_sent,
+                                        owner_context=context if developer_speaker else ())
             async with aclosing(stream):
                 async for delta in stream:
                     yield delta

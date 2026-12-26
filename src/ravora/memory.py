@@ -270,33 +270,42 @@ class MemoryRepository(Database):
             db.execute('BEGIN IMMEDIATE')
             # A durable dispatch may have reached the provider. Never put it back
             # on the queue after a crash or expired lease.
-            expired=(scope,now)
+            owner = getattr(self,'console_owner',None)
+            owned = '' if owner is None else ' AND viewer_key=?'
+            expired = (scope,now) if owner is None else (scope,now,owner)
             db.execute("""UPDATE provider_calls SET state='outcome_unknown',code='MEMORY_LEASE_EXPIRED',updated=?
                 WHERE id IN (SELECT api_call_id FROM memory_jobs WHERE scope=? AND status='running'
-                    AND lease_until<=? AND request_attempted=1)""",(now,*expired))
+                    AND lease_until<=? AND request_attempted=1"""+owned+")",(now,*expired))
             db.execute("""UPDATE api_usage SET status='outcome_unknown' WHERE id IN
                 (SELECT api_call_id FROM memory_jobs WHERE scope=? AND status='running'
-                    AND lease_until<=? AND request_attempted=1)""",expired)
+                    AND lease_until<=? AND request_attempted=1"""+owned+")",expired)
             db.execute("""UPDATE memory_jobs SET status='failed',reason='OUTCOME_UNKNOWN',request_state='outcome_unknown',
                 completed_at=?,claim_token=NULL,lease_until=NULL
-                WHERE scope=? AND status='running' AND lease_until<=? AND request_attempted=1""",(now,*expired))
+                WHERE scope=? AND status='running' AND lease_until<=? AND request_attempted=1"""+owned,(now,*expired))
             db.execute("""UPDATE memory_jobs SET status=CASE WHEN attempts<3 THEN 'pending' ELSE 'failed' END,
                 reason='LEASE_EXPIRED',completed_at=CASE WHEN attempts>=3 THEN ? ELSE NULL END,
-                claim_token=NULL,lease_until=NULL WHERE scope=? AND status='running' AND lease_until<=?""",(now,scope,now))
+                claim_token=NULL,lease_until=NULL WHERE scope=? AND status='running' AND lease_until<=?"""+owned,(now,*expired))
             db.execute("""UPDATE memory_jobs SET status='cancelled',reason='SOURCE_UNAVAILABLE',completed_at=?
                 WHERE scope=? AND status='pending' AND NOT EXISTS
                 (SELECT 1 FROM source_events s JOIN conversation_turns t ON t.source_event_id=s.id
                  WHERE s.id=memory_jobs.source_event_id AND t.turn_id=memory_jobs.turn_id
                    AND t.played=1 AND t.status='completed' AND s.is_deleted=0
                    AND t.viewer=memory_jobs.scope||':'||s.viewer_key
-                   AND s.raw_purged_at IS NULL AND s.expires_at>?)""",(now,scope,now))
+                   AND s.raw_purged_at IS NULL AND s.expires_at>?)"""+owned,(now,*expired))
+            from ravora.developer_identity import PRIVATE_TURN
+            restriction = '' if owner is None else PRIVATE_TURN + """
+                AND j.viewer_key=? AND s.viewer_key=j.viewer_key AND s.platform='developer'
+                AND t.viewer=j.scope||':'||j.viewer_key AND t.source_event_id=s.id
+                AND EXISTS (SELECT 1 FROM developer_memory_sources d
+                            WHERE d.event_id=s.id AND d.owner_key=j.viewer_key)"""
             row=db.execute("""SELECT j.turn_id,j.source_event_id,j.viewer_key,j.scope,j.policy,j.ttl_seconds,s.text,
                     t.reply,j.model,j.min_confidence,
                     CASE WHEN json_valid(t.metrics) THEN json_extract(t.metrics,'$.subject_confirmation.acknowledgment') END
                 FROM memory_jobs j JOIN source_events s ON s.id=j.source_event_id
                 JOIN conversation_turns t ON t.turn_id=j.turn_id
                 WHERE j.scope=? AND j.policy=? AND j.status='pending' AND j.request_attempted=0
-                ORDER BY j.enqueued_at,j.rowid LIMIT 1""",(scope,policy)).fetchone()
+                """+restriction+" ORDER BY j.enqueued_at,j.rowid LIMIT 1",
+                (scope,policy) if owner is None else (scope,policy,owner)).fetchone()
             if not row:return None
             db.execute("""UPDATE memory_jobs SET status='running',claim_token=?,lease_until=?,claimed_at=?,
                 attempts=attempts+1 WHERE turn_id=? AND status='pending'""",(token,now+lease_seconds,now,row[0]))
