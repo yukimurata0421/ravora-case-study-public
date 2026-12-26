@@ -1,22 +1,22 @@
 {
-  "status": "PASS_PUBLIC_DESK_AND_STORAGE",
-  "validated_at_jst": "2026-12-26T12:22:50+09:00",
-  "scope": "Local checks with fictional prompts, a test tone, private temporary databases and loopback connections. These checks do not measure live delivery, model quality or end-to-end voice latency.",
+  "status": "PASS_PUBLIC_STORAGE_REVIEW_TIMES",
+  "validated_at_jst": "2026-12-26T18:23:30+09:00",
+  "scope": "Synthetic data in temporary databases. The storage rehearsal exercises the matching and rejection of feature reviews by broadcast time. The two installed-package suites run separately from the database checks.",
   "checks": {
     "python_versions": [
       "3.13.18",
       "3.11.18"
     ],
     "installed_with_media": {
-      "discovered": 2154,
-      "passed": 2142,
+      "discovered": 2156,
+      "passed": 2144,
       "skipped": 12,
       "errors": 0,
       "failures": 0
     },
     "installed_without_media": {
-      "discovered": 1706,
-      "passed": 1442,
+      "discovered": 1708,
+      "passed": 1444,
       "skipped": 264,
       "errors": 0,
       "failures": 0
@@ -31,42 +31,7 @@
       "installation_differences": 0
     },
     "browser_modules": {
-      "playback_and_listening": 30,
-      "avatar": 19
-    },
-    "conversation_console": {
-      "browser": "Chromium",
-      "offline_text_turns": 2,
-      "playback_acknowledgements": 2,
-      "real_microphone": false,
-      "evaluation_modes": [
-        "off",
-        "on"
-      ],
-      "initial_japanese_listening_mode": "sound"
-    },
-    "desk": {
-      "files_in_manifest": 69,
-      "manifest_sha256": "817044f8f17ded8ea5cd615d3ab2bfd66de65ca666157fd6d899a54203a743cf",
-      "browser_bundle_sha256": "d0710c3f91fd5f7a75284c522d9ea31fb3bb33e93ca4b7d20a0f202516f613b0",
-      "preview_sha256": "b0fb9d4819870faf09c154d357056071477257380bbb10077ad65a91c365800a",
-      "preview_pixels": [
-        1920,
-        1080
-      ],
-      "rebuilt_bundles_match": [
-        "ray-v3",
-        "ray-v4"
-      ]
-    },
-    "local_previews": {
-      "v4": "b0fb9d4819870faf09c154d357056071477257380bbb10077ad65a91c365800a",
-      "v3": "5ea73011fd04d9b4b033561883b57294897479b837804562032b207a0740cec1",
-      "v2": "2a2530b2279c6a5bad5467b6abd92494bf3a9700494f3b1ee35e5f72adbf5349"
-    },
-    "studio_tools": {
-      "help_commands": 11,
-      "practice_script_matches": 2
+      "playback_and_listening": 30
     },
     "storage_rehearsal": {
       "source": "synthetic",
@@ -74,7 +39,7 @@
       "pgvector": "0.8.1",
       "redis": "8.0.5",
       "duckdb": "1.5.6",
-      "checks": 24,
+      "checks": 26,
       "restore": {
         "source": "synthetic",
         "tables": 87,
@@ -89,12 +54,16 @@
         "sqlite": 64,
         "postgresql": 64
       },
-      "return_to_sqlite": true
+      "return_to_sqlite": true,
+      "integer_broadcast_times": 4,
+      "same_slot_review": true,
+      "other_slot_rejected": true,
+      "changed_slot_invalidates_approval": true
     },
     "selected_files": {
-      "added": 251,
-      "updated": 111,
-      "total_hashed": 947,
+      "added": 1,
+      "updated": 3,
+      "total_hashed": 948,
       "unlisted": 0
     }
   },

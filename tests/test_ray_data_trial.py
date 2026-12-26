@@ -136,6 +136,67 @@ class DataTrial(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(budget.usage(db, time.time())['total'], 0)
 
+    def test_preparation_slots_remain_integers(self):
+        slot = self.slot.start
+        with self.store.connect() as db:
+            for field in ('luna_slot', 'ja_news_prep_slot', 'ja_prewrite_slot', 'feature_slot'):
+                with self.subTest(field=field):
+                    self.assertEqual(
+                        db.execute(
+                            f"SELECT json_extract(summary,'$.{field}') FROM (SELECT ? AS summary) AS item "
+                            f"WHERE json_extract(summary,'$.{field}')=?",
+                            (json.dumps({field: slot}), slot),
+                        ).fetchone()[0],
+                        slot,
+                    )
+
+    def test_feature_review_slot_and_approval(self):
+        from types import SimpleNamespace
+
+        from ravora import scheduled_budget
+        from ravora.article_reading import EditionHeld
+        from ravora.llm.jev import features
+
+        slot = self.slot.start
+        payload = {'questions': {'fact': {'criteria': {'clear': 'same', 'error': 'changed'}}}}
+        answer = {
+            'model': features.LTS,
+            'answers': {
+                'fact': {
+                    'type': 'choice',
+                    'choice': 'clear',
+                    'confidence': 0.99,
+                    'probabilities': {'clear': 0.99, 'error': 0.01},
+                }
+            },
+        }
+        ledger = features.Ledger(self.store, slot, lambda: True)
+        request = features.digest(payload)
+        with patch.object(self.store, 'scheduled_budget', True), patch.object(features, 'time', wraps=time) as clock:
+            clock.time.return_value = slot - 900
+            key = ledger.reserve('perspective_check', features.LTS, request, scheduled_budget.JEV_RESERVATION)
+            ledger.finish(
+                key, {'response_model': features.LTS, 'input_tokens': 12, 'output_tokens': 4},
+                time.monotonic(), answer, 'test-receipt',
+            )
+        self.assertTrue(features.confirmed(self.store, slot, payload, answer))
+        self.assertFalse(features.confirmed(self.store, slot + 1, payload, answer))
+
+        bank = SimpleNamespace(store=self.store, slot=slot, perspective_judge=lambda *_: answer)
+        with patch.object(features, 'audit', return_value=payload):
+            with self.assertRaises(EditionHeld):
+                features.check_seal(bank, None, ())
+            features.seal(bank, None, ())
+            features.check_seal(bank, None, ())
+            with self.store.connect() as db:
+                db.execute(
+                    "UPDATE provider_calls SET summary=json_set(summary,'$.feature_slot',?) WHERE id=?",
+                    (slot + 1, key),
+                )
+                self.assertIsNone(features._review(db, slot, request))
+            with self.assertRaises(EditionHeld):
+                features.check_seal(bank, None, ())
+
     def test_auxiliary_reserve_and_rollback(self):
         from ravora import scheduled_budget as budget
         from ravora.postgres.migration import check_auxiliary

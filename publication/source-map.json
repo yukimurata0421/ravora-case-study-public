@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v4 desk and listening expressions, earlier-story references, reply controls and a reversible storage rehearsal.",
+  "source_state": "Ray v4 desk, listening expressions, story references, reply controls and a reversible storage rehearsal that checks broadcast times as integers.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T12:22:50+09:00",
+  "updated_at_jst": "2026-12-26T18:16:13+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -1084,7 +1084,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "365f35776a2963a8d01d6fc55d38931058904f7ab57ed4a542f720648be63b0d",
+      "sha256": "99d81135ec6d683ccd4ad1c2b44c432573a54ebaa4f6dd9c8eb9f56453ff4c12",
       "source": "case-study"
     },
     {
@@ -1376,6 +1376,13 @@
       "path": "publication/history/2026-12-23-commentary-validation.json",
       "sha256": "279379f4c5b85b60650b507de0b3ae8c082b6574c79141fcceb7353634c72615",
       "source": "case-study"
+    },
+    {
+      "path": "publication/history/2026-12-26-desk-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "7d5b067bd7f72d4e21ec68c1b3559dcdd7814fc8110caeb8d0e781ade4f84850",
+      "note": "Earlier local checks for the desk and storage rehearsal."
     },
     {
       "path": "publication/measurement-summary.json",
@@ -3526,9 +3533,9 @@
       "kind": "copied",
       "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/postgres/dialect.py",
-      "sha256": "c2f8acb58815414163b52d2efe5719e57583df2537b9de6de7224b62c7067758",
+      "sha256": "32d06610e7fefcf3d0465017ed451cb22b0fcdb78a9324bb3d603810d594bd03",
       "source": "src/ravora/postgres/dialect.py",
-      "source_sha256": "c2f8acb58815414163b52d2efe5719e57583df2537b9de6de7224b62c7067758"
+      "source_sha256": "32d06610e7fefcf3d0465017ed451cb22b0fcdb78a9324bb3d603810d594bd03"
     },
     {
       "kind": "adapted",
@@ -6947,11 +6954,11 @@
     },
     {
       "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
+      "note": "Retain the public restoration test and exercise review approvals with synthetic broadcast times.",
       "path": "tests/test_ray_data_trial.py",
-      "sha256": "44883d969cfdc9347367842db123d53f5d3f1f3f0f2c01a071a859f8bd819ca9",
+      "sha256": "4cd06ae7ba895ae6f786c46690b602253b7ec522c61b44de4b9d433d8d2ffd73",
       "source": "tests/test_ray_data_trial.py",
-      "source_sha256": "12989124aa7ba86e834a6dd9ca078854977b3904453736efdd63dc95c1432e20"
+      "source_sha256": "836ec4ed8dee8c7ade418a71c5c209d13e178065df66c1a2606c3af1f21e1ed7"
     },
     {
       "path": "tests/test_ray_desk.py",

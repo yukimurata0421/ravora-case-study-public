@@ -8,7 +8,8 @@ import re
 _INTEGER = frozenset(
     """
     openai_reserved_microusd luna_settled_microusd luna_cost_nanousd luna_cache_write_tokens
-    luna_output_limit luna_slot ja_news_prep_slot reply_reserved_microusd reply_reservation_before_settle
+    luna_output_limit luna_slot ja_news_prep_slot ja_prewrite_slot feature_slot
+    reply_reserved_microusd reply_reservation_before_settle
     aux_reserved_usd_micros gemini_memory_hold gemini_attempts sentence chunk
 """.split()
 )
