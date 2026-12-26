@@ -118,6 +118,63 @@ class OwnerVoice(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(luna_budget.usage(db,time.time(),luna_budget.Limits(100_000))['total'],0)
             self.assertEqual(voice.monthly_usage(db,datetime.now(timezone.utc)),75)
 
+    def speak(self, question, answer, *, platform='developer', author='example-owner', played=True):
+        inbox, event, turn = bind(self.store, question, platform, author)
+        with closing(inbox):
+            stub = self.directory / 'audio'
+            stub.write_bytes(b'fixture')
+            self.store.finish(turn, answer, 'completed', {})
+            self.store.record_utterance(turn, 0, answer, stub, 1)
+            self.store.chunk_claimed(turn, 0)
+            self.store.record_utterance(turn, 1, '再生前の文だ。', stub, 1)
+            if played:
+                self.assertTrue(self.store.played(
+                    turn, scope='cloud', developer_id='example-owner', relationship_enabled=False
+                ))
+            inbox.finish(event.receipt, 'played' if played else 'cancelled')
+        return turn, event.receipt
+
+    async def test_private_style_uses_only_acknowledged_clips_and_no_shared_style_table(self):
+        with patch('ravora.ray_spoken_history.record') as shared:
+            turn, receipt = self.speak('散歩しよう。', '梅が咲いたのよ。')
+            self.speak('駅まで行こう。', 'うれしいわね。', played=False)
+            self.speak('オフレコで話したい。', '川辺を歩きます。')
+            shared.assert_not_called()
+        text = 'レイの最近の語尾は？'
+        current, ctx = self.ask(text)
+        wire = json.dumps(await self.generate(current, text, ctx), ensure_ascii=False)
+        self.assertIn('女性語1件', wire)
+        self.assertIn('「のよ」1件', wire)
+        self.assertIn('強い断定0件', wire)
+        self.assertIn('丁寧語0件', wire)
+        for forbidden in ('梅が咲いた', '散歩', '駅まで', '川辺', '再生前', 'わね', receipt, turn):
+            self.assertNotIn(forbidden, wire)
+        with self.store.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM ray_speech_history').fetchone(), (0,))
+            self.assertEqual(db.execute('SELECT played FROM conversation_turns WHERE turn_id=?', (turn,)).fetchone(), (1,))
+            self.store.remove_source(db, receipt, time.time())
+        self.assertNotIn('口調の実績', str(self.ask(text)[1]))
+
+    def test_private_style_rejects_mixed_expired_and_other_speakers(self):
+        origin, receipt = self.speak('花のお便り。', '冬の花ね。', platform='twitch', author='other')
+        mixed, _ = self.speak('この花は何？', '赤い花です。')
+        _, expired = self.speak('おはよう。', 'いい朝なのね。')
+        self.speak('空は青い。', '素敵なの。', author='other')
+        with self.store.connect() as db:
+            db.execute(
+                """INSERT INTO context_retrievals(turn_id,context_id,tier,source_turn_id,source_event_id,
+                position,context_chars,context_prepared,selected_at) VALUES(?, 'outer', 3, ?, ?, 0, 8, 1, ?)""",
+                (mixed, origin, receipt, time.time()),
+            )
+            db.execute('UPDATE source_events SET expires_at=? WHERE id=?', (time.time() - 1, expired))
+        self.assertNotIn('口調の実績', str(self.ask('レイの口調を教えて。')[1]))
+
+    def test_private_style_only_for_questions_about_rays_own_conversation(self):
+        self.speak('明日の話。', '楽しみです。')
+        for text in ('私の話し方は？', 'レイの口調は昨日どうだった？', 'レイの好みは？', '放送での口調は？'):
+            self.assertNotIn('口調の実績', str(self.ask(text)[1]))
+        self.assertIn('丁寧語1件', str(self.ask('今日のレイの言い回しは？')[1]))
+
     async def test_unbound_and_generic_context_not_exported(self):
         text = '好きな色は？'
         for owner in (True,False):

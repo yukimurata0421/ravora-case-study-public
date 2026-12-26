@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T21:31:24+09:00",
+  "updated_at_jst": "2026-12-26T21:58:49+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -1084,7 +1084,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "93529ef749a0b8d2f8542200f0915230658e6925d6772e9ab6e641f865be4eba",
+      "sha256": "201fab19f64a15ff7faf7448ea385cc84f2e1e993532b20b1a6f1ffb6a9b17de",
       "source": "case-study"
     },
     {
@@ -1404,6 +1404,13 @@
       "source": "case-study",
       "sha256": "abce842323b4c6b93f19b7c6751b5f1bbee72b87b7e878b2cc03af4e931bb423",
       "note": "Local checks for feature review times."
+    },
+    {
+      "path": "publication/history/2026-12-26-voice-cache-report.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "440dca893d99d94cff0800213013873f29f8802e5ba529156098e35e589a27d9",
+      "note": "Offline checks of supported browser reports."
     },
     {
       "path": "publication/measurement-summary.json",
@@ -1920,9 +1927,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "0e49fae9506fc08a8ed95b88169431e58cfc059d3aab38b7c203d27ff2b0a87b",
-      "sha256": "12291dbb5c1e82abca8b94a0053db382f7149e64c8d7fc8a0430d82a4bf3617b",
-      "note": "Keep the portable storage initializer and check the origin of owner messages."
+      "source_sha256": "7391986878c79473d56aeb4e202c21555d88751b564680c9634d532d33205e05",
+      "sha256": "b064b10fbaaf56ca5d858218aade5b1cf8fba5dfbac1bb7d91d494facbceffeb",
+      "note": "Keep the portable storage initializer. Use the private playback log for owner conversations and preserve the default history for other sessions."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -2082,8 +2089,8 @@
       "path": "src/ravora/developer_reference.py",
       "kind": "copied",
       "source": "src/ravora/developer_reference.py",
-      "source_sha256": "03e2ed55d17fa18c1ae70d8fcd3b0bf2b8ea9da29f7acfc92e8b016471256125",
-      "sha256": "03e2ed55d17fa18c1ae70d8fcd3b0bf2b8ea9da29f7acfc92e8b016471256125"
+      "source_sha256": "ea80c102254baf5d52264eb1e73c83f6dc7dd36859c04f626c50aa0d40fcdff7",
+      "sha256": "ea80c102254baf5d52264eb1e73c83f6dc7dd36859c04f626c50aa0d40fcdff7"
     },
     {
       "path": "src/ravora/developer_views.py",
@@ -6287,9 +6294,9 @@
       "path": "tests/test_console_voice.py",
       "kind": "adapted",
       "source": "tests/test_console_voice.py",
-      "source_sha256": "26376a15776bfd591cb946c5c580156cc4c6519c4f3faf8d93f48d4dada6e32f",
-      "sha256": "b039fac80d8bf1b9dfdb9a79e4bd0c920e845ebf362d752597c51a4e5271f588",
-      "note": "Use synthetic spending limits, simulate a transport and verify the browser receives only supported options."
+      "source_sha256": "94134c5ec80ef7ca1a070deb51b776f4dea7f766d0f996aa331ab6b31970a55c",
+      "sha256": "0110a69c187b1d63734d4a681f202258087ca34c56f60d737f9073055396b0a0",
+      "note": "Exercise owner recall, playback, expiry, spending limits and browser messages with synthetic cases and a simulated transport."
     },
     {
       "path": "tests/test_conversation_context.py",

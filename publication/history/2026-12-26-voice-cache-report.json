@@ -1,0 +1,25 @@
+{
+  "status": "PASS_PUBLIC_VOICE_REPORT",
+  "validated_at_jst": "2026-12-26T21:31:24+09:00",
+  "scope": "Offline checks for the owner route, spending limits, speaking style and supported browser messages. A simulated client also sends an obsolete cache query to check that the server ignores it.",
+  "checks": {
+    "browser_handshake_and_related_conversation": {
+      "3.11.18": {
+        "tests": 33,
+        "passed": 33
+      },
+      "3.13.18": {
+        "tests": 33,
+        "passed": 33
+      }
+    },
+    "selected_files": {
+      "added": 1,
+      "updated": 3,
+      "total_hashed": 957,
+      "unlisted": 0
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0
+}

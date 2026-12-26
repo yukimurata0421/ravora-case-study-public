@@ -372,7 +372,10 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
                 if source and source[0]=='ray-initiative':memory_enabled=False;relationship_enabled=False
                 if relationship_enabled:self.record_relationship_played(db,turn_id,scope,now)
                 db.execute("UPDATE utterances SET status='playback_acknowledged',playback_ack_at=COALESCE(playback_ack_at,?) WHERE turn_id=? AND status='claimed'",(now,turn_id))
-                if memory_enabled and source and source[0] in ('developer','developer-local'):
+                # 本人専用の会話は、必要な時に再生確認済みの音声片から口調を集計する。
+                # 配信と旧版で使う特徴表には本人用ロールの書き込み権限がない。
+                if (memory_enabled and source and source[0] in ('developer','developer-local')
+                        and getattr(self,'console_allowance',None) is None):
                     from ravora import ray_spoken_history
                     ray_spoken_history.record(db, ray_spoken_history.developer, turn_id)
                 if (remember_tastes and memory_enabled and source and row[1] == scope+':'+source[2]

@@ -98,7 +98,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-26 | Hide the input cache report when it cannot price the active voice session | [Record](validation.json) |
+| 2026-12-26 | Count phrasing from confirmed private playback without writing to shared speech history | [Record](validation.json) |
+| 2026-12-26 | Hide the input cache report when it cannot price the active voice session | [Record](history/2026-12-26-voice-cache-report.json) |
 | 2026-12-26 | Answer owner questions from eligible sources, separate spending limits and preserve memory expiry | [Record](history/2026-12-26-owner-reference-validation.json) |
 | 2026-12-26 | Store the live audience count with its broadcast ID and require evidence before switching to a new ID | [Record](history/2026-12-26-audience-binding-validation.json) |
 | 2026-12-26 | Match a feature review to the correct broadcast time in PostgreSQL and reject approvals for another slot | [Record](history/2026-12-26-review-times-validation.json) |

@@ -1,5 +1,6 @@
 """本人用の質問に合わせて、出所が分かる会話と番組資料を少量だけ選ぶ。"""
 
+from collections import Counter
 import logging
 import re
 import sqlite3
@@ -230,7 +231,7 @@ def choose(items, limit, max_chars):
     return picked
 
 
-def owner_history(db, viewer, developer_id, query, when, terms, span):
+def _owner_query(viewer, developer_id, when, terms, span, limit):
     """Tier 2と、他の発言への返答を含むTier 3の全文索引を経由しない。"""
     where = (
         """d.owner_key=? AND e.platform='developer' AND e.viewer_key=d.owner_key AND e.viewer_id=?
@@ -247,16 +248,20 @@ def owner_history(db, viewer, developer_id, query, when, terms, span):
     if terms:
         where += ' AND (' + ' OR '.join("lower(t.comment||' '||t.reply) LIKE ?" for _ in terms) + ')'
         params.extend('%' + term + '%' for term in terms)
-    rows = db.execute(
-        """SELECT e.received_at, t.comment, t.reply FROM developer_memory_sources d
+    return (
+        """SELECT t.turn_id, e.received_at, t.comment, t.reply FROM developer_memory_sources d
         JOIN source_events e ON e.id=d.event_id JOIN conversation_turns t ON t.source_event_id=e.id
         WHERE """
         + where
-        + ' ORDER BY e.received_at DESC LIMIT 128',
-        params,
-    ).fetchall()
+        + ' ORDER BY e.received_at DESC, t.turn_id LIMIT ?',
+        params + [limit],
+    )
+
+
+def owner_history(db, viewer, developer_id, query, when, terms, span):
+    rows = db.execute(*_owner_query(viewer, developer_id, when, terms, span, 128)).fetchall()
     history = []
-    for stamp, question, answer in rows:
+    for _, stamp, question, answer in rows:
         if not safe(question) or not safe(answer):
             continue
         hit = matches(question + ' ' + answer, terms)
@@ -266,6 +271,40 @@ def owner_history(db, viewer, developer_id, query, when, terms, span):
         history.append((hit, stamp, dict(entry('本人との再生済み会話', text, stamp), tier=1)))
     history.sort(key=lambda x: x[:2], reverse=True)
     return [r[2] for r in history[:4]]
+
+
+def owner_style(db, viewer, developer_id, when, span):
+    """本人に再生した音声片から口調を集計し、件数と既知の語尾だけを返す。"""
+    from ravora import luna_phrasing, ray_speech
+
+    turns, params = _owner_query(viewer, developer_id, when, (), span, luna_phrasing.WINDOW)
+    rows = db.execute(
+        f"""SELECT p.turn_id,p.comment,p.reply,u.text FROM ({turns}) p
+        JOIN utterances u ON u.turn_id=p.turn_id
+        WHERE u.status='playback_acknowledged' AND u.playback_ack_at IS NOT NULL
+        ORDER BY p.turn_id,u.chunk_index""",
+        params,
+    )
+    heard = {}
+    for turn, question, answer, clip in rows:
+        if safe(question) and safe(answer):
+            heard.setdefault(turn, []).append(clip)
+    styles, endings = Counter(), Counter()
+    for clips in heard.values():
+        text = ' '.join(clips)
+        if safe(text) and re.search('[ぁ-んァ-ヺ]', text):
+            features = ray_speech.describe(text)
+            styles[features['register']] += 1
+            endings.update(features['endings'])
+    if styles:
+        summary = (
+            f"本人との会話でレイが読み上げた直近{sum(styles.values())}件の文末を分類。"
+            f"女性語{styles['feminine']}件、丁寧語{styles['polite']}件、"
+            f"強い断定{styles['blunt']}件、その他{styles['neutral']}件。"
+        )
+        if endings:
+            summary += '語尾別の使用件数は' + '、'.join(f'「{k}」{v}件' for k, v in endings.most_common(3)) + '。'
+        yield entry('レイの口調の実績', summary)
 
 
 def operator_memories(db, viewer, query, terms):
@@ -570,7 +609,8 @@ def references(store, viewer, developer_id, question, when, profile, limit, max_
         with store.connect() as db:
             personal.extend(owner_history(db, viewer, developer_id, query, when, terms, span))
             personal.extend(operator_memories(db, viewer, query, terms))
-    if 'voice' in kinds and not re.search(r'僕の|私の|ぼくの|俺の|わたしの|my ', query):
+    ray_voice = 'voice' in kinds and not re.search(r'僕の|私の|ぼくの|俺の|わたしの|my ', query)
+    if ray_voice:
         facts += ray_memories(store)
     if not kinds and span:
         kinds.add('status')
@@ -581,6 +621,10 @@ def references(store, viewer, developer_id, question, when, profile, limit, max_
                     db.execute('SET TRANSACTION READ ONLY')
                     db.execute("SET LOCAL statement_timeout='350ms'")
                     db.execute("SET LOCAL lock_timeout='70ms'")
+                if (ray_voice and not operational and getattr(store, 'console_allowance', None)
+                        and re.search(r'口調|話し方|言い回し|語尾', query)):
+                    facts.extend(owner_style(db, viewer, developer_id, when, span))
+                if hasattr(db, 'table_exists'):
                     if not db.table_exists('ray_console_broadcasts'):
                         return choose(profile + personal + facts, limit, max_chars)
                     if kinds.intersection({'cost', 'latency', 'calls'}):

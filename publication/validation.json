@@ -1,22 +1,22 @@
 {
-  "status": "PASS_PUBLIC_VOICE_REPORT",
-  "validated_at_jst": "2026-12-26T21:31:24+09:00",
-  "scope": "Offline checks for the owner route, spending limits, speaking style and supported browser messages. A simulated client also sends an obsolete cache query to check that the server ignores it.",
+  "status": "PASS_PUBLIC_PLAYBACK_STYLE",
+  "validated_at_jst": "2026-12-26T21:58:49+09:00",
+  "scope": "The private voice route counts familiar endings only from playback acknowledgements. Tests include revoked inputs, expired sources, mixed provenance, skipped clips and checks for a shared write.",
   "checks": {
-    "browser_handshake_and_related_conversation": {
+    "owner_voice_and_spending": {
       "3.11.18": {
-        "tests": 33,
-        "passed": 33
+        "tests": 36,
+        "passed": 36
       },
       "3.13.18": {
-        "tests": 33,
-        "passed": 33
+        "tests": 36,
+        "passed": 36
       }
     },
     "selected_files": {
       "added": 1,
-      "updated": 3,
-      "total_hashed": 957,
+      "updated": 4,
+      "total_hashed": 958,
       "unlisted": 0
     }
   },
