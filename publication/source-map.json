@@ -7228,7 +7228,7 @@
       "kind": "adapted",
       "source": "tests/test_twitch_kokoro.py",
       "source_sha256": "d1a43e2cfa3aed3d059b3553b7c7ff9d7e9f70ef646821443a3f5c8b13d59874",
-      "sha256": "6be0d782b630e8660b2e7ae655d0686164acc9c95d45dcd9a787b33e1607923c",
+      "sha256": "a49586b634ac0b0de7407dc2c00d5bb17a1db3e0fea827ea25a70a8d11520a99",
       "note": "Synthetic regression checks for the portable studio."
     },
     {
@@ -7299,7 +7299,7 @@
       "kind": "adapted",
       "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "tests/test_twitch_voice_routing.py",
-      "sha256": "40cb20defeefc0d8cb032828570c6815f539e3a86cbe1e4252fb62ac90d64128",
+      "sha256": "d7220bef42b6a26c7576469427b0cea70c8cee44e39c7f3a0dc600e1516dab9e",
       "source": "tests/test_twitch_voice_routing.py",
       "source_sha256": "66982209f67e30655a9f040be9fe4a500b9a700fe951d1c1a870cbc53f12dd77"
     },

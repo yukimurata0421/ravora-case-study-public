@@ -68,6 +68,24 @@ class KokoroTests(unittest.TestCase):
         self.assertEqual(sink.call_count,1)
         self.assertIsNone(voice.preview_caption)
 
+    def test_slow_host_synthesis_buffers_the_lead_until_the_tail_is_ready(self):
+        voice = KokoroSpeech(ProviderSettings())
+        voice.typed_host_reply = True
+        head, tail = b'aA' * 24000, b'bB' * 24000
+        voice._pcm = Mock(side_effect=[head, tail])
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'speech.wav'
+            def receive(packet):
+                self.assertEqual(voice._pcm.call_count, 2)
+                self.assertEqual(packet, head + tail)
+                self.assertIsNone(voice.preview_caption)
+            sink = Mock(side_effect=receive)
+            with patch('ravora.kokoro_voice.time.monotonic', side_effect=[0., 1.]):
+                voice.create(LONG, path, on_pcm=sink)
+            sink.assert_called_once()
+            with wave.open(str(path)) as wav:
+                self.assertEqual(wav.readframes(wav.getnframes()), head + tail)
+
     def test_tail_503_splits_only_the_unsent_tail_once(self):
         for final in (b'zZ', ProviderError('LOCAL_TTS_HTTP_503')):
             with self.subTest(final=final), tempfile.TemporaryDirectory() as tmp:

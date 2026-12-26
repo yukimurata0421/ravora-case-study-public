@@ -89,6 +89,62 @@ class RouteTests(unittest.TestCase):
                                      ('local' if expected=='ja' else 'cloud',expected+'-test','accepted',1))
                     self.assertEqual(db.execute('SELECT count(*) FROM speech_usage').fetchone()[0],int(expected=='en'))
 
+    def test_typed_english_host_previews_the_first_phrase_and_saves_the_whole_reply(self):
+        from ravora.comments import CommentInbox
+        from ravora.kokoro_voice import KokoroSpeech
+        from ravora.studio_text import host_comment
+
+        lead = 'That sounds like a plan!'
+        tail = 'We can bring everyone together for a game later tonight.'
+        long_reply = lead + ' ' + tail
+        unsplit = 'Everybody enjoys meeting different people sharing wonderful experiences together.'
+        settings = replace(ProviderSettings(), mode='cloud', api_enabled=True, memory_enabled=False,
+                           language='ja-JP')
+        english = KokoroSpeech(settings)
+        for typed, reply, parts in ((True, long_reply, [lead, tail]), (True, lead, [lead]),
+                                    (True, unsplit, [unsplit]), (False, long_reply, [long_reply])):
+            with self.subTest(typed=typed, reply=reply), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                store = MemoryStore(root/'db')
+                inbox = CommentInbox(store)
+                item = host_comment(inbox, 'a'*32, 'What is the plan?')
+                if not typed:
+                    item = replace(item, message_id='a'*32)
+                inbox.put(item)
+                inbox.take()
+                inbox.bind(item.receipt, 'test-turn')
+                entry = json.dumps(envelope('en', 1, reply))
+                result = {'candidates': [{'content': {'parts': [{'text': entry}]}, 'finishReason': 'STOP'}]}
+                http = HTTP(stream=('data: ' + json.dumps(result) + '\n\n').encode())
+                japanese = KanonSpeech(settings)
+                controller = SpeechController(settings, store, root,
+                    providers=(GeminiText(settings, http), Reaction(), japanese))
+                controller.language_voices = {'ja': japanese, 'en': english}
+                calls = []
+                def render(part):
+                    calls.append(('render', part))
+                    return b'\x11\x01' * 12000 if part != tail else b'\x22\x02' * 12000
+                english._pcm = render
+                def receive(turn, caption, pcm):
+                    self.assertEqual(turn, 'test-turn')
+                    self.assertFalse((root/'test-turn-0.wav').exists())
+                    calls.append(('preview', caption))
+                controller.program_pcm = receive
+                events = []
+                try:
+                    metrics = controller.run(item.text, item.viewer, 'test-turn', events.append, threading.Event())
+                finally:
+                    controller.memory_worker.close()
+                self.assertEqual(events[-1]['kind'], 'complete', events[-1])
+                self.assertEqual(metrics['tts_route']['language'], 'en')
+                self.assertEqual(calls, [('render', parts[0]), ('preview', parts[0])] +
+                                 [('render', part) for part in parts[1:]])
+                self.assertFalse(english.viewer_reply)
+                self.assertFalse(english.typed_host_reply)
+                with wave.open(str(root/'test-turn-0.wav')) as wav:
+                    expected = b'\x11\x01' * 12000 + b'\x22\x02' * (12000 * (len(parts) - 1))
+                    self.assertEqual(wav.readframes(wav.getnframes()), expected)
+
     def test_invalid_classification_remains_private(self):
         for language, score in [('other',.9),('ja',True),('en',1.1),('en',-.1)]:
             decoder=PublicDecoder(structured=True,language_routing=True)
