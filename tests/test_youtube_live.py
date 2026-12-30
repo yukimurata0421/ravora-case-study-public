@@ -47,8 +47,7 @@ def microphone_wav():
     return buffer.getvalue()
 
 
-@unittest.skipUnless(av, 'youtube-live extra required')
-class LiveTests(unittest.TestCase):
+class _StudioAudioTests:
     def test_program_voice_uses_conversation_stream_and_playable_pcm(self):
         from ravora.edge_grpc import EdgeClients
         from ravora.live_voice import LiveChirpSpeech
@@ -294,6 +293,8 @@ class LiveTests(unittest.TestCase):
                              {'n':0,'missing':1,'p50':None,'p95':None})
             self.assertEqual(result['developer']['played_audio_turns'],0)
 
+
+class _BroadcastLaunchTests:
     def test_cloud_host_audio_uses_selected_language_and_accounts_once(self):
         from ravora.providers import ProviderError
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:
@@ -535,6 +536,8 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(output.streams.audio[0].codec_context.name, 'aac')
                 self.assertTrue(next(output.decode(video=0)).key_frame)
 
+
+class _HostConversationTests:
     def test_conversation_profiles_bind_the_prompt_and_voice_to_the_same_language(self):
         from ravora.live_voice import live_reply_profiles
         for profile in ('fast_streaming', 'legacy'):
@@ -817,6 +820,8 @@ class LiveTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'MISSING_OR_INVALID_TWITCH_STREAM_KEY'):
             twitch_publish_target(TWITCH_INGEST, secret + '/extra')
 
+
+class _ProgramPlayoutTests:
     def test_encoded_audio_and_caption_change_on_same_timeline(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / 'program.flv'
@@ -1092,6 +1097,8 @@ class LiveTests(unittest.TestCase):
             finally:
                 program.close()
 
+
+class _OverlayTests:
     def test_overlay_pins_only_selected_public_chat_and_releases_removed_messages(self):
         from ravora.comments import CommentInbox
         with tempfile.TemporaryDirectory() as directory:
@@ -1293,6 +1300,8 @@ class LiveTests(unittest.TestCase):
                         overlay._subtitles(stage)
                     self.assertEqual([call.args[2] for call in draw.call_args_list], ['Chat', 'RAY', *rows])
 
+
+class _LiveMixTests:
     def test_live_microphone_mute_discards_queue_and_fences_late_packets(self):
         now = [4.0]
         mic = LiveMicrophone(clock=lambda: now[0])
@@ -1638,3 +1647,16 @@ class LiveTests(unittest.TestCase):
                 self.assertEqual(pipeline.inbox.summary(), {'played': 2})
             finally:
                 program.close()
+
+
+@unittest.skipUnless(av, 'youtube-live extra required')
+class LiveTests(
+    _StudioAudioTests,
+    _BroadcastLaunchTests,
+    _HostConversationTests,
+    _ProgramPlayoutTests,
+    _OverlayTests,
+    _LiveMixTests,
+    unittest.TestCase,
+):
+    """Run each playout group under the same optional media dependency check."""

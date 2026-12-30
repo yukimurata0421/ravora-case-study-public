@@ -305,6 +305,10 @@ class ScheduledInputPriorityTests(unittest.TestCase):
         self.program.bridge.controller.text = Verbose()
         self.obs.audience(time.time(),'live','stream',1)
         self.until(lambda: self.program.last_error == 'INITIATIVE_TEXT_TOO_LONG')
+        # The worker publishes the event before the terminal callback updates storage.
+        worker = self.program.bridge.worker
+        worker.join(timeout=5)
+        self.assertFalse(worker.is_alive(), 'terminal callback did not finish')
         with self.store.connect() as db:
             self.assertEqual(db.execute('SELECT status,first_sample FROM studio_inputs').fetchone(),('held',None))
             self.assertEqual(db.execute("SELECT COUNT(*) FROM provider_calls WHERE provider='tts'").fetchone()[0],0)

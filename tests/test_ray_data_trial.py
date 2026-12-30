@@ -14,56 +14,7 @@ import unittest
 from unittest.mock import patch
 
 
-class DataTrial(unittest.TestCase):
-    target = cache = None
-
-    @classmethod
-    def setUpClass(cls):
-        if cls.target is None:
-            raise unittest.SkipTest('run scripts/ray_data_trial.py --verify')
-        from ravora.twitch_schedule import slots_on
-
-        cls.slot = next(s for s in slots_on(date(2026, 12, 25)) if s.arm == 'ja-19')
-        cls.base = cls.target.directory.parent
-        if (
-            cls.base != Path.home()
-            or cls.base.parent != Path('/dev/shm')
-            or not cls.base.name.startswith('ray-data-')
-        ):
-            raise ValueError('NOT_A_TRIAL')
-        cls.seq = 0
-
-    def setUp(self):
-        import psycopg
-        from ravora.postgres.migration import snapshot, import_snapshot
-        from ravora.postgres.store import Store
-        from ravora.postgres.transient import Runtime
-
-        cls = type(self)
-        cls.seq += 1
-        self.db = replace(self.target, schema=f'ray_checks_{cls.seq}')
-        self.path = self.base / f'app_{cls.seq}.sqlite3'
-        with (
-            psycopg.connect(**self.db.params(), autocommit=True) as admin,
-            snapshot(self.base / 'seed.sqlite3') as data,
-        ):
-            import_snapshot(data, admin, self.db.schema)
-        self.redis = self.enterContext(closing(Runtime(self.cache)))
-        self.store = self.enterContext(closing(Store(self.db, self.path, transient=self.redis)))
-
-    def _prepare(self, turn):
-        from ravora.luna_transport import PROFILE
-
-        self.store.start(turn, 'offline:test', '合成した入力')
-        return self.store.prepare_call(
-            turn,
-            'openai',
-            'stream_generate',
-            dict(service_tier=PROFILE.tier, effort=PROFILE.effort, route='ws', purpose='viewer_reply'),
-            model=PROFILE.model,
-            mode='cloud',
-        )
-
+class _OwnerVoiceChecks:
     def test_private_program_and_owner_lookup(self):
         from ravora.context_prompt import context_text
         from ravora.developer_identity import viewer_key
@@ -209,6 +160,8 @@ class DataTrial(unittest.TestCase):
             self.assertNotIn(forbidden, result)
         self.assertIn('睡蓮', context_text(lookup(console, '睡蓮の話題は覚えてる？')))
 
+
+class _IndexAndBudgetChecks:
     def test_luna_indexes_use_native_catalog_and_never_repair(self):
         from ravora.llm import ledger
         from ravora.luna_program import PILOT_INDEXES
@@ -281,6 +234,8 @@ class DataTrial(unittest.TestCase):
         with self.store.connect() as db:
             self.assertEqual(budget.usage(db, time.time())['total'], 0)
 
+
+class _AudienceAndSlotChecks:
     def _observations(self):
         from types import SimpleNamespace
 
@@ -428,6 +383,8 @@ class DataTrial(unittest.TestCase):
             db.execute('DELETE FROM ray_aux_items')
             check_auxiliary(db)
 
+
+class _PersistenceChecks:
     def test_migration_requires_fresh_target_and_rolls_back(self):
         import psycopg
         from ravora.postgres.migration import snapshot, import_snapshot
@@ -575,6 +532,8 @@ class DataTrial(unittest.TestCase):
             self.assertTrue(q.empty())
         self.assertEqual(self.redis.stats['unavailable'], 1)
 
+
+class _PrivacyChecks:
     def _live_fixture(self):
         from ravora.luna_program import LunaOnlyStore
         from test_luna_full import Complete
@@ -868,6 +827,8 @@ class DataTrial(unittest.TestCase):
             self.assertEqual(db.execute('SELECT count(*) FROM comment_inbox').fetchone(), (0,))
         self.assertFalse(self.path.exists())
 
+
+class _SearchAndAnalyticsChecks:
     def test_long_term_memory_search_and_deletion(self):
         from ravora.comments import Comment, CommentInbox
 
@@ -1057,3 +1018,62 @@ class DataTrial(unittest.TestCase):
             self.assertEqual(conn.execute('SELECT * FROM feature_completions').fetchall(), [topic])
         with self.assertRaises(FileExistsError):
             export_sqlite(target, dest)
+
+
+class DataTrial(
+    _OwnerVoiceChecks,
+    _IndexAndBudgetChecks,
+    _AudienceAndSlotChecks,
+    _PersistenceChecks,
+    _PrivacyChecks,
+    _SearchAndAnalyticsChecks,
+    unittest.TestCase,
+):
+    target = cache = None
+
+    @classmethod
+    def setUpClass(cls):
+        if cls.target is None:
+            raise unittest.SkipTest('run scripts/ray_data_trial.py --verify')
+        from ravora.twitch_schedule import slots_on
+
+        cls.slot = next(s for s in slots_on(date(2026, 12, 25)) if s.arm == 'ja-19')
+        cls.base = cls.target.directory.parent
+        if (
+            cls.base != Path.home()
+            or cls.base.parent != Path('/dev/shm')
+            or not cls.base.name.startswith('ray-data-')
+        ):
+            raise ValueError('NOT_A_TRIAL')
+        cls.seq = 0
+
+    def setUp(self):
+        import psycopg
+        from ravora.postgres.migration import snapshot, import_snapshot
+        from ravora.postgres.store import Store
+        from ravora.postgres.transient import Runtime
+
+        cls = type(self)
+        cls.seq += 1
+        self.db = replace(self.target, schema=f'ray_checks_{cls.seq}')
+        self.path = self.base / f'app_{cls.seq}.sqlite3'
+        with (
+            psycopg.connect(**self.db.params(), autocommit=True) as admin,
+            snapshot(self.base / 'seed.sqlite3') as data,
+        ):
+            import_snapshot(data, admin, self.db.schema)
+        self.redis = self.enterContext(closing(Runtime(self.cache)))
+        self.store = self.enterContext(closing(Store(self.db, self.path, transient=self.redis)))
+
+    def _prepare(self, turn):
+        from ravora.luna_transport import PROFILE
+
+        self.store.start(turn, 'offline:test', '合成した入力')
+        return self.store.prepare_call(
+            turn,
+            'openai',
+            'stream_generate',
+            dict(service_tier=PROFILE.tier, effort=PROFILE.effort, route='ws', purpose='viewer_reply'),
+            model=PROFILE.model,
+            mode='cloud',
+        )

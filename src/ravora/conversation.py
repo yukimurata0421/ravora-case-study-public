@@ -3,14 +3,12 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from copy import copy
 from dataclasses import replace
-from functools import partial
-from ravora import conversation_grounding, studio_take, viewer_subject, ray_self_disclosure, session_window, spoken_taste, twitch_viewer_role, viewer_dialogue
+from ravora import studio_take, viewer_subject, session_window, spoken_taste, twitch_viewer_role
 import datetime as dt
 import json
 import logging
 from pathlib import Path
 import queue
-import random
 import re
 import threading
 import time
@@ -20,28 +18,26 @@ import sqlite3
 from ravora import gemini_budget
 from ravora.reply_generation import ReplyGeneration, SentenceBuffer, host_greeting_reply as host_greeting_reply
 from ravora.turn_audio import synthesize
-from ravora.turn_providers import TurnProviders
 from ravora.twitch_language_hint import reply_language as clear_reply_language
-from .spoken_language import explicit_content_pace, supports_pace
+from .spoken_language import explicit_content_pace
 # The scheduled playout check probes these bindings on the conversation module.
 from .spoken_language import RecordedReply as RecordedReply, japanese_reply_parts as japanese_reply_parts
 from ravora.providers import ProviderError, JevReaction, adapters
 from .providers import GeminiText, GeminiStreamConnection
-from ravora.database import Connection as closing_connection
 from ravora.developer_identity import DEVELOPER_PLATFORMS, viewer_key
 from ravora.memory import MemoryRepository
 from ravora.memory_worker import MemoryWorker
 from ravora.conversation_context import ConversationContext, sensitive
 from ravora.memory_extraction import acknowledgment, banter_preference
-from ravora.relationships import viewer_details_supplied
-from ravora.persona import JAPANESE_QUESTION_WINDOW, asked_listener_in_japanese, japanese_question_direction
-from ravora.relationships import Relationships,relationship_text,VIEWER_PLATFORMS
+from ravora.persona import asked_listener_in_japanese
+from ravora.relationships import Relationships,VIEWER_PLATFORMS
 from ravora.viewer_recognition import name_command
-from ravora.semantic_memory import SemanticMemory, speech_background
-from ravora import twitch_recall, viewer_recall as viewer_recall_search
+from ravora.semantic_memory import SemanticMemory
+from ravora import twitch_recall
 from ravora.ray_character import CharacterError, CharacterOpening, CharacterRuntime
-from ravora.dialogue_router import DialogueRoute
-from ravora.ray_memory import character_source_allowed, claim_hook, played_hooks
+from ravora.ray_memory import character_source_allowed, played_hooks
+
+from ravora import turn_context, turn_history
 
 
 JA_PREWRITE_MICROUSD = 200_000
@@ -418,7 +414,6 @@ class MemoryStore(Relationships,ConversationContext,SemanticMemory,MemoryReposit
         db.execute('INSERT OR IGNORE INTO input_reaction_claims(input_id,stage,call_id,claimed_at) VALUES(?,?,?,?)',(input_id,stage,call_id,now))
         return True
 
-
     def prepare_call(self,turn_id,provider,operation,summary,*,model=None,mode='unknown',reaction_input_id=None):
         key=uuid.uuid4().hex;now=time.time()
         with self.connect() as db:
@@ -769,308 +764,22 @@ class _SpeechTurn:
         return text
 
     def load_history(self):
-        controller = self.controller
-        self.memory_viewer = controller.s.mode + ':' + self.viewer
-        self.session_mode = bool(
-            controller.s.twitch_recall_mode == 'session'
-            and getattr(controller.store, 'window', None)
-            and controller.s.memory_enabled
-            and self.viewer.startswith('twitch:')
-        )
-        self.binding = {}
-        self.developer_speaker = controller.store.start(
-            self.turn_id,
-            self.memory_viewer,
-            self.comment,
-            developer_id=controller.s.developer_id,
-            window_binding=self.binding if self.session_mode else None,
-        )
-        if self.live_host:
-            self.metrics['host_timing'] = {'turn_registered': time.time()}
-        self.typed_host = False
-        if (
-            self.live_host
-            and self.voices
-            and any(getattr(voice, 'streams_program_pcm', False) for voice in self.voices.values())
-        ):
-            # The STT console namespaces its text submissions as text:<input id>.
-            # Microphone turns have the same host identity but use a bare input id.
-            with controller.store.connect() as db:
-                origin = db.execute(
-                    'SELECT message_id FROM comment_inbox WHERE turn_id=? AND source=?', (self.turn_id, 'live-host')
-                ).fetchone()
-            self.typed_host = bool(origin and re.fullmatch(r'text:[0-9a-f]{32}', origin[0]))
-        if self.typed_host and hasattr(self.voices['en'], 'typed_host_reply'):
-            english = copy(self.voices['en'])
-            english.typed_host_reply = True
-            self.voices = {**self.voices, 'en': english}
-        self.ram_rows = ()
-        if self.session_mode:
-            self.ram_rows = self.read_window(touch=True)
-            self.metrics['session_window'] = dict(
-                hit=bool(self.ram_rows), input_pairs=len(self.ram_rows), revision=self.binding.get('revision')
-            )
-        if controller.character:
-            controller.memory_worker.wake()
-        if self.live_host:
-            self.metrics['host_timing']['history_start'] = time.time()
-        self.history_count = controller.s.memory_turns
-        if self.take:
-            # Keep the opening premise available throughout a short studio recording.
-            self.history_count = (
-                max(10, self.history_count) if self.history_count and controller.s.memory_enabled else 0
-            )
-        self.operator_name = getattr(controller.text, 'studio_operator_name', '') if self.live_host else ''
-        last_two = []
-        if self.operator_name and self.take and self.history_count:
-            self.history = controller.store.history(
-                self.memory_viewer,
-                self.history_count,
-                turn_id=self.turn_id,
-                take=self.take,
-                verbatim=True,
-                address_replies=last_two,
-            )
-        else:
-            if self.operator_name:
-                last_two = controller.store.history(
-                    self.memory_viewer, 2, turn_id=self.turn_id, take=self.take, verbatim=True
-                )
-            self.history = self.prior(self.history_count)
-        self.subject = conversation_grounding.followup_subject(self.comment) if not self.initiative else None
-        self.board = None
-        if isinstance(self.followup, CharacterOpening) and self.followup.board_question and controller.character:
-            previous = controller.character.last_board
-            if previous and previous[0] == self.followup.board_question:
-                self.board = previous[1]
-        self.cooldown = bool(self.operator_name) and studio_take.address_on_cooldown(
-            self.operator_name, self.comment, last_two
-        )
+        return turn_history.load_history(self)
 
     def read_window(self, *, touch=False):
-        controller = self.controller
-        if not self.binding:
-            return ()
-        return tuple(
-            r
-            for r in controller.store.window.previous(self.binding['key'], self.binding['received'], touch=touch)
-            if r.revision == self.binding['revision']
-        )
+        return turn_history.read_window(self, touch=touch)
 
     def prior(self, count):
-        controller = self.controller
-        if self.session_mode:
-            return session_window.messages(self.ram_rows, count)
-        if self.take:
-            return controller.store.history(
-                self.memory_viewer, count, turn_id=self.turn_id, take=self.take, verbatim=True
-            )
-        return controller.store.history(self.memory_viewer, count, turn_id=self.turn_id)
+        return turn_history.prior(self, count)
 
     def resolve_grounding(self, recent):
-        controller = self.controller
-        if self.public_ground and self.public_ground.offer:
-            if controller.grounding_current(self.public_ground.offer):
-                return self.public_ground
-            return None
-        if self.board:
-            exchange = controller.store.followup_exchange(
-                self.board.turn, self.board.owner, controller.s.mode, opening=CharacterOpening(self.board.topic).message
-            )
-            if exchange:
-                return conversation_grounding.Grounding(ray_words=exchange[1][:600], mode='same_board')
-        if self.public_ground:
-            return self.public_ground
-        if not self.initiative and self.semantic_enabled and self.candidates and not self.take:
-            recent, _ = speech_background(
-                controller.s,
-                self.comment,
-                True,
-                self.generation_decision.get('value'),
-                recent,
-                [],
-                selected=self.generation_decision.get('grounding_notes', ()),
-            )
-        evidence = conversation_grounding.dialogue_evidence(self.comment, recent) if not self.initiative else None
-        if not evidence and not recent and not self.take and self.subject == '':
-            opening = controller.store.opening_history(controller.character, self.character_epoch, controller.s.mode)
-            return conversation_grounding.opening_evidence(opening)
-        return evidence
+        return turn_history.resolve_grounding(self, recent)
 
     def grounding_current(self):
-        controller = self.controller
-        if self.ground.offer:
-            return controller.grounding_current(self.ground.offer)
-        if (
-            self.session_mode
-            and self.ram_rows
-            and self.ground.mode in ('continue', 'same_subject')
-            and not self.public_ground
-        ):
-            # The caller validates these exact owner-scoped rows before dispatching any speech.
-            return True
-        if self.public_ground or self.ground.mode in ('current_turn', 'unresolved_reference'):
-            return True
-        if (
-            self.history_count > 1
-            and not self.session_mode
-            and not self.take
-            and not self.semantic_enabled
-            and not self.ground.earlier_request
-            and (self.ground.mode == 'same_subject' or (self.ground.mode == 'continue' and self.subject == ''))
-        ):
-            if self.resolve_grounding(self.prior(1)) == self.ground:
-                return True
-            # More rows may have been omitted by the one-pair privacy scan.
-        return self.resolve_grounding(self.prior(self.history_count)) == self.ground
+        return turn_history.grounding_current(self)
 
     def select_memories(self):
-        controller = self.controller
-        recent_for_route = self.history if controller.s.memory_turns >= 4 or not controller.character else self.prior(4)
-        if not self.take and not (self.viewer_reply and recent_for_route):
-            recent_for_route = recent_for_route + controller.store.opening_history(
-                controller.character, self.character_epoch, controller.s.mode
-            )
-        if self.live_host:
-            self.metrics['host_timing']['route_start'] = time.time()
-        self.route = (
-            controller.character.route(
-                self.character_epoch,
-                self.comment,
-                recent_for_route,
-                initiative=self.initiative,
-                viewer_reply=self.viewer_reply,
-            )
-            if controller.character
-            else DialogueRoute()
-        )
-        self.audience = self.viewer.startswith('audience:')
-        self.rag = self.route.allow_retrieval(self.metrics, self.comment) and not self.audience
-        if self.live_host:
-            self.metrics['host_timing']['route_end'] = time.time()
-        self.viewer_recall = (
-            controller.s.twitch_recall_mode
-            if self.viewer.startswith('twitch:') and controller.s.memory_enabled
-            else 'off'
-        )
-        self.public_recap = (
-            self.public_ground and self.public_ground.mode == 'previous_topic' and self.public_ground.ray_words
-        )
-        self.private_reply = False
-        if getattr(controller.store,'luna_public_interactions',False) is True:
-            from ravora.llm import recall
-            self.private_reply = not self.public_recap and recall.requested(self)
-        self.use_viewer_recall = self.viewer_recall != 'off'
-        self.semantic_enabled = (
-            self.rag
-            and controller.s.memory_enabled
-            and controller.s.semantic_memory_mode != 'off'
-            and not self.use_viewer_recall
-            and not self.take
-        )
-        # Only committed evidence enters the context. The dispatch step rechecks it.
-        self.metrics['memory_wait_ms'] = 0.0
-        self.semantic_done = threading.Event()
-        self.semantic_result = {}
-        self.generation_decision = {}
-        if self.use_viewer_recall:
-            self.lookup = twitch_recall.candidates
-            if self.session_mode:
-                self.lookup = partial(viewer_recall_search.candidates, multiple=True)
-            begin = controller.clock()
-            self.eligible = self.rag and twitch_recall.asks_for_memory(self.comment)
-            if (
-                self.session_mode
-                and self.rag
-                and viewer_recall_search.COMPARISON.search(self.comment)
-                and (not self.ram_rows or viewer_recall_search.has_named_topics(self.comment))
-            ):
-                from ravora.gemini_memory import source_block_reason
-
-                # A comparison can refer to the two people in this very exchange.
-                # Explicit recall still requires its normal verified sources.
-                recent_pairs = session_window.validated(controller.store, self.binding.get('key'), self.ram_rows)
-                immediate_subject = viewer_subject.clarification_for(
-                    self.comment, session_window.messages(recent_pairs, controller.s.memory_turns)
-                )
-                self.eligible = self.eligible or (
-                    (not immediate_subject or viewer_recall_search.OLDER.search(self.comment))
-                    and not twitch_recall.asks_memory_advice(self.comment)
-                    and not viewer_dialogue.asks_ray_preference(self.comment)
-                    and not (getattr(controller, 'luna_live', None) and controller.luna_live.standalone_choice(self))
-                    and not source_block_reason(self.comment)
-                )
-            if self.session_mode and self.ram_rows and viewer_recall_search.recent_reference(self.comment):
-                self.eligible = False
-            if self.public_recap:
-                self.eligible = False
-            if self.eligible and self.subject is not None:
-                # An actual named, on-air reference is separate from the listener's personal memories.
-                scoped = (
-                    self.prior(self.history_count)
-                    if not self.session_mode
-                    else session_window.messages(
-                        session_window.validated(controller.store, self.binding.get('key'), self.ram_rows),
-                        self.history_count,
-                    )
-                )
-                if self.resolve_grounding(scoped):
-                    self.eligible = False
-            if self.private_reply:
-                self.eligible = False
-            self.candidates = (
-                self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
-                if self.eligible
-                else []
-            )
-            self.recall = self.metrics['twitch_recall'] = dict(
-                mode=self.viewer_recall,
-                candidate_count=len(self.candidates),
-                sqlite_ms=round((controller.clock() - begin) * 1000, 3) if self.eligible else 0,
-                wait_ms=0,
-                outcome='pending' if self.candidates else 'empty' if self.eligible else 'skipped',
-                prompt_items=0,
-            )
-            memories = []
-        else:
-            memories, _ = (
-                controller.store.conversation_memories(self.viewer, self.comment, controller.s)
-                if self.rag and not self.take
-                else ([], 'dialogue_gate')
-            )
-            self.candidates = (
-                controller.store.episode_candidates(
-                    self.viewer,
-                    self.comment,
-                    scope=controller.s.mode,
-                    limit=controller.s.semantic_candidate_limit,
-                    max_chars=controller.s.semantic_max_chars,
-                )
-                if self.semantic_enabled
-                else []
-            )
-        self.wait_for_selection = bool(self.candidates) and (
-            self.viewer_recall == 'jev' if self.use_viewer_recall else controller.s.semantic_memory_mode == 'jev'
-        )
-        self.previous_message = (
-            controller.store.semantic_previous_message(self.viewer, scope=controller.s.mode, turn_id=self.turn_id)
-            if self.candidates and not self.use_viewer_recall
-            else ''
-        )
-        self.topic_evidence = None
-        self.taste = ()
-        self.lead_render = None
-        self.spec_render = None
-        self.generation_history = self.history
-        self.calls = TurnProviders(controller, self.turn_id, self.metrics, self.current, self.publish)
-        self.publish(
-            'request_prepared',
-            comment_characters=len(self.comment),
-            history_turns=len(self.history) // 2,
-            memory_items=len(memories),
-            mode=controller.s.mode,
-        )
-        return True
+        return turn_history.select_memories(self)
 
     def hold_disabled(self):
         controller = self.controller
@@ -1095,372 +804,10 @@ class _SpeechTurn:
         return self.metrics
 
     def prepare_context(self, key, *, repair=False):
-        controller = self.controller
-
-        # Refresh before dispatch: a removed source cannot survive in the
-        # adapter's context from an earlier turn.
-        if self.use_viewer_recall:
-            notes, method = [], 'twitch_' + self.viewer_recall
-            selected = (
-                self.candidates[0]['memory_id']
-                if self.candidates and self.viewer_recall == 'sqlite'
-                else (self.generation_decision.get('value') or {}).get('memory_id')
-            )
-            if self.session_mode:
-                fresh = (
-                    self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
-                    if self.candidates
-                    else []
-                )
-                notes = list(self.candidates) if fresh == self.candidates else []
-                if self.candidates:
-                    self.recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
-            elif selected:
-                fresh = self.lookup(controller.store, self.viewer, self.comment, controller.s, self.turn_id)
-                notes = [note for note in fresh if note['memory_id'] == selected and note in self.candidates]
-                self.recall['outcome'] = 'selected' if notes else 'no_longer_eligible'
-            self.recall['prompt_items'] = len(notes)
-        else:
-            notes, method = (
-                controller.store.conversation_memories(
-                    self.viewer, self.comment, controller.s, judgment=self.generation_decision.get('value')
-                )
-                if self.rag
-                else ([], 'dialogue_gate')
-            )
-            notes = controller.store.prior_viewer_notes(notes, self.viewer, controller.s.mode, self.turn_id)
-        if (
-            self.rag
-            and self.metrics['knowledge_rag'] != 'explicit_recall'
-            and self.developer_speaker
-            and isinstance(controller.text, GeminiText)
-        ):
-            notes += controller.store.developer_banter_memory(self.viewer, controller.s)
-        if self.take:
-            notes = studio_take.within_take(controller.store, self.take, notes, self.turn_id)
-            method = 'studio_take'
-        if isinstance(controller.text, GeminiText):
-            controller.text.set_retrieval_strategy(method, reaction=self.generation_decision.get('reaction'))
-        elif hasattr(controller.text, 'set_retrieval_strategy'):
-            controller.text.set_retrieval_strategy(method)
-        supported = hasattr(controller.text, 'set_memories')
-        if supported:
-            controller.text.set_memories(notes)
-        controller.store.record_retrievals(
-            self.turn_id, notes, context_prepared=supported, strategy=method, call_id=key
-        )
-        if self.use_viewer_recall and self.candidates:
-            decision = self.generation_decision.get('value') if self.viewer_recall == 'jev' else {'memory_id': selected}
-            if self.session_mode:
-                decision = {'memory_ids': [n['memory_id'] for n in notes]}
-            controller.store.record_semantic_retrieval(
-                self.turn_id, self.comment, self.candidates, decision, used=bool(notes and supported)
-            )
-        if self.semantic_enabled:
-            controller.store.record_semantic_retrieval(
-                self.turn_id,
-                self.comment,
-                self.candidates,
-                self.generation_decision.get('value'),
-                used=self.generation_decision.get('value') is not None,
-            )
-        context = (
-            controller.store.recall_context(
-                self.viewer,
-                self.comment,
-                scope=controller.s.mode,
-                developer_id=controller.s.developer_id,
-                limit=controller.s.context_max_items,
-                max_chars=controller.s.context_max_chars,
-                turn_id=self.turn_id,
-            )
-            if not self.take
-            and not self.session_mode
-            and (self.rag or (self.developer_speaker and
-                 getattr(controller.store, 'needs_reference', lambda _: False)(self.comment)))
-            and controller.s.memory_enabled
-            and controller.s.context_enabled
-            else []
-        )
-        pace_questions = controller.s.language == 'ja-JP' and not self.initiative
-        if self.session_mode:
-            began = time.perf_counter()
-            self.ram_rows = session_window.validated(controller.store, self.binding.get('key'), self.read_window())
-            self.metrics['session_window'].update(
-                sent_pairs=len(self.ram_rows), validate_ms=round((time.perf_counter() - began) * 1000, 3)
-            )
-        recent = self.prior(self.history_count)
-        if (
-            self.public_ground
-            and self.public_ground.offer
-            and not controller.grounding_current(self.public_ground.offer)
-        ):
-            raise ProviderError('CONVERSATION_GROUNDING_SOURCE_REVOKED')
-        self.generation_decision['grounding_notes'] = notes
-        self.ground = None if self.use_viewer_recall and self.eligible else self.resolve_grounding(recent)
-        if (
-            not self.ground
-            and not self.initiative
-            and (self.viewer_reply or self.live_host)
-            and not notes
-            and not self.candidates
-            and not (self.use_viewer_recall and self.eligible)
-        ):
-            self.ground = conversation_grounding.current_evidence(self.comment, recent)
-        if self.ground:
-            self.metrics['conversation_grounding'] = self.ground.mode
-            if self.ground.offer:
-                self.metrics['world_topic_resume'] = self.ground.offer.fact.entity
-                self.metrics['world_topic_revision'] = self.ground.offer.revision
-        self.generation_decision['recent'] = recent
-        if pace_questions:
-            cadence_history = (
-                recent
-                if controller.s.memory_turns >= JAPANESE_QUESTION_WINDOW
-                else self.prior(JAPANESE_QUESTION_WINDOW)
-            )
-            questions = [asked_listener_in_japanese(line) for role, line in cadence_history if role == 'model']
-            self.generation_decision['japanese_turn'] = japanese_question_direction(
-                questions[-JAPANESE_QUESTION_WINDOW:], self.comment
-            )
-        self.generation_history, context = speech_background(
-            controller.s,
-            self.comment,
-            bool(self.candidates) and not self.use_viewer_recall,
-            self.generation_decision.get('value'),
-            recent,
-            context,
-            selected=notes,
-        )
-        own_detail = viewer_details_supplied(self.generation_history, context, notes)
-        if self.take:
-            self.generation_history = recent
-            self.metrics['studio_take'] = {
-                'number': self.take[1],
-                'history_replies': sum(r == 'model' for r, _ in recent),
-            }
-        elif self.followup is not None:
-            self.generation_history = controller.store.followup_history(self.followup, controller.s.mode)
-            context = []
-        elif not (self.viewer_reply and recent):
-            self.generation_history = self.generation_history + controller.store.opening_history(
-                controller.character, self.character_epoch, controller.s.mode
-            )
-        context_supported = hasattr(controller.text, 'set_context')
-        if context_supported:
-            controller.text.set_context(context)
-        controller.store.record_context_retrievals(self.turn_id, context, call_id=key, prepared=context_supported)
-        begin = time.monotonic()
-        background = (
-            controller.store.relationship_context(self.viewer, scope=controller.s.mode, turn_id=self.turn_id)
-            if not self.take and not self.audience and controller.s.memory_enabled and controller.s.relationship_enabled
-            else None
-        )
-        if background is not None:
-            background['viewer_details_supplied'] = own_detail
-        relationship_supported = hasattr(controller.text, 'set_relationship')
-        if relationship_supported:
-            controller.text.set_relationship(background)
-        self.metrics['relationship_lookup_ms'] = round((time.monotonic() - begin) * 1000, 3)
-        self.metrics['relationship_context_chars'] = len(relationship_text(background)) if background else 0
-        self.metrics['relationship_context_prepared'] = bool(background and relationship_supported)
-        self.metrics['context_tiers'] = [e['tier'] for e in context]
-        self.metrics['context_items'] = len(context)
-        self.metrics['memory_ids'] = [m['memory_id'] for m in notes]
-        self.metrics['memory_context_prepared'] = supported
-        self.metrics['memory_strategy'] = method
-        character_begin = time.monotonic()
-        memories = (
-            controller.memory_worker.character_memories(self.viewer, self.route, self.comment)
-            if controller.character and not self.audience and not self.take
-            else ()
-        )
-        if not self.current():
-            raise ProviderError('TURN_CANCELLED')
-        if repair:
-            return  # Sources have been revalidated. Keep the plan and hook already claimed by this turn.
-        self.prepare_character(recent, memories, background)
-        self.metrics['character_prepare_ms'] = round((time.monotonic() - character_begin) * 1000, 3)
+        return turn_context.prepare_context(self, key, repair=repair)
 
     def prepare_character(self, recent, memories, background):
-        controller = self.controller
-        hook = (
-            claim_hook(
-                controller.store, controller.s.mode, self.viewer, self.turn_id, self.comment, self.route.unspoken_hooks
-            )
-            if not self.take and self.route.dialogue_policy == 'SHIFT_TO_HOOK'
-            else ''
-        )
-        plan = (
-            controller.character.plan(
-                self.comment,
-                memories,
-                background,
-                initiative=self.initiative,
-                epoch=self.character_epoch,
-                host_speaking=self.live_host or self.developer_speaker,
-                hook=hook,
-            )
-            if controller.character
-            else None
-        )
-        if plan and self.viewer_reply:
-            pace_languages = tuple(lang for lang, voice in (self.voices or {}).items() if supports_pace(voice))
-            preference_topics = (
-                viewer_dialogue.topics_in(self.comment) if viewer_dialogue.asks_ray_preference(self.comment) else ()
-            )
-            plan = plan.for_viewer(pace_languages, preference_topics)
-        dialogue_mode = ''
-        disclosure, public_lines = '', ()
-        labels, exchange_count = (), 0
-        if self.session_mode and self.voices and plan is not None:
-            disclosure, public_lines = ray_self_disclosure.disclosure(
-                self.comment, recent, controller.s.language[:2], luna=getattr(controller.store,'luna_only',False) is True)
-            dialogue_mode = 'self_disclosure' if disclosure else viewer_dialogue.kind(self.comment)
-            if not dialogue_mode and viewer_dialogue.asks_choice_reason(self.comment, recent):
-                dialogue_mode = 'choice_reason'
-            if self.twitch_viewer and not self.claimed_role and not self.eligible:
-                ask = viewer_subject.clarification_for(self.comment, recent)
-                confirmation = viewer_subject.confirmation_answer(self.comment, recent) if not ask else None
-                subject_lines = (
-                    viewer_subject.QUESTIONS[ask]
-                    if ask
-                    else confirmation or viewer_subject.viewer_selection(self.comment, recent)
-                )
-                if confirmation:
-                    if viewer_subject.self_confirmation(self.comment):
-                        subject = 'viewer'
-                    elif viewer_subject.ray_confirmation(self.comment):
-                        subject = 'ray'
-                    else:
-                        subject = 'other'
-                    self.generation_decision['confirmed_subject'] = subject
-                if subject_lines:
-                    target = self.reply_language() or (
-                        'ja' if re.search(r'[ぁ-龯]', self.comment) else 'en'
-                    )
-                    disclosure, dialogue_mode = '', ''
-                    public_lines = (subject_lines[target],)
-                    self.generation_decision['public_line'] = public_lines[0]
-                    self.generation_decision['public_language'] = target
-            if not public_lines:
-                public_lines = viewer_dialogue.capability_choices(
-                    dialogue_mode, self.comment, recent, controller.s.language[:2]
-                )
-            if (
-                dialogue_mode in ('day', 'shift', 'story', 'joke', 'wish', 'recap')
-                and self.ram_rows
-                and controller.s.memory_turns
-            ):
-                self.topic_evidence = viewer_dialogue.session_topics(controller.store, self.binding, self.turn_id)
-                labels, exchange_count = self.topic_evidence
-        if self.typed_host and plan and controller.s.language.startswith('ja'):
-            from ravora import host_text
-
-            anchor = host_text.anchored_history(self.comment, recent)
-            line = host_text.character_answer(self.comment, recent,luna=getattr(controller.store,'luna_only',False) is True)
-            if line:
-                self.generation_decision['public_line'] = (
-                    host_text.first_sentence(line) if host_text.single_sentence(self.comment) else line
-                )
-            if anchor:
-                self.generation_history = anchor
-                self.generation_decision['host_anchor'] = anchor
-            self.generation_decision['host_direction'] = host_text.direction(self.comment, anchor)
-            self.metrics['host_answer'] = dict(authored=bool(line), anchor_pairs=len(anchor) // 2)
-        if (
-            plan
-            and controller.s.memory_enabled
-            and self.viewer.startswith(('twitch:', 'youtube:'))
-            and not disclosure
-            and not (self.session_mode and self.eligible)
-        ):
-            self.taste = spoken_taste.recall(controller.store, controller.s.mode, self.comment, recent)
-        if isinstance(controller.text, GeminiText):
-            controller.text.grounded_choices = (
-                public_lines
-                or viewer_dialogue.grounded_choices(
-                    dialogue_mode, self.comment, recent, labels, controller.s.language[:2]
-                )
-                if self.session_mode and self.voices and plan is not None
-                else ()
-            )
-            if public_lines and not self.eligible:
-                # Both sources above accept whole authored questions. An entirely
-                # Japanese question such as たとえば？ also identifies its language.
-                language = self.reply_language()
-                if (
-                    not language
-                    and re.fullmatch(r'[ぁ-ゖァ-ヺ一-龯々ー、。？！?! 　]+', self.comment)
-                    and re.search(r'[ぁ-ゖ]', self.comment)
-                ):
-                    language = 'ja'
-                if language == controller.s.language[:2]:
-                    self.generation_decision['public_line'] = random.choice(public_lines)
-        if dialogue_mode:
-            instruction = disclosure or viewer_dialogue.direction(
-                dialogue_mode,
-                labels,
-                exchange_count,
-                viewer_dialogue.topics_in(self.comment),
-                controller.s.language[:2],
-            )
-            if dialogue_mode == 'wish' and len(recent) >= 2 and viewer_dialogue.kind(recent[-2][1]) == 'wish':
-                instruction = (
-                    'Continue the concrete wish in your immediately previous answer; give one specific first step.'
-                )
-            plan = viewer_dialogue.apply_plan(plan, dialogue_mode, instruction)
-            self.metrics['viewer_dialogue'] = dict(mode=dialogue_mode, topics=labels)
-        if self.taste:
-            if isinstance(controller.text, GeminiText):
-                controller.text.grounded_choices = ()
-            plan = replace(
-                plan,
-                delivery=(plan.delivery + ' ' + spoken_taste.direction(self.taste, self.comment)).strip(),
-                has_spoken_taste=True,
-            )
-        if (
-            plan
-            and self.session_mode
-            and self.voices
-            and not self.eligible
-            and not disclosure
-            and spoken_taste.choice_with_reason(self.comment)
-        ):
-            self.generation_decision['choice_lead'] = True
-            if isinstance(controller.text, GeminiText):
-                controller.text.grounded_choices = ()
-            plan = replace(
-                plan,
-                delivery=(
-                    plan.delivery + ' Lead with the selected option and one short reason '
-                    'in a single short sentence. End that sentence before any optional aside or question.'
-                ).strip(),
-            )
-        if (
-            self.taste
-            and plan
-            and self.session_mode
-            and self.voices
-            and controller.program_pcm
-            and not self.initiative
-            and isinstance(controller.text, GeminiText)
-            and controller.s.language.startswith('ja')
-            and getattr(self.voices['ja'], 'local', False)
-            and (
-                self.voices['ja'].voice == 'ja-JP-Aivis-Kanon-Normal' or getattr(self.voices['ja'], 'studio_02', False)
-            )
-        ):
-            lead = spoken_taste.predictable_lead(self.comment, self.taste)
-            if lead:
-                self.generation_decision['known_lead'] = lead
-                ask_back = not any(asked_listener_in_japanese(line) for role, line in recent[-4:] if role == 'model')
-                controller.text.grounded_choices = spoken_taste.known_reply_options(self.comment, lead, ask_back)
-                plan = replace(plan, delivery=plan.delivery + ' Start with this exact spoken text: ' + lead)
-        if hasattr(controller.text, 'set_character_plan'):
-            controller.text.set_character_plan(plan)
-        self.generation_decision['character_plan'] = plan
-        controller.memory_worker.character_referenced(memories)
+        return turn_context.prepare_character(self, recent, memories, background)
 
     def dispatch_reply(self, key, *, repair=False):
         controller = self.controller

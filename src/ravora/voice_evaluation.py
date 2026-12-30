@@ -172,6 +172,9 @@ class VoiceEvaluation:
         source = Path(__file__).resolve().parent
         names = ('voice_evaluation.py', 'fast_voice.py', 'fast_voice_server.py', 'case_study.py',
                  'web/developer/fast-app.js', 'web/developer/evaluation-ui.js')
+        names += tuple(
+            path.relative_to(source).as_posix() for path in sorted((source / 'voice').glob('*.py'))
+        )
         self.implementation = {name: hashlib.sha256((source/name).read_bytes()).hexdigest() for name in names}
         self.root.mkdir(mode=0o2770, parents=True, exist_ok=False)
         # The operator's group must be able to replace reports after DynamicUser exits.

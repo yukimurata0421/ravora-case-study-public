@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v4 desk, listening reactions, owner questions with source checks, separate spending limits and a storage rehearsal with synthetic data.",
+  "source_state": "Ray v4 desk with separate input, recognition, reply and program modules. The portable edition retains its public interfaces and offline fixtures.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-26T21:58:49+09:00",
+  "updated_at_jst": "2026-12-30T20:46:47+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -57,7 +57,7 @@
       "kind": "generated",
       "note": "Portable package or validation support.",
       "path": "README.md",
-      "sha256": "123919e08b672428272d16a2cb24a3d25c34d421ea92e9c0cfb830bd09ad1209",
+      "sha256": "11bc9c22caa48ab2a72fa5e95ebbd3f54e1b77010f53dd6e96fbb69e1f66fdc1",
       "source": "case-study"
     },
     {
@@ -576,6 +576,21 @@
       "note": "Portable read-only public Twitch player observer and deployment example."
     },
     {
+      "path": "docs/architecture/ray-next-dependencies.html",
+      "kind": "generated",
+      "source": "case-study",
+      "note": "Generated from the public Python modules.",
+      "sha256": "99ec44ba28f7971281d73e262c849914e6bf1c38566ac709f118167fdf35b5c6"
+    },
+    {
+      "path": "docs/architecture/ray-next.md",
+      "kind": "adapted",
+      "source": "docs/architecture/ray-next.md",
+      "source_sha256": "c62aede02c223bca663af6dcc7dd05a6b3c397ef954a09b47072aca1dc48311b",
+      "sha256": "1a20ecb45172c5537fd7f82d7fb8e5da15088a26f9c101bf096a4d49b002ad8f",
+      "note": "English guide with public paths, examples and measurements from this checkout."
+    },
+    {
       "path": "docs/audio-timing.md",
       "kind": "generated",
       "source": "case-study",
@@ -584,7 +599,7 @@
     },
     {
       "path": "docs/case-study.md",
-      "sha256": "7cacaf766854f419e207e1f5774fdab84067c721fc0368461dfbd9ffd78fadb4",
+      "sha256": "f6c6fc4f069946417d854aa201b018137df157d772db35b164779ee110aef84c",
       "kind": "generated",
       "note": "Case-study documentation, replay, packaging, or local validation support."
     },
@@ -622,6 +637,14 @@
       "source": "case-study",
       "sha256": "398195f7458c53a2be42fdb950d7121d1613bbb64aadaa20664e8c87a0b87476",
       "note": "English trend feature preparation, editorial balance, playback or public verification."
+    },
+    {
+      "path": "docs/history/2026-12-30-ray-next.md",
+      "kind": "adapted",
+      "source": "docs/history/2026-12-30-ray-next-responsibilities.md",
+      "source_sha256": "515a43399619dd90b283a82d54d71edd5cec905a36c4a643c362b155f1e4cb2c",
+      "sha256": "c7f46d8458095f32e3fcb2618d068c6bb08d08f948961d62a81358c4014faae6",
+      "note": "English guide with public paths, examples and measurements from this checkout."
     },
     {
       "path": "docs/images/balcony-tomato-eyes.png",
@@ -1084,7 +1107,7 @@
       "kind": "generated",
       "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "201fab19f64a15ff7faf7448ea385cc84f2e1e993532b20b1a6f1ffb6a9b17de",
+      "sha256": "097682593c51653ed57fb7781f1c32eaa6d72ae1dd1b3dfa9af5b88871d205f0",
       "source": "case-study"
     },
     {
@@ -1399,6 +1422,13 @@
       "note": "Local checks for speaker-specific recall and spending limits."
     },
     {
+      "path": "publication/history/2026-12-26-playback-style-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "note": "Preserved validation record from the preceding public revision.",
+      "sha256": "0e6f163ff91948d86849d59c782894e96e50ac3d0c862dda5c32be1d15385fca"
+    },
+    {
       "path": "publication/history/2026-12-26-review-times-validation.json",
       "kind": "generated",
       "source": "case-study",
@@ -1549,6 +1579,22 @@
       "sha256": "7d05df02e58556a6f8ae396854d908cd76ff17c187c2a5d4c6e48141d06a7cb3",
       "kind": "generated",
       "note": "Case-study documentation, replay, packaging, or local validation support."
+    },
+    {
+      "path": "scripts/dependencies.html",
+      "kind": "adapted",
+      "source": "benchmarks/dependencies.html",
+      "source_sha256": "4babef7220253d93a3a4f80d0744a7e710b1e0d596036ba6a8e5a2d50df5b48c",
+      "sha256": "a8ad3c1de59854c0ef5a0bd9069223255006c06c478ff08e84b8dd8061fd01e8",
+      "note": "Generate an English import map using only the public package."
+    },
+    {
+      "path": "scripts/dependencies.py",
+      "kind": "adapted",
+      "source": "benchmarks/dependencies.py",
+      "source_sha256": "637e369c6c876e47379a70187d3a9a1aaeaf457f2ffaaf79cf3b14ee1019ce45",
+      "sha256": "098e92c95e6a56506deb3ec249910f9c35ab457012cb550b845ec2d08953c498",
+      "note": "Generate an English import map using only the public package."
     },
     {
       "path": "scripts/evaluate_character.py",
@@ -1927,9 +1973,9 @@
       "path": "src/ravora/conversation.py",
       "kind": "adapted",
       "source": "src/ravora/conversation.py",
-      "source_sha256": "7391986878c79473d56aeb4e202c21555d88751b564680c9634d532d33205e05",
-      "sha256": "b064b10fbaaf56ca5d858218aade5b1cf8fba5dfbac1bb7d91d494facbceffeb",
-      "note": "Keep the portable storage initializer. Use the private playback log for owner conversations and preserve the default history for other sessions."
+      "source_sha256": "e4346601d7223a3d54f780f549bbda0653dd7cbfdfb006a1102d6abbecdac031",
+      "sha256": "f56f5270168315c646bcc2baa9415ed153e8d1c6d0f5e964dfd6a7d45bf2f085",
+      "note": "Keep the public turn controller and storage initializer. Delegate history and context selection."
     },
     {
       "path": "src/ravora/conversation_context.py",
@@ -1948,12 +1994,12 @@
       "note": "Scheduled topic preparation, verified article playout or synthetic regression coverage."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/conversation_series.py",
-      "sha256": "dadcca37d1b03ecff03ae96edb10a90bb59f781964506f6c206413209bcd994b",
+      "kind": "adapted",
       "source": "src/ravora/conversation_series.py",
-      "source_sha256": "783e5b36831540bfd10e63e9c1653712181afe43ff70eae8b84a48d5d7c191e2"
+      "source_sha256": "acbbbc56b0abc0bafe46c144fb799f9ee7ffcbd6079ca60096f5df489a01125d",
+      "sha256": "a4c8776df1f27c849e41cd58cce69927624a37e2f1ed11eff1d4890852e33f91",
+      "note": "Keep program state and the existing scheduling API. Separate planning, articles and synthesis."
     },
     {
       "path": "src/ravora/culture_evidence.py",
@@ -2158,9 +2204,9 @@
       "path": "src/ravora/fast_voice.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
-      "source_sha256": "06197a59f0531a4768121f08ea09306856901485bd0a828cd1a2ce1eac1fa764",
-      "sha256": "f7a3739b05250a48caa71e353995d7672575da8c565b71bf891f019b6b82a524",
-      "note": "Preserve the offline session and check the owner before sending a draft or reply."
+      "source_sha256": "a9a9260b8cfaa05a72fbd2dbe33906b75f60134dbff898746bba381a2fe1d7b1",
+      "sha256": "7db7b0c6621977b7721f96300a07ec65f3bdc5da0be8b5ed3a01f806510267fd",
+      "note": "Use one session for input ownership, cancellation and playback acknowledgement."
     },
     {
       "path": "src/ravora/fast_voice_server.py",
@@ -2650,12 +2696,12 @@
       "note": "Ray v3 artwork, camera, rig and program compositing."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/live_program.py",
-      "sha256": "1f8e34c04a9a4c2dcc4e0ccab8f5deb5528268e8bfce41343a20cf6483b9cac0",
+      "kind": "adapted",
       "source": "src/ravora/live_program.py",
-      "source_sha256": "96f5cb643454e793f12ac27517b7dc930da67884fdb6ae019db03d89c290a8c9"
+      "source_sha256": "064c1d118588eba6ca7535684163bfc1ecfbf711707c9ec2352e2a69171de808",
+      "sha256": "7c07aa5991ce07148bc034ada96849290a8de2a709bd3b7bc6c67622f0a6aa93",
+      "note": "Keep the lock in the caller for both playout and encoder acknowledgement."
     },
     {
       "path": "src/ravora/live_reverb.py",
@@ -3666,6 +3712,70 @@
       "note": "Host dialogue, playback timing and separation of fictional and factual memory."
     },
     {
+      "path": "src/ravora/program/__init__.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/__init__.py",
+      "source_sha256": "55b6e96c3a71f9c4414101b029e3753f06e69e79040881fee9c1ebe73fa019fa",
+      "sha256": "4ab56f158f2a0bda803952b5734b95d40604a94f7a51354917a81246a53623d4",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/delivery.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/delivery.py",
+      "source_sha256": "e386344534e30b855ca59e4f034b88c85891622e80539f85e676c19ee23ea9fe",
+      "sha256": "06a254f8500be9529097feb3b3609bbe1de8c3284137d7a50d55dc3011ebe63a",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/outline.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/outline.py",
+      "source_sha256": "167f4ee7decc76d5386498b7a5b81f93e90df694fd9a373bc4484c66d2c8128b",
+      "sha256": "f2e39ef4aca229b3543d50d682104b469d7c831a8d07e9a81d30760971ef9fcd",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/playout.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/playout.py",
+      "source_sha256": "e393b321a39bc785051bfa5376a4e2c61d1ef7e5227efe1c976ea79ec5697bcb",
+      "sha256": "9544464db5f1bafb0b650bd6d87902f00a2ba43d3934715c56a35e7163c8038a",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/series_audio.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/series_audio.py",
+      "source_sha256": "8ec703408b840750f2a06ed86084c1c92df530c6d8f1f521dbe054da085447fb",
+      "sha256": "0125a948257cda2103d8e75956729ccc4e1b1a4da23392ae28885e4b36f7a95f",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/series_planning.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/series_planning.py",
+      "source_sha256": "07ca94e52656c3fa2612a3e5cae0f93ac098103a629fb99c8f7c7086afecd768",
+      "sha256": "9265112e92112d666cd4092e161519035defcc5f32c0cb67f1cd8cd1017650d6",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/series_reading.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/series_reading.py",
+      "source_sha256": "b222e9784fc1505929eea624e2f68519e548255489de5200a2c86138873ae6a0",
+      "sha256": "207816ea7824454195d78e473e82c912c9798664c784d3ba2ad735c8d7bc5ff3",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/program/series_topics.py",
+      "kind": "adapted",
+      "source": "src/ravora/program/series_topics.py",
+      "source_sha256": "9b102b5205b6a02aad7bf21a8a521f6094a8e74310ef6dce3e87da6d46789799",
+      "sha256": "a02ed011ff9924e18c6a554c87f6238d03afc941dbf784b17482ea2d5038750f",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
       "kind": "copied",
       "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/program_health.py",
@@ -3895,12 +4005,20 @@
       "note": "Portable conversation, news preparation, playback or Ray v2 rendering."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/reply_generation.py",
-      "sha256": "a67204ab96c018a2e32f1fa258de9adf005007a976bc39ed1b518eedbbfb76b0",
+      "kind": "adapted",
       "source": "src/ravora/reply_generation.py",
-      "source_sha256": "5c28132363d026d659e4c6f9e8137301ff735441a84285fb60cea9f8e0cda039"
+      "source_sha256": "e23142c98a5367afd43fe71d0024c51c95202ea4964f1963b4f95e65cd73ca53",
+      "sha256": "3b8bcd75d99ef783e418fcb7ada9d464b7886616f6199cb26bf0d3984ccdd79f",
+      "note": "Preserve the public provider paths and delegate sentence checks and speech output."
+    },
+    {
+      "path": "src/ravora/reply_output.py",
+      "kind": "adapted",
+      "source": "src/ravora/reply_output.py",
+      "source_sha256": "8fcbe263faa357272c6fe07d1ae844d1053e86bbf2651d1e5810f906db1f8fdc",
+      "sha256": "7e641623a027e1875da060f31c7f9a1370ad50dad92141e76725286d2e48d78e",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
     },
     {
       "kind": "adapted",
@@ -4126,6 +4244,22 @@
       "source_sha256": "261fdcedbfc3812b5773c7d6b3af96def64504fe7de4bd5e4081ac33e8fbc19d"
     },
     {
+      "path": "src/ravora/turn_context.py",
+      "kind": "adapted",
+      "source": "src/ravora/turn_context.py",
+      "source_sha256": "d8398e575d0aa0fcaa7ba5bb1e3fcb65b7a182c31e58d3c46600d0889058365d",
+      "sha256": "ac566ec8ce876ea9f2b88aaa64943bf73c6d2be47bcfad4233233003e540ee2d",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/turn_history.py",
+      "kind": "adapted",
+      "source": "src/ravora/turn_history.py",
+      "source_sha256": "7b7bb6c45769e9f045903cfbee0ef4061e3adab47a99c65f3fa914f265dd462c",
+      "sha256": "eabac9dc9d7153fb00945db1732a9aaf863de09730062852acddd74a7de934ca",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
       "path": "src/ravora/turn_providers.py",
       "kind": "copied",
       "source": "src/ravora/turn_providers.py",
@@ -4342,6 +4476,102 @@
       "sha256": "d6bb6519d4b9a59c8294ccde41e2af0edfafec788e9bf8a2399fb39e00aef4a5"
     },
     {
+      "path": "src/ravora/voice/__init__.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/__init__.py",
+      "source_sha256": "5edbba1155ba91babfaa68a24b39c941b8dfbaf44b82d61f024c5e041542d528",
+      "sha256": "fe6c191ecbd3722643eaf1336498a22b37ee1ac2fa94522fbed4a41fc63b88f0",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/audio_input.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/audio_input.py",
+      "source_sha256": "2b610fa7357a99aebe8c4df3968ff5ece67f2f52b6d6f76b8a6a589f911e152e",
+      "sha256": "5fdb279e7d78c7cbe12c5f2634636213ac786f2806ce60b83d0d7c7949b9aa25",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/capture.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/capture.py",
+      "source_sha256": "86fb975ae4f2664cfa8fd323b10332908568dde829789ee2684d1a2968390ea0",
+      "sha256": "fcd0edc6d75b38e011749154598fb1f1181c82fef595dc7c6dabb7c519deac4f",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/endpoint.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/endpoint.py",
+      "source_sha256": "798570a51ee546f8808e2644583887e3e5bdc0a88fdb3fcce2085058ef05100a",
+      "sha256": "e4d2078d305e0850fd6cbbc7dd05e0593aebadc41ca89423446afaa553e3511f",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/errors.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/errors.py",
+      "source_sha256": "6ca6e5c1acdcfa915596f33315cd31ac9a21a3a291089a15233f4eb6178280e1",
+      "sha256": "e946f0cfc8265bd883a68274690ab7432778ee84322794ba06250621ff25e8ec",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/intent.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/intent.py",
+      "source_sha256": "507b177856cd927c95c5ed0d60e9024e6f271f95d1ac9d1bde7518380003012a",
+      "sha256": "4ee98a08d135c8a58ec8d891e777a8440110436b20e73513b3eaa5a4dd24d30b",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/microphone.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/microphone.py",
+      "source_sha256": "920bdc21b8ced47ef67c6019f4a4c37951b697827aff7f9b0493fee8e0c8058a",
+      "sha256": "b6f59083427ffc7105fe65b2d02f46f2085731562d8908f39dcbc9632e696370",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/preview_timing.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/preview_timing.py",
+      "source_sha256": "dc4a7137b5dc3ce9c594ac1dd81b4a4cbb931626cc8ed153105072592729ca96",
+      "sha256": "a6e6c23f52e86a67e130e34d65ea5135a169887063435cdbe242432236504aa7",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/recognition.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/recognition.py",
+      "source_sha256": "2cd9973ae0c21f9dc5e4fcf473ef507480eb74d63f90d3376fec6909d461c2c7",
+      "sha256": "7c075d9b63187c726ca289ea112020647df01fedc014caf30ebfac6b151a9c57",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/recognition_preview.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/recognition_preview.py",
+      "source_sha256": "3aa6d9e5cdf8c9d77a178d4a027c423ac041d7d0f894ce8089a0e3d2624bad29",
+      "sha256": "191973135e5af06d5329344a0adb38595e14451efe52d5787c33ca5321d28a0a",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/reply_text.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/reply_text.py",
+      "source_sha256": "c341f1c3656d9541bca423b42c273160f805c0fefad9eaa6075a7f3a084ea961",
+      "sha256": "16c6194c2399fba46143c9c5dc3ec079da41467dd408f65aaa74f69fca0378c6",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
+      "path": "src/ravora/voice/response.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice/response.py",
+      "source_sha256": "1ff27e8020ef9c52ff57aa5e4e919869f308fa5c90e09b58be5d0acfe782faec",
+      "sha256": "66c6dda94f2bcf4366d61863c16711366a3c21ed790d5f9dce8876342e65338e",
+      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+    },
+    {
       "path": "src/ravora/voice_activity.py",
       "kind": "copied",
       "source": "src/ravora/voice_activity.py",
@@ -4358,12 +4588,12 @@
       "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/voice_evaluation.py",
-      "sha256": "b6ab0227c610d4c90bf2b5d62a47c1214200c4f01bc2d0720cb0b582445b675d",
+      "kind": "adapted",
       "source": "src/ravora/voice_evaluation.py",
-      "source_sha256": "95b380a440cc99be0a81001699e0b38afd6d9ec2e9491e950a8c1d5730f87ca7"
+      "source_sha256": "80e8e4893cbb9da24997838d2a4385ac9ce1ea83423ddd58db954eab65b6296b",
+      "sha256": "8d19f8e2bd12ea856bb376d1a9463fe93048988ed4a8e3b141ed1a8aaa753d76",
+      "note": "Identify the split voice modules when recording the implementation used in a trial."
     },
     {
       "kind": "copied",
@@ -7018,9 +7248,9 @@
       "path": "tests/test_ray_data_trial.py",
       "kind": "adapted",
       "source": "tests/test_ray_data_trial.py",
-      "source_sha256": "5adc1c2c20d30fde27150a303a45c6e261db115fa19dc4b6b9927ec0de3d0224",
-      "sha256": "92f9f6624cd94919ff8b17306a28254290edb33d2c8d4d2af0905ea66e27650f",
-      "note": "Check synthetic owner recall, audience identity, memory expiry and return to SQLite."
+      "source_sha256": "e97b2303ad49e8531902b1201346b593c279db4f6eb523f7ae0d569771125c1d",
+      "sha256": "80e5b5843b5dfe5c269d9219d5fb1e631b64a348e49c2bfa3d1e28c858da2f90",
+      "note": "Keep the portable storage trial entry and group its checks by responsibility."
     },
     {
       "path": "tests/test_ray_desk.py",
@@ -7045,6 +7275,14 @@
       "sha256": "171ea6725c4204d7629b4105e56005fb090586ef6193a518434d6c4808b6e02c",
       "source": "tests/test_ray_news_failures.py",
       "source_sha256": "bdc91fff3836e4f9e7178fdffad0badf0bd46f43fcf10077ca8d18488e13dc5c"
+    },
+    {
+      "path": "tests/test_ray_next_responsibilities.py",
+      "kind": "adapted",
+      "source": "tests/test_ray_next_responsibilities.py",
+      "source_sha256": "bf650f5300f20cec8fbcdfb060af799dd2f4d1871684cac3b1373ed2dd31b4e9",
+      "sha256": "e1419d9ea556e32a9330a2c491cbe2f2f46e36c83998699e2b8e8852d247fe66",
+      "note": "Exercise stale output, cleanup, import compatibility and evaluation digests with synthetic fixtures."
     },
     {
       "kind": "adapted",
@@ -7240,9 +7478,9 @@
       "path": "tests/test_twitch_audience_idle.py",
       "kind": "adapted",
       "source": "tests/test_twitch_audience_idle.py",
-      "source_sha256": "60c44766032f0b880ea5770357cdf313767090d0eaa8a78557479dd03ec97995",
-      "sha256": "3440c23373bad47c4d5dc1c664749a514bd05e84b5042a44052ddeb272bc13dc",
-      "note": "Exercise the longer editorial limit for spoken English."
+      "source_sha256": "6e78287878f647a062b57c0dbd723c8174bbab785a7e45b5d2e92b35e0cc433d",
+      "sha256": "9f70ac3c1eea8d89ffe222e8cf4d5696a1bd2ec751ba7b84c513463e22eb62d7",
+      "note": "Wait for the terminal callback before checking a held input and zero synthesis calls."
     },
     {
       "path": "tests/test_twitch_banter.py",
@@ -7492,12 +7730,12 @@
       "note": "Studio runtime or synthetic regression port from the development snapshot."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "tests/test_youtube_live.py",
-      "sha256": "4e5d5ebbbdffd51b53bd978583678757f8057784e23cb935e595a5f85e61b633",
+      "kind": "adapted",
       "source": "tests/test_youtube_live.py",
-      "source_sha256": "fe423a472cb284beedb49868cace1b916a8244425586c1c4ec41110a7491ae50"
+      "source_sha256": "dce374b619b189f1824d8a863176eed7dcee516c16cb6ebac2c7e3664926ffe8",
+      "sha256": "00a0733dd95d9bcd2e3de9fb18dc96860056b4e5a7c56661a65468d87030f6fd",
+      "note": "Group media cases under one discovery entry and optional dependency check."
     },
     {
       "path": "tests/test_youtube_stream.py",

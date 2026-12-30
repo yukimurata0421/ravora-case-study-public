@@ -7,6 +7,10 @@ become part of the conversation, and each viewer’s memories must stay separate
 
 ## Responsibilities
 
+[Follow a turn through the source](architecture/ray-next.md) to trace a paused
+input, a corrected draft or a program frame. The [December 30 change record](history/2026-12-30-ray-next.md)
+lists the entry points that stayed in place.
+
 ```mermaid
 flowchart TD
   Input[Microphone] --> Recognition[Streaming speech recognition]

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Ray | Python dependencies</title>
+<style>
+:root{--ink:#1a282f;--soft:#52656e;--teal:#086356;--rule:#cddad9;--paper:#f3f6f5;--tint:#e2f3ee}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.65 system-ui,"Noto Sans CJK JP",sans-serif;color:var(--ink);background:var(--paper)}
+header{background:#142a31;color:white;border-bottom:5px solid #80d4bc}
+.wrap{max-width:1260px;margin:auto;padding:26px clamp(14px,4vw,54px)}
+.top,.stats,.bar,.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:12px}
+.top{justify-content:space-between}
+.brand{font-weight:750;letter-spacing:.16em;font-size:13px;color:#99e0cd}
+h1{font-size:clamp(24px,4vw,35px);line-height:1.35;margin:10px 0 6px}
+h2,h3,p{margin:0}
+h2{font-size:23px;line-height:1.5;overflow-wrap:anywhere}
+h3{font-size:16px}
+header p{color:#c9d8dd;font-size:14px}
+.stats{gap:18px;margin-top:14px;align-items:stretch;font-size:12px;color:#c9d8dd}
+.stats b{font-size:21px;color:white;font-variant-numeric:tabular-nums;margin-right:6px}
+a{color:var(--teal);text-underline-offset:.2em}
+.top a{color:#d0ece7}
+button,select,input{font:inherit;color:inherit}
+button,input,select{border:1px solid var(--rule);border-radius:7px;padding:8px 11px;background:white}
+button,select{cursor:pointer}
+button:hover{background:var(--tint)}
+:focus-visible{outline:3px solid #c67726;outline-offset:2px}
+.bar{margin-bottom:16px;align-items:flex-end}
+label{font-size:13px;font-weight:650;display:grid;gap:5px;min-width:0}
+label:first-child{flex:1;min-width:min(100%,245px)}
+input,select{font-weight:400;font-size:15px;width:100%;min-width:0}
+.grid{display:grid;grid-template-columns:minmax(245px,30%) minmax(0,1fr);gap:20px}
+.panel{background:white;border:1px solid var(--rule);border-radius:12px;min-width:0;overflow:hidden}
+.summary{padding:15px 18px;color:var(--soft);font-weight:650;border-bottom:1px solid var(--rule);font-size:13px}
+#matches{max-height:66vh;overflow:auto;padding:5px}
+#matches button,.edge{display:flex;align-items:center;gap:8px;justify-content:space-between;width:100%;text-align:left;border:0;font-family:ui-monospace,monospace;font-size:13px;overflow-wrap:anywhere;padding:10px 9px}
+#matches button[aria-current=true]{background:var(--teal);color:white}
+#matches small,.edge small{flex:none;opacity:.88}
+.detail{padding:clamp(14px,3vw,25px)}
+.kicker{font-size:12px;color:var(--soft);font-weight:650}
+#source{font-family:ui-monospace,monospace;display:inline-block;margin:5px 0 12px;overflow-wrap:anywhere;font-size:13px}
+.sub{font-size:13px;color:var(--soft);line-height:1.7}
+#note{border-left:3px solid #ba7226;padding-left:12px;margin-top:14px}
+.tabs{gap:6px;padding:16px 0;border-bottom:1px solid var(--rule);margin-bottom:18px}
+.tabs button{padding:7px 10px;font-size:13px}
+.tabs button[aria-pressed=true]{background:var(--tint);color:var(--teal);border-color:#94c8bb;font-weight:700}
+.edges{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.edge{border-radius:0;border-bottom:1px solid #e6eceb;line-height:1.5}
+.edge small{font-family:system-ui,sans-serif;color:var(--soft);font-size:11px}
+.edge small.late{color:#995510}
+.empty{color:var(--soft);padding:12px;font-size:13px}
+footer{margin-top:20px}
+@media(max-width:770px){.grid{grid-template-columns:1fr;gap:14px}#matches{max-height:176px}.stats{gap:5px 15px}.wrap{padding-top:19px;padding-bottom:19px}.bar{gap:8px}.edges{gap:12px}}
+@media(max-width:540px){.edges{grid-template-columns:1fr}.bar label{flex:1}.top a{font-size:13px}.stats{display:grid;grid-template-columns:1fr 1fr}.stats b{font-size:18px}.edge{font-size:13px}.top{gap:2px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="top"><span class="brand">RAY · CASE STUDY</span><a href="ray-next.md">Module guide</a></div>
+<h1>Trace a Python import</h1>
+<p>Select a module to see what it imports and which files depend on it.</p>
+<div class="stats" id="stats"></div>
+</div></header>
+<main class="wrap">
+<div class="bar">
+<label>Find a module<input id="query" type="search" placeholder="Try voice, live_program or memory" autocomplete="off"></label>
+<label>Area<select id="group"></select></label>
+<button id="reset" type="button">Reset</button>
+</div>
+<div class="grid">
+<aside class="panel"><div class="summary" aria-live="polite" id="count"></div><div id="matches"></div></aside>
+<section class="panel detail" id="detail">
+<p id="category" class="kicker"></p><h2 id="name"></h2><a id="source"></a>
+<p class="sub" id="description"></p><p class="sub" id="note"></p>
+<div class="tabs" aria-label="Import scope"><button id="all" type="button">All imports</button><button id="direct" type="button">Top level only</button></div>
+<div class="edges">
+<section><h3 id="in-title"></h3><div id="incoming"></div></section>
+<section><h3 id="out-title"></h3><div id="outgoing"></div></section>
+</div></section></div>
+<footer class="sub">Each pair of modules counts once. Top-level imports take precedence over nested imports. Static analysis omits dynamic loading, browser calls and external services.</footer>
+</main>
+<script>
+"use strict";
+const data=/* MODULE_GRAPH */null;
+const byId=id=>document.getElementById(id);
+const modules=Object.keys(data.graph).sort();
+const labels={voice:"Voice",program:"Program",llm:"Language models",postgres:"PostgreSQL",youtube_proto:"Protocol definitions",other:"Other modules"};
+const short=name=>name.replace(/^ravora\./,"");
+const group=name=>{const k=short(name).split(".")[0];return Object.hasOwn(labels,k)?k:"other"};
+let selected="ravora.fast_voice",all=true;
+function part(tag,text,parent,cls){
+ const n=document.createElement(tag);n.textContent=text;if(cls)n.className=cls;parent.appendChild(n);return n;
+}
+for(const [value,text] of [[data.modules,"modules"],[data.direct_edges,"top-level imports"],[data.edges,"all imports"],[data.direct_cycles.length,"top-level cycles"]]){
+ const p=part("span","",byId("stats"));part("b",value.toLocaleString("en-US"),p);p.append(text);
+}
+for(const [k,text] of Object.entries({"":"All areas",...labels})){
+ if(!k||modules.some(m=>group(m)===k))part("option",text,byId("group")).value=k;
+}
+function choose(name){
+ if(!Object.hasOwn(data.graph,name))return;
+ selected=name;
+ byId("group").value="";byId("query").value="";
+ if(location.hash.slice(1)===name)refresh(true);else location.hash=name;
+}
+function edges(name){
+ const links=data.graph[name];return all?[...links.direct,...links.nested].sort():links.direct;
+}
+function column(id,items,incoming){
+ const list=byId(id);list.replaceChildren();
+ byId(incoming?"in-title":"out-title").textContent=(incoming?"Imported by":"Imports")+ " (" + items.length + ")";
+ if(!items.length)part("p","No imports in this view.",list,"empty");
+ for(const name of items){
+  const direct=incoming?data.graph[name].direct.includes(selected):data.graph[selected].direct.includes(name);
+  const btn=part("button","",list,"edge");part("span",short(name),btn);
+  part("small",direct?"top level":"nested",btn,direct?"":"late");btn.onclick=()=>choose(name);
+ }
+}
+function refresh(reveal=false){
+ const q=byId("query").value.trim().toLowerCase().replaceAll("/",".").replace(/\.py$/,"").replace(/^src\./,"");
+ const category=byId("group").value;
+ const exact=/\.py$/i.test(byId("query").value.trim()) && modules.find(n=>data.paths[n].toLowerCase().replaceAll("/",".").replace(/\.py$/,"").replace(/^src\./,"")===q);
+ const found=modules.filter(n=>(!category||group(n)===category)&&(exact ? n===exact : !q||n.toLowerCase().includes(q)||labels[group(n)].toLowerCase().includes(q)));
+ if(!found.includes(selected))selected=found[0];
+ byId("count").textContent=found.length+" matches · lines per file";
+ const list=byId("matches");list.replaceChildren();
+ byId("detail").hidden=!selected;
+ if(!selected){part("p","No matching files.",list,"empty");return}
+ for(const name of found){
+  const btn=part("button","",list);part("span",short(name),btn);part("small",data.graph[name].lines.toLocaleString("en-US"),btn);
+  btn.setAttribute("aria-current",String(name===selected));
+  btn.onclick=()=>{selected=name;history.replaceState(null,"","#"+name);refresh(true)};
+  if(reveal&&name===selected)list.scrollTop=Math.max(0,btn.offsetTop-list.offsetTop-62);
+ }
+ byId("category").textContent=labels[group(selected)]+" / "+data.graph[selected].lines.toLocaleString("en-US")+" lines";
+ byId("name").textContent=short(selected);
+ const source=byId("source");source.textContent=data.paths[selected];source.href="../../"+data.paths[selected];
+ const into=modules.filter(n=>edges(n).includes(selected));const out=edges(selected);
+ const cycles=(all?data.cycles:data.direct_cycles).find(g=>g.includes(selected));
+ byId("description").textContent="Select a caller to trace the next step, or open the file above to read the implementation.";
+ byId("note").textContent=cycles?"In this view, "+cycles.length+" modules can reach each other. Execution depends on the path taken.":"This module is outside any cycle in this view.";
+ byId("all").setAttribute("aria-pressed",String(all));byId("direct").setAttribute("aria-pressed",String(!all));
+ column("incoming",into,true);column("outgoing",out,false);
+}
+function navigate(){
+ const name=location.hash.slice(1);
+ selected=Object.hasOwn(data.graph,name)?name:"ravora.fast_voice";byId("query").value="";byId("group").value="";refresh(true);
+}
+byId("query").oninput=()=>refresh();byId("group").onchange=()=>refresh();
+byId("reset").onclick=()=>{all=true;choose("ravora.fast_voice")};
+for(const k of ["all","direct"])byId(k).onclick=()=>{all=k==="all";refresh()};
+window.addEventListener("hashchange",navigate);navigate();
+</script>
+</body>
+</html>
