@@ -387,6 +387,8 @@ async def generate(response):
                 call = response.prepare_reply()
             generation_started = True
             model = session.luna.model if session.luna else session.s.gemini_model
+            if getattr(session, 'flow', None):
+                session.flow.mark('model_send')
             stream = session.clients.generate(
                 text,
                 **timing_args,
@@ -403,6 +405,8 @@ async def generate(response):
             if not session.current(token) or not session.source_current(turn):
                 raise EdgeError('TURN_CANCELLED')
             if metrics['first_text_ms'] is None:
+                if getattr(session, 'flow', None):
+                    session.flow.mark('model_first')
                 metrics['first_text_ms'] = response.elapsed()
             if decoder:
                 outputs = decoder.feed(delta)

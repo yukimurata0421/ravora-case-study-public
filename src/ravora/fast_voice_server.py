@@ -14,6 +14,7 @@ from ravora.input_records import DeveloperError
 from ravora.edge_grpc import EdgeClients,EdgeError
 from ravora.fast_voice import FastVoiceSession
 from ravora.voice_evaluation import EvaluationError
+from ravora import voice_movie, voice_trace
 
 ROOT=Path(__file__).resolve().parent
 
@@ -106,6 +107,7 @@ class FastVoiceServer:
             else:
                 self.analyzer = Analyzer(review=EmotionReview(store.path.parent, settings.developer_id, 'console'))
         self.secret=secrets.token_urlsafe(32);self.clients=clients;self.connection=None;self.session=None
+        self.movie_busy=False
         self.sessions=[];self.http=None;self.ws=None;self.http_active=0
     async def start(self):
         from websockets.asyncio.server import serve
@@ -146,11 +148,14 @@ class FastVoiceServer:
             writer.close();await writer.wait_closed();return
         self.http_active+=1
         try:
-            async with asyncio.timeout(5):
+            async with asyncio.timeout(5) as deadline:
                 request=(await reader.readuntil(b'\r\n\r\n')).decode('ascii')
                 lines=request.split('\r\n');method,path,_=lines[0].split(' ')
                 headers={key.lower():value.strip() for key,value in (line.split(':',1) for line in lines[1:] if line)}
                 if headers.get('host')!=f'127.0.0.1:{self.port}' or headers.get('sec-fetch-site')=='cross-site':status,body,mime=403,b'FORBIDDEN','text/plain'
+                elif method == 'POST' and path.startswith('/voice-movie/'):
+                    status, body, mime = await voice_movie.request(
+                        self, path.removeprefix('/voice-movie/'), headers, reader, deadline)
                 elif method == 'POST' and path == '/v1/host/emotion-review':
                     status, body = await self.review_request(headers, reader)
                     mime = 'application/json'
@@ -164,6 +169,8 @@ class FastVoiceServer:
                         '/evaluation-ui.js':('developer/evaluation-ui.js','application/javascript'),
                         '/style.css':('developer/style.css','text/css'),'/mic-stream.js':('developer/mic-stream.js','application/javascript'),
                         '/pcm-playout.js':('pcm-playout.js','application/javascript'),'/latency-meter.js':('latency-meter.js','application/javascript')}
+                    for module in ('voice-movie', 'voice-movie-controls', 'recording-tap'):
+                        files['/'+module+'.js'] = ('developer/'+module+'.js', 'application/javascript')
                     for module in ('pngtuber-surface','expressions','presence','articulation','mouth-plan'):
                         files['/'+module+'.mjs']=(module+'.mjs','application/javascript')
                     if path.startswith('/evaluation/audio/'):
@@ -219,12 +226,29 @@ class FastVoiceServer:
         except Exception:
             return 503, b'{}'
 
+    def conversation_session(self):
+        """Only the active, authenticated offline console can request a clip."""
+        session, evaluation = self.session, self.evaluation
+        if (self.mode == 'mock' and self.default_input == 'dell' and self.dell_device
+                and self.connection and session and not session.closed and session.observer
+                and evaluation and session.evaluation is evaluation and evaluation.config.enabled
+                and evaluation.config.provenance == 'microphone_route' and not evaluation.closed):
+            return session.fence.session
+        return None
+
+    def recording_options(self):
+        binding = self.conversation_session()
+        return {'movie_session': binding, 'evaluation_enabled': self.evaluation is not None,
+                'voice_movie': bool(binding and voice_movie.available())}
+
     async def handle_ws(self,ws):
         from websockets.exceptions import ConnectionClosed
         if self.connection is not None:await ws.close(code=1008,reason='OPERATOR_ALREADY_CONNECTED');return
         async def send(value):
             if ws.close_code is None:
                 try:
+                    if value.get('kind') == 'turn' and getattr(session, 'flow', None):
+                        value = dict(value, movie_turn=session.flow.number)
                     await ws.send(json.dumps(value,ensure_ascii=False))
                     if self.evaluation and value.get('kind') in ('error','cancelled','capture_ended'):
                         await ws.send(json.dumps({'kind':'evaluation_summary',**self.evaluation.snapshot()},ensure_ascii=False))
@@ -233,6 +257,8 @@ class FastVoiceServer:
             if session.current(token):await ws.send(bytes.fromhex(token['turn_id'])+data)
         session=FastVoiceSession(self.settings,self.store,self.output,self.clients,send,pcm,mock=self.mode=='mock',
             dialogue_reactions=True,end_silence_ms=self.end_silence_ms,evaluation=self.evaluation)
+        if self.mode == 'mock' and self.evaluation and self.default_input == 'dell':
+            session.observer = voice_trace.Journal()
         session.analyzer = self.analyzer
         self.connection=ws
         self.session=session;self.sessions.append(session)
@@ -251,7 +277,7 @@ class FastVoiceServer:
                 'dell_mic_available':self.dell_device is not None,'end_mode':self.default_end_mode,'handsfree':True,'mic_mute_supported':True,
                 'emotion_review_enabled':self.analyzer is not None,
                 'emotion_review_unavailable':self.review_unavailable,
-                'evaluation_enabled':self.evaluation is not None,'cache_savings_supported':False}})
+                **self.recording_options(),'cache_savings_supported':False}})
             async for raw in ws:
                 try:
                     if isinstance(raw,bytes):
@@ -305,6 +331,10 @@ class FastVoiceServer:
             pass  # A lost operator connection releases the microphone below.
         finally:
             initiative_task.cancel();await asyncio.gather(initiative_task,return_exceptions=True)
+            if getattr(session, 'movie', None):
+                voice_movie.clear(session, session.movie)
+            if getattr(session, 'observer', None):
+                session.observer.clear()
             try:await session.close()
             finally:self.connection=None
     async def close(self):

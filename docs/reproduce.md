@@ -1,6 +1,6 @@
 # Reproduce Ray’s offline examples
 
-[Run five examples](#checkout-only-replay) · [Test a correction](#focused-checks) · [Try the console](#optional-browser-console) · [Draw the v4 desk](../README.md#render-this-preview-offline)
+[Run six examples](#checkout-only-replay) · [Test a correction](#focused-checks) · [Try the console](#optional-browser-console) · [Draw the v4 desk](../README.md#render-this-preview-offline)
 
 ## Checkout-only replay
 
@@ -14,6 +14,7 @@ python3 -B scripts/demo.py early-reaction
 python3 -B scripts/demo.py relationships
 python3 -B scripts/demo.py character-interview
 python3 -B scripts/demo.py media-timing
+python3 -B scripts/demo.py voice-guard
 python3 -B scripts/validate_public.py
 ```
 
@@ -31,6 +32,7 @@ sanitized synthetic result and refuses to overwrite an existing file.
 | [Early reaction](../examples/early-reaction-report.json) | A provisional expression can arrive while the speaker is talking. The final transcript determines the reply in this replay. |
 | [Relationships](../examples/relationship-report.json) | Daily contact limits and viewer identity stay separate across conversations. |
 | [Character interview](../examples/character-interview.json) | Ask why Ray streams, then ask for an example. Follow the same idea through several turns. |
+| [Conversation guard](history/2026-12-31-voice-recording.md#when-to-stop) | The next sample confirms progress on the same connection. Changing connections then stops the replay. |
 | [Media timing](../examples/media-timing-report.json) | Mouth shapes and video timestamps follow the audio sample clock. |
 
 The examples use synthetic inputs. Their clocks exercise the order of events.
@@ -46,6 +48,7 @@ python3 -m venv .venv
 .venv/bin/ravora-case-study relationships
 .venv/bin/ravora-case-study character-interview
 .venv/bin/ravora-case-study media-timing
+.venv/bin/ravora-case-study voice-guard
 .venv/bin/python -m unittest discover -s tests -v
 ```
 

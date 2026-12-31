@@ -31,6 +31,8 @@ flowchart TD
 | Speech onset and pauses | [Capture](../../src/ravora/voice/capture.py), [endpoint](../../src/ravora/voice/endpoint.py), [intent](../../src/ravora/voice/intent.py) and [preview timing](../../src/ravora/voice/preview_timing.py) | A pause can justify preparing a draft while the input is still open. |
 | Transcription or a resumed utterance | [Recognition](../../src/ravora/voice/recognition.py) and [preview](../../src/ravora/voice/recognition_preview.py) | If two drafts cover the same words, only the current draft can change the face. |
 | A generated reply | [Text](../../src/ravora/voice/reply_text.py) and [response](../../src/ravora/voice/response.py) | Cancel the producer with its own turn. Drop late output after the token changes. |
+| Optional clip | [Capture and session checks](../../src/ravora/voice_movie.py), [numeric events](../../src/ravora/voice_trace.py) and [rendering](../../src/ravora/voice_movie_render.py) | A clip belongs to one active conversation. Only accepted microphone samples and played output enter its audio mix. |
+| Delayed acknowledgement | [Transport guard](../../src/ravora/voice_stream_guard.py) and [offline replay](../history/2026-12-31-voice-recording.md#when-to-stop) | A second reading must show progress on the same connection. |
 | Playback and evaluation | [Session](../../src/ravora/fast_voice.py) and [evaluation](../../src/ravora/voice_evaluation.py) | A generated waveform and an acknowledgement are separate events. Evaluation records identify the split voice modules by digest. |
 
 For example, start with `FastVoiceSession.played` if a generated answer is

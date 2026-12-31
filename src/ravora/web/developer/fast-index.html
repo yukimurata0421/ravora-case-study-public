@@ -13,6 +13,18 @@
     <span>Before playback <strong id="mic-before">0</strong></span>
     <span>During playback <strong id="mic-playing">0</strong></span>
   </section>
+  <section id="movie-panel" aria-label="Voice monitor" hidden>
+    <div class="clip-actions">
+      <button type="button" id="movie-toggle" hidden>Start recording</button>
+      <button type="button" id="movie-review" class="secondary" hidden>Review clip</button>
+      <span id="movie-indicator" role="status" hidden></span>
+    </div>
+    <div id="movie-bar" hidden>
+      <strong id="movie-clock">MP4</strong>
+      <span id="movie-status" role="status"></span>
+      <button type="button" class="secondary" id="movie-cancel" hidden>Discard</button>
+    </div>
+  </section>
   <div class="talk-workspace">
   <section id="reaction-preview" class="reaction-preview talk-stage" aria-label="Ravora: neutral">
     <canvas id="talk-avatar" width="1920" height="1080" aria-label="Live avatar"></canvas>
@@ -49,6 +61,12 @@
       <p>Listen before marking transcription or endpoint errors. Unreviewed inputs are not counted as correct.</p>
       <button type="button" id="evaluation-refresh" class="secondary">Refresh records</button><div id="evaluation-rows"></div>
     </details>
+  </section>
+  <section id="movie-result" hidden aria-label="Recorded conversation">
+    <p>Mute the microphone before playing this clip. Check the audio before sharing it.</p>
+    <video id="movie-video" controls playsinline preload="metadata"></video>
+    <a id="movie-download" download>Save MP4</a>
+    <button type="button" class="secondary" id="movie-remove">Close recording</button>
   </section>
   <footer><span id="mic-policy">The microphone stops during replies.</span> <span id="recording-policy">Input audio is not retained.</span><span id="limit"></span></footer>
 </main><script type="module" src="/app.js"></script>

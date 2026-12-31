@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "kind": "allowlisted-case-study-port",
-  "source_state": "Ray v4 desk with separate input, recognition, reply and program modules. The portable edition retains its public interfaces and offline fixtures.",
+  "source_state": "Portable conversation recording, a synthetic transport replay and the existing offline studio tools.",
   "source_workspace_included": false,
   "controls_validated_structurally": [
     "publication/source-map.json",
@@ -16,7 +16,7 @@
     "host-specific installed units and production service controls",
     "personal profiles, approved summaries and private rehearsal outputs"
   ],
-  "updated_at_jst": "2026-12-30T20:46:47+09:00",
+  "updated_at_jst": "2026-12-31T20:58:09+09:00",
   "files": [
     {
       "path": ".env.example",
@@ -54,11 +54,11 @@
       "source": "case-study"
     },
     {
-      "kind": "generated",
-      "note": "Portable package or validation support.",
       "path": "README.md",
-      "sha256": "11bc9c22caa48ab2a72fa5e95ebbd3f54e1b77010f53dd6e96fbb69e1f66fdc1",
-      "source": "case-study"
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "2f6a0e437a839010ecf6f3b6a68bb5f280afbe4d51927fe19d3b247c86b3cd8d",
+      "note": "Link the local clip guide and transport replay."
     },
     {
       "kind": "generated",
@@ -579,16 +579,16 @@
       "path": "docs/architecture/ray-next-dependencies.html",
       "kind": "generated",
       "source": "case-study",
-      "note": "Generated from the public Python modules.",
-      "sha256": "99ec44ba28f7971281d73e262c849914e6bf1c38566ac709f118167fdf35b5c6"
+      "sha256": "b3fd18e4b3a500a524382a25effff4c536677567f952f9f578eda975134e469a",
+      "note": "Regenerate the navigable map from the public Python files."
     },
     {
       "path": "docs/architecture/ray-next.md",
       "kind": "adapted",
       "source": "docs/architecture/ray-next.md",
-      "source_sha256": "c62aede02c223bca663af6dcc7dd05a6b3c397ef954a09b47072aca1dc48311b",
-      "sha256": "1a20ecb45172c5537fd7f82d7fb8e5da15088a26f9c101bf096a4d49b002ad8f",
-      "note": "English guide with public paths, examples and measurements from this checkout."
+      "source_sha256": "5b009171e4ce1dc0ea6d42323545e78f330e2f52c1b8d84e7df9d5f2d3b215c9",
+      "sha256": "2835f6dbfb6745d6c0eec3f5e24fb5c0ee8d10fdc239d35e804206f81ff643c7",
+      "note": "Map the portable capture, recording and transport modules."
     },
     {
       "path": "docs/audio-timing.md",
@@ -643,8 +643,16 @@
       "kind": "adapted",
       "source": "docs/history/2026-12-30-ray-next-responsibilities.md",
       "source_sha256": "515a43399619dd90b283a82d54d71edd5cec905a36c4a643c362b155f1e4cb2c",
-      "sha256": "c7f46d8458095f32e3fcb2618d068c6bb08d08f948961d62a81358c4014faae6",
-      "note": "English guide with public paths, examples and measurements from this checkout."
+      "sha256": "fb74abf55a82286efd6d614a34f30ee41b643760ffbf49ce9a3e5bb4953e3bbc",
+      "note": "Link to the archived validation for this snapshot."
+    },
+    {
+      "path": "docs/history/2026-12-31-voice-recording.md",
+      "kind": "adapted",
+      "source": "docs/history/2026-12-31-ray-dev-startup.md",
+      "source_sha256": "a319b08af973b2b60c7d1c97ac47e91aa051ccc1d7e29a1b2c045e3c2f4ccf11",
+      "sha256": "cd4ad736ab787aa005ac3b53f191c446f9ae161a83365fc064a3773fa28dcfd2",
+      "note": "Adapt the recording and transport decision to a reproducible offline example."
     },
     {
       "path": "docs/images/balcony-tomato-eyes.png",
@@ -834,11 +842,11 @@
       "sha256": "a8ea52aa5de6e29f8c737a282213967bba9c4889c4de23c9d974782d707f3a44"
     },
     {
-      "kind": "generated",
-      "note": "Public walkthrough and links to the offline examples.",
       "path": "docs/reproduce.md",
-      "sha256": "39b21f50b4134424e2ea9ea8984f938fb3da7ca60837767f167323aa492ef155",
-      "source": "case-study"
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "b8636a5fe146394a56a7d0aefbab4242143b05a50a593b558b1f72137c07a155",
+      "note": "Show all six offline replays."
     },
     {
       "kind": "generated",
@@ -891,10 +899,11 @@
     },
     {
       "path": "docs/voice-evaluation.md",
-      "kind": "generated",
-      "source": "case-study",
-      "note": "Portable evaluation, documentation, or publication validation.",
-      "sha256": "9d62d45b8449512ae5e32068a6d7d34349dcf91dc9012171efd62f29cc2197de"
+      "kind": "adapted",
+      "source": "docs/developer-voice.md",
+      "source_sha256": "99107a31465682c1cdc73e2365cb7721631c71d382d07a13a56376a87c86ec0a",
+      "sha256": "e4d93117cb8991756571389b913132e52ef5eea71cd3119b20e5831d61bb0249",
+      "note": "Document local host input, opt-out and clip review."
     },
     {
       "path": "docs/youtube-live-operations-20261124.md",
@@ -1104,11 +1113,11 @@
       "sha256": "f5669b75e0016977ba84a2cd2f93e73369a65b1f2e604114b8a4805d995ca6bb"
     },
     {
-      "kind": "generated",
-      "note": "Public walkthrough and links to the offline examples.",
       "path": "publication/README.md",
-      "sha256": "097682593c51653ed57fb7781f1c32eaa6d72ae1dd1b3dfa9af5b88871d205f0",
-      "source": "case-study"
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "b3f7241ba5911dd40652c140776e326a6559411b7c57623377f7fb2caa2a288b",
+      "note": "Index the public checks and keep the prior record accessible."
     },
     {
       "path": "publication/audio-timing-evaluation-20261118.json",
@@ -1441,6 +1450,13 @@
       "source": "case-study",
       "sha256": "440dca893d99d94cff0800213013873f29f8802e5ba529156098e35e589a27d9",
       "note": "Offline checks of supported browser reports."
+    },
+    {
+      "path": "publication/history/2026-12-30-turn-boundaries-validation.json",
+      "kind": "generated",
+      "source": "case-study",
+      "sha256": "130f820855a08209cd8de519147e17b0e65f3d7e5ea93e64975029652beb7ebc",
+      "note": "Preserve the preceding public validation verbatim."
     },
     {
       "path": "publication/measurement-summary.json",
@@ -1926,8 +1942,8 @@
       "path": "src/ravora/case_study.py",
       "kind": "generated",
       "source": "case-study",
-      "sha256": "a867289eb192bc03875e4afb7519db54c516e6ce05d90b20d0009d6294f929b3",
-      "note": "Portable conversation studio, playback, observation or configuration."
+      "sha256": "ef77550a448fda9590bd827fcd85f7362bc04fe6d956d3e440095cdc6ecabebf",
+      "note": "Expose the offline transport replay and show recording availability at startup."
     },
     {
       "path": "src/ravora/character_evaluation.py",
@@ -2204,17 +2220,17 @@
       "path": "src/ravora/fast_voice.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice.py",
-      "source_sha256": "a9a9260b8cfaa05a72fbd2dbe33906b75f60134dbff898746bba381a2fe1d7b1",
-      "sha256": "7db7b0c6621977b7721f96300a07ec65f3bdc5da0be8b5ed3a01f806510267fd",
-      "note": "Use one session for input ownership, cancellation and playback acknowledgement."
+      "source_sha256": "bdbc5acc8cd688a79469474545c63998951a22f99f136d1120b79b3c39f75d19",
+      "sha256": "b809f4b272aa42bbad859568d5f45c4f4de192baace065ad04db265f55aef5d1",
+      "note": "Bind local recording state to a single input without changing the voice session API."
     },
     {
       "path": "src/ravora/fast_voice_server.py",
       "kind": "adapted",
       "source": "src/ravora/fast_voice_server.py",
-      "source_sha256": "5d3e30bc8faf0af4f8d27a139e4977dc021a524914815934bc52613f92811da2",
-      "sha256": "1fabf3f1cc3092ca8e6976de0436ea8ea96295d945327f12bd273025310151b5",
-      "note": "Keep the offline server independent of private settings. Do not offer a cache report when the session has no matching pricing handler."
+      "source_sha256": "eef95e00d72e7c3982afaa4a1af37762c8e69257d1ad4e4459acb6a6f14aac29",
+      "sha256": "c3868e8f6fc224bb44803e27a305f85b1c9af3399f1c645e02e8d80f3dffbed5",
+      "note": "Check the active offline microphone session before accepting clip actions and returning video."
     },
     {
       "path": "src/ravora/fixture_evidence.py",
@@ -4030,11 +4046,11 @@
     },
     {
       "path": "src/ravora/safety.py",
-      "sha256": "a23069c11aa2a77409f3398a56bf1951600feeaf2b5d491c85aad910610edc30",
-      "note": "Retain the exact turn fence; host storage/runtime observation stays in the private runtime.",
+      "kind": "adapted",
       "source": "src/ravora/safety.py",
       "source_sha256": "32bdd726d2d99e28c27589b38d8aea18e9beff1ca7616608f6a5461bc76d14fb",
-      "kind": "adapted"
+      "sha256": "d055463d5109c05eed46f48591e18a8a165582d352711fc68da5f2dcf769da76",
+      "note": "Share the pure transport checks and turn fence. All observations are supplied by the caller."
     },
     {
       "kind": "copied",
@@ -4487,9 +4503,9 @@
       "path": "src/ravora/voice/audio_input.py",
       "kind": "adapted",
       "source": "src/ravora/voice/audio_input.py",
-      "source_sha256": "2b610fa7357a99aebe8c4df3968ff5ece67f2f52b6d6f76b8a6a589f911e152e",
-      "sha256": "5fdb279e7d78c7cbe12c5f2634636213ac786f2806ce60b83d0d7c7949b9aa25",
-      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+      "source_sha256": "f46f5959316f8fd09b0f608b578cff392a3397362f8dc9cafa125c6f9becb20d",
+      "sha256": "2f5b3a2d4f9e0599bd819d72240343a92a5b0f9713d8880407ddcaefc0e1abe0",
+      "note": "Capture host input after queue acceptance with the current evaluation and timing context."
     },
     {
       "path": "src/ravora/voice/capture.py",
@@ -4543,9 +4559,9 @@
       "path": "src/ravora/voice/recognition.py",
       "kind": "adapted",
       "source": "src/ravora/voice/recognition.py",
-      "source_sha256": "2cd9973ae0c21f9dc5e4fcf473ef507480eb74d63f90d3376fec6909d461c2c7",
-      "sha256": "7c075d9b63187c726ca289ea112020647df01fedc014caf30ebfac6b151a9c57",
-      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+      "source_sha256": "359a7225f76f47ae7846fc261b801e87427c55d63b96ed8a667ff59ba8fb6fdb",
+      "sha256": "f64f101ff20224873d13d6985ac5dc22cdea74e9d2dd027c37b156adffe7f3a1",
+      "note": "Mark the final recognition event on the public input path."
     },
     {
       "path": "src/ravora/voice/recognition_preview.py",
@@ -4559,17 +4575,17 @@
       "path": "src/ravora/voice/reply_text.py",
       "kind": "adapted",
       "source": "src/ravora/voice/reply_text.py",
-      "source_sha256": "c341f1c3656d9541bca423b42c273160f805c0fefad9eaa6075a7f3a084ea961",
-      "sha256": "16c6194c2399fba46143c9c5dc3ec079da41467dd408f65aaa74f69fca0378c6",
-      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+      "source_sha256": "3fa33ff3fbd759335dd78dd71651c1bd2d365fbeeda028586b0148b1c7a0c9dc",
+      "sha256": "c571056824654b8c479f13a183c8b1f39bba079af0dde365bc0a33db1962ca99",
+      "note": "Report request and first text times for the current generation."
     },
     {
       "path": "src/ravora/voice/response.py",
       "kind": "adapted",
       "source": "src/ravora/voice/response.py",
-      "source_sha256": "1ff27e8020ef9c52ff57aa5e4e919869f308fa5c90e09b58be5d0acfe782faec",
-      "sha256": "66c6dda94f2bcf4366d61863c16711366a3c21ed790d5f9dce8876342e65338e",
-      "note": "Apply the responsibility split to the portable implementation and retain its public behavior."
+      "source_sha256": "0316cf3ed20a9d0ad92d9eb463cfba2861137627d785cb237b74ad9a4f2f16e6",
+      "sha256": "8dd23d568979e7525cde6b486607d9a7f5253928f4e60a969927834ccd2f4e8a",
+      "note": "Mark the start of synthesis and first PCM on the public reply path."
     },
     {
       "path": "src/ravora/voice_activity.py",
@@ -4596,6 +4612,22 @@
       "note": "Identify the split voice modules when recording the implementation used in a trial."
     },
     {
+      "path": "src/ravora/voice_movie.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice_movie.py",
+      "source_sha256": "373ef8afd88bf875103dba163ada3332d08723d05d987189ab01c80b57dce499",
+      "sha256": "04158be3e6a3030ff01d1861cb19d80875773e9d159b1335e96f1f66f98f6b8c",
+      "note": "Check the active session, clip ownership, input timing and the encoding deadline."
+    },
+    {
+      "path": "src/ravora/voice_movie_render.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice_movie_render.py",
+      "source_sha256": "aefdf6c9b27bb641d68e4e3b383752c21dfbe17671d2dcc61e30bddcc61cdd6a",
+      "sha256": "20354b2f1f42f0133d5bf160df6cbc3e826b02bec122f1b0b5f080f111403f9b",
+      "note": "Render an English timing chart with optional image support and local FFmpeg."
+    },
+    {
       "kind": "copied",
       "note": "Selected source with its local fixtures and operational data excluded.",
       "path": "src/ravora/voice_preset.py",
@@ -4612,12 +4644,28 @@
       "source_sha256": "4eae8bf054e1bf18f3257604096b3a333beb00e9bc221d267cdec363afa06ffe"
     },
     {
+      "path": "src/ravora/voice_stream_guard.py",
+      "kind": "adapted",
+      "source": "scripts/voice_stream_guard.py",
+      "source_sha256": "a50abf823defb557d6b1850205b53a77ab3bd8e120a3d5640313d6884bba3284",
+      "sha256": "c637631581174a90e48c7a244f159c0599baf17b5e2173de7ac80dee32acf072",
+      "note": "Use injected observations and device identities. Omit host drivers, paths and service controls."
+    },
+    {
       "path": "src/ravora/voice_tail.py",
       "kind": "copied",
       "source": "src/ravora/voice_tail.py",
       "source_sha256": "19d7d2fb2a286309a03f5cf50725a40decce6a3885f1513196a9269ce294eb75",
       "sha256": "19d7d2fb2a286309a03f5cf50725a40decce6a3885f1513196a9269ce294eb75",
       "note": "Streaming speech, host dialogue, reaction controls and playback accounting."
+    },
+    {
+      "path": "src/ravora/voice_trace.py",
+      "kind": "adapted",
+      "source": "src/ravora/voice_trace.py",
+      "source_sha256": "89667e9408f0c02233be20e9a2230bfc4579a10ae80d6aeaf6d26b518a7b1b76",
+      "sha256": "ee4974fab831ca287569b527c325b5ce5359f2e000dc8f6c18231f12e9e6168e",
+      "note": "Keep a bounded in-memory window of numeric timing events."
     },
     {
       "path": "src/ravora/web/articulation.mjs",
@@ -4660,20 +4708,20 @@
       "source_sha256": "3bf61f0332a415a93ab45c9a23fad2f674457059f3c3e4ad029637923c1bd20e"
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/web/developer/fast-app.js",
-      "sha256": "788c11a6b25dbcc4ff91929c2b1d1a6091a3742fe8dcd58f2d974853db5d0187",
+      "kind": "adapted",
       "source": "renderer/developer/fast-app.js",
-      "source_sha256": "14b968f1c731a4481aab1baff26da65a10b36bf300396a3bf6935b709ffbd946"
+      "source_sha256": "3c06cd4895bbcb706c6cea7a837111c2592d87ff5ecf8215a0d0094718d62444",
+      "sha256": "d060863e208b9dba1652b1b00f013f4a8c062a3dd8f91e46c9b5bd0c38fc237b",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
     },
     {
-      "kind": "adapted",
-      "note": "Adapted to the package paths, explicit configuration and offline tests.",
       "path": "src/ravora/web/developer/fast-index.html",
-      "sha256": "fa5f080c80ea89cefac0dc25662438760fa74bd7fab47f1b00f8d49bc6d797f4",
+      "kind": "adapted",
       "source": "renderer/developer/fast-index.html",
-      "source_sha256": "4a2ee7eef005507ae7e694e0f606be47fd26f984f9d1a1494b6d3f0eb8bb8e30"
+      "source_sha256": "8303c94f0c75caa9d33570c24a739dd52a522e7d88ac2179498331a6d4ef6855",
+      "sha256": "b0d74071fe2f03774a63b81bc2ecfb5ad9b97922b66d0d4a30f50077c208abec",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
     },
     {
       "kind": "copied",
@@ -4740,12 +4788,20 @@
       "note": "Studio runtime or synthetic regression port from the development snapshot."
     },
     {
+      "path": "src/ravora/web/developer/recording-tap.js",
       "kind": "copied",
-      "note": "Selected source with its local fixtures and operational data excluded.",
+      "source": "renderer/developer/recording-tap.js",
+      "source_sha256": "714e127cc4357f9532b932c04ec5d9d027d5ff7694dd52769e53dbd16c29ed18",
+      "sha256": "714e127cc4357f9532b932c04ec5d9d027d5ff7694dd52769e53dbd16c29ed18",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
+    },
+    {
       "path": "src/ravora/web/developer/style.css",
-      "sha256": "659dd98b5c7b8b4f2210b4395d6e2cf9b639032c140501f12c0e49c544db00a0",
+      "kind": "adapted",
       "source": "renderer/developer/style.css",
-      "source_sha256": "659dd98b5c7b8b4f2210b4395d6e2cf9b639032c140501f12c0e49c544db00a0"
+      "source_sha256": "37d2569876285fff558787d40022498b2f03a023c1ee6f57dc26fc659769e733",
+      "sha256": "857adfc3329e4722df16a86d1e45301a010e25e5b6dd3eefbf7e9ddfb08f903e",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
     },
     {
       "kind": "adapted",
@@ -4754,6 +4810,22 @@
       "sha256": "e47c13876750f077813b4170444b30c09b524bc55b74a8116475a771930219d6",
       "source": "renderer/developer/talk-avatar.js",
       "source_sha256": "a403985a8ec6517e44209aeca01c77a4a82a07ad408212c58eeec8d0a0fbb328"
+    },
+    {
+      "path": "src/ravora/web/developer/voice-movie-controls.js",
+      "kind": "adapted",
+      "source": "renderer/developer/voice-movie-controls.js",
+      "source_sha256": "b19fb10df682e93d3ff1cb6b4f1ec1a994ccb889539fefece1bedac533a4676c",
+      "sha256": "511e7ca970c3588aa8f67bf4b85bc6f8c996db44425be2ffd153f9783966c464",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
+    },
+    {
+      "path": "src/ravora/web/developer/voice-movie.js",
+      "kind": "adapted",
+      "source": "renderer/developer/voice-movie.js",
+      "source_sha256": "8e57cf922ecd1475399438d2a853ea6c294002bfe9036431a00ba275faacf3e1",
+      "sha256": "c0a630df7bb8411a00409aeddda65a0d98142d24ddc283292c6d59ac55e6c4c3",
+      "note": "Present English clip controls and tap the played audio in the existing conversation tab."
     },
     {
       "path": "src/ravora/web/expressions.mjs",
@@ -7675,6 +7747,14 @@
       "note": "Offline voice and conversation checks."
     },
     {
+      "path": "tests/test_voice_movie.py",
+      "kind": "adapted",
+      "source": "tests/test_voice_movie.py",
+      "source_sha256": "303c6d1d6035f32f957e5eab0a0e406a3a46b85280313f606c8715a3ae44f78f",
+      "sha256": "bd48b22450574c99c66c4052950401bce824623cacc25fc1dff7278a2163ccef",
+      "note": "Check the portable session binding, timing, expiry and clip ownership."
+    },
+    {
       "path": "tests/test_voice_parallel.py",
       "kind": "copied",
       "source": "tests/test_voice_parallel.py",
@@ -7704,6 +7784,14 @@
       "sha256": "8fd9f093c410f2f435dafecfef5b5a4b4650ceb5a50695445575128fce656b95",
       "source": "tests/test_voice_resume.py",
       "source_sha256": "8fd9f093c410f2f435dafecfef5b5a4b4650ceb5a50695445575128fce656b95"
+    },
+    {
+      "path": "tests/test_voice_stream_guard.py",
+      "kind": "adapted",
+      "source": "tests/test_voice_stream_guard.py",
+      "source_sha256": "51d19d09c6a9ae9048bc00a36fff9f18d1062afb5442d93d1f510a1f346108d3",
+      "sha256": "45674aa2816c337ceb14fe3d6226e30261f5558db298f0534398335cb0211ceb",
+      "note": "Use synthetic observations and device identifiers only."
     },
     {
       "path": "tests/test_voice_turn.py",
@@ -7744,6 +7832,22 @@
       "sha256": "09820cb27f7d37006e6a74d7753a3c4295f2690087d3f165c02be0ccd12e842b",
       "source_sha256": "9d5fdff655518f9fb1b34248ba6a00ada76ea8cc1f106504fe5f7887717340ba",
       "note": "Managed broadcast lifecycle tests supply a temporary scene and exercise encoded H.265 video and AAC audio."
+    },
+    {
+      "path": "tests/voice_movie_browser.cjs",
+      "kind": "adapted",
+      "source": "tests/voice_movie_browser.cjs",
+      "source_sha256": "1900880c7cfac2f995c69f50436f7af4fd59fa202e80deb67cbf23daaf035758",
+      "sha256": "5c9d7f1118deab917e56f103ee441ae4cc48cce8f7baab75ef67c5e0a5adfc43",
+      "note": "Drive the authenticated public console and inspect playback and download behavior."
+    },
+    {
+      "path": "tests/voice_movie_browser.py",
+      "kind": "adapted",
+      "source": "tests/voice_movie_browser.py",
+      "source_sha256": "42ddd7365c2f15687626834e69e87b31fd2baa283a11e3d3c6924d5538d45fb0",
+      "sha256": "67a694b256594b7d6f8ad5d11f704ad5a11bc917df726148b0e04cb28f4639d8",
+      "note": "Substitute a synthetic microphone and verify both signals after decoding the downloaded clip."
     }
   ]
 }

@@ -107,6 +107,8 @@ async def recognize(session, key, language, *, endpoint_factory):
             reserved_audio_seconds=session.max_input_seconds,
         )
         session.records.usage(key, {'local_diagnostics': diagnostics}, (time.monotonic() - begin) * 1000)
+        if getattr(session, 'flow', None):
+            session.flow.mark('final')
         session.evaluate(
             'update',
             transcript=clean(text, 1000),

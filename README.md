@@ -90,7 +90,13 @@ Try stopping a reply while the tone is playing.
 
 `--no-evaluation` disables recording for review. Without it, the console
 retains evaluation data, including microphone input and transcripts, under
-`.runtime/` by default. See [voice evaluation](docs/voice-evaluation.md).
+`.runtime/` by default. With a configured host microphone you can
+[record an MP4](docs/voice-evaluation.md#record-a-conversation-clip) of the timing
+chart, your voice and the reply. Video starts only when you select **Start recording**.
+
+Run `python3 -B scripts/demo.py voice-guard` to see how a conversation
+[handles a delayed acknowledgement](docs/history/2026-12-31-voice-recording.md#when-to-stop).
+The example uses synthetic transport observations and needs no GPU.
 
 ## Live studio
 

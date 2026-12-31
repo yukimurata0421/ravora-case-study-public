@@ -4,6 +4,7 @@ import asyncio
 from array import array
 from types import SimpleNamespace
 
+from ravora import voice_movie
 from ravora.edge_grpc import EdgeError
 from ravora.voice.capture import SpeechOnset
 from ravora.voice_resume import ReplyMonitor
@@ -148,6 +149,9 @@ def accept_pcm(session, input_id, data, *, source, captured_ms=None):
     except asyncio.QueueFull:
         raise EdgeError('INPUT_BACKPRESSURE_LIMIT') from None
     session.evaluate('pcm', data, captured_ms=captured_ms)
+    if getattr(session, 'flow', None):
+        session.flow.mark('mic', session.audio_size / 32, len(data), at=captured_ms)
+        voice_movie.capture(session, data, source, captured_ms)
     if session.listening_face:
         detector = session.endpoint.quiet_speech if session.endpoint else None
         speech = detector.probability if detector and detector.model else None
@@ -176,6 +180,8 @@ async def end_audio(session, input_id, *, reason='client_end'):
     session.audio_end = True
     session.end_reason = reason
     audio = session.evaluate('end', reason)
+    if getattr(session, 'flow', None):
+        session.flow.stop(session.audio_size / 32, session.evaluation.rows.get(session.key))
     rms = (session.power / max(1, session.audio_size // 2)) ** 0.5 / 32768
     if session.audio_size < 6400 or rms < session.s.stt_min_rms:
         if session.end_mode == 'handsfree' and reason in ('duration_limit', 'client_end'):

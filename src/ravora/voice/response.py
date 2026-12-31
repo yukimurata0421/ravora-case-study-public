@@ -314,6 +314,8 @@ class _Response:
                         'tts', 'streaming_synthesize', streaming_voice(session.s.voice_tts_voice, language)
                     )
                     tts_options = {'language': language} if isinstance(session.clients, EdgeClients) else {}
+                    if getattr(session, 'flow', None):
+                        session.flow.mark('tts_part')
                     audio_stream = session.clients.synthesize_stream(texts(), **tts_options)
                 async with aclosing(audio_stream) as packets:
                     async for pcm in packets:
@@ -335,6 +337,8 @@ class _Response:
                                     raise EdgeError('TURN_CANCELLED')
                                 if not session.duplex:
                                     await session.stop_monitor()
+                            if getattr(session, 'flow', None):
+                                session.flow.mark('tts_pcm')
                             metrics['first_pcm_ms'] = self.elapsed()
                             if self.host_reply and self.delivery_job:
                                 # 最初の送出時点で判定を固定。遅着時に演技や履歴を上書きしない。

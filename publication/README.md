@@ -16,7 +16,7 @@ The map lists each selected file, its origin and its SHA-256 digest.
 | Storage | [Rehearse a migration](../docs/storage-rehearsal.md), test the return to SQLite and measure local query times. |
 | Memory | SQLite migrations, [viewer contact rules](../docs/relationships.md), source checks, [reviewed sharing and revocation](../docs/privacy.md). |
 | Production tools | [Studio controls](../docs/studio-operations.md), scheduling examples, [voice workers and player observer](../docs/twitch-local-tts.md), and [broadcast reports](../docs/studio-observations.md) with synthetic data. |
-| Tests | [Five offline replays](../docs/reproduce.md#checkout-only-replay), sample reports, focused tests and [measurements from past runs](../docs/measurements.md). |
+| Tests | [Six offline replays](../docs/reproduce.md#checkout-only-replay), sample reports, focused tests and [measurements from past runs](../docs/measurements.md). |
 
 ### Artwork and recordings
 
@@ -98,7 +98,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-30 | [Separate voice input, studio replies and program playback](../docs/history/2026-12-30-ray-next.md) | [Record](validation.json) |
+| 2026-12-31 | [Record local conversation clips and distinguish a delayed acknowledgement from a lost connection](../docs/history/2026-12-31-voice-recording.md) | [Record](validation.json) |
+| 2026-12-30 | [Separate voice input, studio replies and program playback](../docs/history/2026-12-30-ray-next.md) | [Record](history/2026-12-30-turn-boundaries-validation.json) |
 | 2026-12-26 | Count phrasing from confirmed private playback without writing to shared speech history | [Record](history/2026-12-26-playback-style-validation.json) |
 | 2026-12-26 | Hide the input cache report when it cannot price the active voice session | [Record](history/2026-12-26-voice-cache-report.json) |
 | 2026-12-26 | Answer owner questions from eligible sources, separate spending limits and preserve memory expiry | [Record](history/2026-12-26-owner-reference-validation.json) |

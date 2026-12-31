@@ -226,6 +226,12 @@ async def console(port,seconds,*,route=None,avatar_binding=None,evaluation_dir=N
         try:
             await server.start()
             print('Offline simulation: canned transcription, test tones, no cloud calls.',flush=True)
+            if evaluation and server.default_input == 'dell':
+                from ravora.voice_movie import available
+                print('MP4: use Start recording in the console.' if available() else
+                      'MP4 unavailable. Check Pillow, FFmpeg and DejaVu fonts.', flush=True)
+            elif not evaluation:
+                print('Evaluation and MP4 recording are disabled.', flush=True)
             print('Open: '+server.origin+'/#token='+server.secret,flush=True)
             print('Session expires in '+str(seconds)+' seconds; temporary session state is removed at exit.',flush=True)
             if evaluation:print('Evaluation retained: '+str(evaluation.root.resolve()/'review.html'),flush=True)
@@ -234,6 +240,41 @@ async def console(port,seconds,*,route=None,avatar_binding=None,evaluation_dir=N
         finally:
             await server.close()
             loop.remove_signal_handler(signal.SIGTERM);signal.signal(signal.SIGTERM,previous)
+
+
+def voice_guard_replay():
+    """Replay a single missing ACK and a later change of connection."""
+    from contextlib import redirect_stderr, redirect_stdout
+    from datetime import datetime, timezone
+    import io
+    from ravora.voice_stream_guard import VoiceStreamGuard
+
+    def sample(ack, overflows, state='ACK_ADVANCING', generation=1):
+        stamp = datetime.now(timezone.utc).isoformat()
+        return {
+            'transport': dict(observed_at=stamp, state=state, ack_bytes_observed_total=ack,
+                              fifo_queue_overflows_total=overflows, fifo_recovering=False,
+                              fifo_recovery_failures_total=0, fifo_recovery_reports_total=0,
+                              ffmpeg_pid=1, ffmpeg_generation='demo', connection_generation=generation),
+            'runtime': dict(observed_at=stamp, ffmpeg_generation='demo', ffmpeg_running=True,
+                            runtime_container_ready=True, stream_established=True,
+                            runtime_snapshot_status='VALID', pod_uid='demo', managed_child_cardinality=1),
+        }
+
+    guard = VoiceStreamGuard(sample(1000, 0), interactive=True, reader=lambda: sample(2000, 1),
+                             devices=lambda _: ({'demo-encoder'}, 'demo-speech'))
+    with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+        guard.check(sample(1000, 1, 'TCP_ESTABLISHED'))
+        try:
+            guard.check(sample(3000, 1, generation=2))
+        except RuntimeError as exc:
+            if str(exc) != 'STREAM_STATE_CHANGED':
+                raise
+    if (guard.ack_confirmations, guard.overflow_delta, guard.stop_reasons) != (1, 1, ['CONNECTION_GENERATION_CHANGED']):
+        raise RuntimeError('Unexpected transport replay result')
+    return dict(status='PASS_VOICE_GUARD_REPLAY', synthetic_data=True, broadcast_access=False,
+                confirmed_gaps=guard.ack_confirmations, queue_warnings=guard.warning_count,
+                stopped_on=guard.stop_reasons)
 
 
 def character_interview():
@@ -256,11 +297,11 @@ def character_interview():
 
 
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=('replay','early-reaction','relationships','media-timing','character-interview','serve'),nargs='?',default='replay')
+    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('action',choices=('replay','early-reaction','relationships','media-timing','character-interview','voice-guard','serve'),nargs='?',default='replay')
     parser.add_argument('--report',type=Path);parser.add_argument('--port',type=int);parser.add_argument('--seconds',type=int)
     parser.add_argument('--config',type=Path,help='Console TOML with optional developer_voice and pngtuber sections')
     parser.add_argument('--evaluation-dir',type=Path,help='New private evaluation directory; default: a new directory under .runtime')
-    parser.add_argument('--no-evaluation',action='store_true',help='Do not retain input audio or evaluation data')
+    parser.add_argument('--no-evaluation','--no-record',action='store_true',help='Do not retain input audio or evaluation data')
     args=parser.parse_args()
     if args.action!='serve' and (args.evaluation_dir or args.no_evaluation):parser.error('Evaluation options are for the console')
     cfg={}
@@ -294,7 +335,9 @@ def main():
             raise
         except KeyboardInterrupt:pass
     else:
-        if args.action=='relationships':
+        if args.action=='voice-guard':
+            result=voice_guard_replay()
+        elif args.action=='relationships':
             result=relationship_replay()
         elif args.action=='character-interview':
             result=character_interview()

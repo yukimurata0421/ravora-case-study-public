@@ -1,3 +1,5 @@
+import {movieControls} from '/voice-movie-controls.js';
+import {movieRecorder} from '/voice-movie.js';
 import {evaluationUI} from '/evaluation-ui.js';
 import {emotionReview} from '/emotion-review.js';
 import {conversationExpression} from '/expressions.mjs';
@@ -14,6 +16,20 @@ history.replaceState(null,'',location.pathname);
 window.addEventListener('hashchange',()=>{if(fragmentKey())location.reload();});
 let ws,cfg,busy=false,epoch=0,held=false,listening=false,mic=null,ctx,node,meter,current=null,inputId=null,startAt=0,inputEnd=null,assistant=null,timer=null,preparing=false,reactionSeq=0,reactionLocked=false;
 let avatar,avatarLoading;
+let movie, movieTimer;
+const clips=movieControls($,action=>movie?.command(action));
+function recording(config){
+  clearInterval(movieTimer);
+  movie?.dispose(true);
+  movie=null;
+  clips.visibility(false);
+  $('movie-panel').hidden=!(config?.voice_movie && config.movie_session);
+  if($('movie-panel').hidden)return;
+  movie=movieRecorder(key,config.movie_session,clips.report,()=>[ctx,node]);
+  clips.visibility(true);
+  movieTimer=setInterval(()=>movie.command('pulse'),500);
+}
+window.addEventListener('pagehide',()=>recording(null));
 let listener=null, displayedPose=null;
 const faceMode=$('listening-face');
 function selectedFaceMode(){
@@ -143,7 +159,8 @@ async function setupOutput(context,rate){
   if(context!==ctx)return;
   node=new AudioWorkletNode(ctx,'ravora-pcm-playout',{numberOfInputs:0,outputChannelCount:[1]});
   meter=new AudioWorkletNode(ctx,'ravora-latency-meter',{outputChannelCount:[1]});node.connect(ctx.destination);node.connect(meter);meter.connect(ctx.destination);
-  meter.port.onmessage=({data})=>{if(current?.token.turn_id===data.turn_id&&current.signalPerformanceMs===undefined){const now=performance.now();current.signalPerformanceMs=now;current.first_audio_signal_ms=now-startAt;current.from_input_end_ms=inputEnd===null?null:now-inputEnd;}};
+  movie?.attach(ctx,node);
+  meter.port.onmessage=({data})=>{if(current?.token.turn_id===data.turn_id&&current.signalPerformanceMs===undefined){const now=performance.now();current.signalPerformanceMs=now;movie?.signal(current.movieTurn,now);current.first_audio_signal_ms=now-startAt;current.from_input_end_ms=inputEnd===null?null:now-inputEnd;}};
   node.port.onmessage=({data})=>{
     if(data.kind==='error'){fail('Playback buffer full.');return;}
     if(data.kind==='interrupted'){
@@ -363,6 +380,7 @@ async function connect(){
   ws=new WebSocket(`ws://127.0.0.1:${port}/voice?token=${encodeURIComponent(key)}`);ws.binaryType='arraybuffer';
   const deadline=setTimeout(()=>ws.close(),10000);
   ws.onclose=event=>{
+    recording(null);
     releasePilot();clearTimeout(deadline);leaveHandsfree();holdKey=null;epoch++;preparing=false;cfg=null;inputId=null;resetFace();diagnostics.socketErrors++;stopMic();discard();busy=true;
     const message=event.reason==='OPERATOR_ALREADY_CONNECTED'?occupied:
       `Disconnected. Close other studio tabs, check the connection on port ${port}, and choose Reconnect.`;
@@ -403,6 +421,7 @@ async function connect(){
       $('mic-progress').hidden=!cfg.mic_trial;
       $('form').hidden=Boolean(cfg.mic_trial);
       evaluation.ready(Boolean(cfg.evaluation_enabled));
+      recording(cfg);
       if (cfg.emotion_review_unavailable) {
         const panel = $('emotion-review');
         panel.hidden = false;
@@ -530,7 +549,7 @@ async function connect(){
       if(!ctx||!node||ctx.sampleRate!==(value.sample_rate??cfg.sample_rate??24000)){
         await fail('Audio formats do not match. Reload the conversation page.');return;
       }
-      discard();avatar?.reset(ctx.sampleRate);current={sample_rate:ctx.sampleRate,token:value.token,input_id:inputId,complete:false,ended:false,finalSttPerformanceMs};if(!initiativeActive)userMessage=message('user',value.text);assistant=message('assistant','');
+      discard();avatar?.reset(ctx.sampleRate);current={sample_rate:ctx.sampleRate,movieTurn:value.movie_turn,token:value.token,input_id:inputId,complete:false,ended:false,finalSttPerformanceMs};if(!initiativeActive)userMessage=message('user',value.text);assistant=message('assistant','');
       if(continuation?.id===inputId)current.resumeStage=continuation.stage;
       node.port.postMessage({kind:'reset',turn_id:value.token.turn_id,jitter_ms:cfg.jitter_buffer_ms,hold:micHold});meter.port.postMessage({turn_id:value.token.turn_id,not_before:ctx.currentTime});return;
     }

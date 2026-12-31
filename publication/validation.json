@@ -1,7 +1,7 @@
 {
-  "status": "PASS_PUBLIC_TURN_BOUNDARIES",
-  "validated_at_jst": "2026-12-30T20:46:48+09:00",
-  "scope": "Local checks of the public Python package, test groups, documentation and synthetic storage restore. No broadcast or production changes.",
+  "status": "PASS_PUBLIC_VOICE_CLIPS_AND_GUARD",
+  "validated_at_jst": "2026-12-31T20:59:52+09:00",
+  "scope": "Offline console, local MP4 export and synthetic transport observations. No broadcast, physical microphone or production GPU was used.",
   "checks": {
     "installed_package": {
       "3.11.18": {
@@ -9,10 +9,12 @@
           "console",
           "observations"
         ],
-        "tests_run": 1735,
-        "skip_reports": 264,
-        "failures": 0,
-        "errors": 0
+        "suite": {
+          "tests_run": 1760,
+          "skip_reports": 264,
+          "failures": 0,
+          "errors": 0
+        }
       },
       "3.13.18": {
         "extras": [
@@ -20,67 +22,57 @@
           "observations",
           "youtube-live"
         ],
-        "tests_run": 2183,
-        "skip_reports": 12,
+        "console_startup": [
+          "default",
+          "--no-record",
+          "--no-evaluation"
+        ],
+        "voice_guard_replay": "passed"
+      }
+    },
+    "focused_checkout": {
+      "3.13.18": {
+        "modules": [
+          "test_voice_movie",
+          "test_voice_stream_guard",
+          "test_console_voice",
+          "test_voice_evaluation"
+        ],
+        "tests_run": 49,
+        "skip_reports": 0,
         "failures": 0,
         "errors": 0
       }
     },
-    "skip_accounting": "Each discovery run reports one class-level skip for the separate storage trial. The skip count also covers optional dependencies and hardware checks.",
-    "offline_examples": [
+    "standard_replays": [
       "replay",
       "early-reaction",
       "relationships",
       "character-interview",
       "media-timing"
     ],
-    "character_interview_matches_fixture": true,
-    "media_timing_tests": 30,
-    "additional_python_313_checks": {
-      "voice_audio_and_alignment": 42,
-      "software_browser_rendering": 2
+    "interview_matches_fixture": true,
+    "media_timing_tests_per_interpreter": 30,
+    "chromium": {
+      "input": "Synthetic host microphone, 440 Hz",
+      "reply": "Offline browser output, 220 Hz",
+      "playback_acknowledged": true,
+      "downloaded_and_decoded": true,
+      "short_clip_discarded": true,
+      "video": "H.264 1280x720 24 fps",
+      "audio": "AAC 48000 Hz stereo",
+      "max_duration_difference_seconds": 0.05
     },
-    "definitions": {
-      "python_files": 519,
-      "minimum_lines": 1000,
-      "before": 7,
-      "after": 0,
-      "method_signatures": 174,
-      "delegated_methods": 52,
-      "regrouped_test_bodies": 71
+    "transport": {
+      "synthetic": true,
+      "confirmed_gaps": 1,
+      "queue_warnings": 1,
+      "stopped_on": "CONNECTION_GENERATION_CHANGED"
     },
-    "import_map": {
-      "modules": 302,
-      "direct_edges": 876,
-      "direct_cycles": [],
-      "browser_widths_px": [
-        320,
-        390,
-        768,
-        1440
-      ]
-    },
-    "storage_trial": {
-      "source": "synthetic",
-      "checks": 31,
-      "postgresql": "18.7",
-      "pgvector": "0.8.1",
-      "redis": "8.0.5",
-      "duckdb": "1.5.6",
-      "restore": {
-        "source": "synthetic",
-        "tables": 87,
-        "sequences": 20,
-        "matched": true,
-        "new_turn": true,
-        "unknown_preserved": true
-      }
-    },
-    "selected_files": {
-      "added": 30,
-      "updated": 14,
-      "total_hashed": 988,
-      "unlisted": 0
+    "public_map": {
+      "python_modules": 306,
+      "top_level_cycles": 0,
+      "files_hashed": 1001
     }
   },
   "included_private_databases_or_recordings": false,

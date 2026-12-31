@@ -68,6 +68,7 @@ class FastVoiceSession:
         self.end_silence_ms=end_silence_ms;self.endpoint=None;self.onset=None;self.end_reason=None
         self.wait_for_quiet=False
         self.mic_muted=False
+        self.movie = self.observer = self.flow = None
         self.evaluation=evaluation
         self.analyzer = self.review_input = None
         self.character=CharacterRuntime(idle_seconds=self.s.character_idle_seconds,max_initiatives=self.s.character_max_initiatives) if self.s.character_enabled else None
@@ -137,6 +138,7 @@ class FastVoiceSession:
         self.luna_sent = set()
         self.stop_listening_face()
         self.fence.cancel();self.token=None
+        self.flow = None
         self.input_id=input_id;self.key=key;self.cancelled=threading.Event();self.receipt=None;self.expected_frames=0
         self.initiative=False;self.followup=None
         self.review_input = None
@@ -253,6 +255,7 @@ class FastVoiceSession:
         self.audio_end = False
         self.audio_size = self.power = 0
         self.hash = hashlib.sha256()
+        self.flow = self.observer.start(2) if self.observer and self.input_source == 'dell' else None
         self.evaluate('start',input_id,self.inbox.session,source=self.input_source,end_mode=end_mode,language=language,settings=self.s)
         local = self.local_speech(language)
         if local and self.evaluation:

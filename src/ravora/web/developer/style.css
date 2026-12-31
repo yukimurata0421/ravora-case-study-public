@@ -61,3 +61,11 @@
   .mic-trial #mic-progress span:first-child{flex-basis:100%}
   .mic-trial #mic-progress strong{font-size:15px;min-width:0}
 }
+
+#movie-panel:not([hidden]),#movie-bar:not([hidden]),.clip-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.65rem}
+#movie-panel,#movie-result{padding:1rem;background:#fffaf2;border:1px solid #e4dcca;border-radius:1rem}
+#movie-status{flex:1 1 15rem;font-size:.9rem}
+#movie-clock{font-variant-numeric:tabular-nums}
+#movie-indicator,#movie-bar[data-live] strong{color:#9a241b;font-weight:bold}
+#movie-result video{display:block;width:100%;max-width:64rem;margin:1rem auto;border-radius:.5rem}
+#movie-download{margin-right:1rem}

@@ -9,6 +9,49 @@ Its measurements test capture and timing plumbing, not speech-recognition qualit
 or remote-provider response time. Real microphone accuracy needs an independently
 configured recognizer, reference transcripts and human endpoint review.
 
+## Record a conversation clip
+
+The offline console can record a timing chart with two audio sources. It uses
+the host microphone and the reply that the browser actually played. The demo
+reply is a test tone. A browser-only microphone cannot supply the host track.
+
+On Linux, install FFmpeg with the H.264 and AAC encoders, the DejaVu Sans
+and DejaVu Sans Mono bold fonts, and the console and image dependencies.
+Choose a capture device you control. For example, replace `ExampleCard,0`
+in a local `voice.toml` with the ALSA card ID and PCM number on your machine.
+
+```toml
+[developer_voice]
+input_source = "dell"
+dell_device = "ExampleCard,0"
+end_mode = "manual"
+
+[developer_voice.evaluation]
+enabled = true
+```
+
+```bash
+python3 -m pip install '.[console,avatar]'
+ravora-case-study serve --config voice.toml --seconds 600
+```
+
+1. Open the private console URL in a browser on the same machine. Keep the terminal open.
+2. Select **Start recording**, then hold **Hold to talk** while speaking. Release the button and let the reply finish.
+3. Select **Stop recording** after at least three seconds. The recorder stops automatically at two minutes.
+4. Select **Save MP4**. Mute the microphone before using **Review clip**. Check the audio before sharing.
+
+Recording a clip never publishes it. The MP4 contains both audio tracks mixed
+together and numeric timing data. Local evaluation retains microphone audio,
+transcripts and review data separately, including inputs outside the clip.
+Closing a clip does not delete those files. To disable both local evaluation
+and video, add `--no-record` (also spelled `--no-evaluation`) at startup.
+
+If the button is missing, check the startup message and confirm the host
+microphone route, evaluation setting, Pillow, FFmpeg at `/usr/bin/ffmpeg`
+and the fonts under `/usr/share/fonts/truetype/dejavu`. Either a missing
+input or a silent reply prevents a complete clip. See the
+[design and tests](history/2026-12-31-voice-recording.md).
+
 ## Start and review
 
 ```bash
