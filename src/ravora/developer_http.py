@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 import threading
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 WEB=Path(__file__).resolve().parent/'web/developer'

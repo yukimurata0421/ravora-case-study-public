@@ -13,7 +13,7 @@ from ravora.luna_request import request
 from ravora.luna_tier import program_outputs
 from ravora.luna_transport import WebSocket
 from ravora.openai_voice import load_key
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 LOG = logging.getLogger(__name__)

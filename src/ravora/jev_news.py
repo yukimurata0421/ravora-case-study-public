@@ -4,7 +4,7 @@ import json
 import time
 
 from ravora.jev_models import LTS, STANDARD_RATE
-from ravora.providers import ProviderError, Transport
+from ravora.adapters.transport import ProviderError, Transport
 
 # 課金される入力はリクエスト上限まで。割引終了直前でも通常料金で予約。
 MAX_INPUT = 65536

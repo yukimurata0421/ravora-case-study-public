@@ -11,6 +11,8 @@ from threading import Lock
 import time
 
 
+from ravora import voice_db_trace
+
 MIGRATIONS = Path(__file__).resolve().parent / 'migrations'
 SCHEMA_VERSION = max((int(p.name[:3]) for p in MIGRATIONS.glob('[0-9][0-9][0-9]_*.sql')),default=0)
 LOGICAL_TABLES = ('source_events','conversation_turns','utterances','memory_items',
@@ -98,7 +100,7 @@ class Connection:
         target=path
         if readonly or identity is not None:
             target=Path(path).absolute().as_uri()+('?mode=ro' if readonly else '?mode=rw')
-        self.db=sqlite3.connect(target,timeout=timeout,uri=readonly or identity is not None)
+        self.db=voice_db_trace.sqlite_connection(target,timeout=timeout,uri=readonly or identity is not None)
         try:
             if identity is not None and not os.path.samestat(identity,_database_file(path)):
                 raise sqlite3.OperationalError('DATABASE_FILE_CHANGED')

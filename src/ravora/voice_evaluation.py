@@ -172,8 +172,15 @@ class VoiceEvaluation:
         source = Path(__file__).resolve().parent
         names = ('voice_evaluation.py', 'fast_voice.py', 'fast_voice_server.py', 'case_study.py',
                  'web/developer/fast-app.js', 'web/developer/evaluation-ui.js')
+        names += ('gpu_devices.py', 'nano_stt.py', 'nano_cuda.py', 'input_records.py', 'developer_query.py', 'developer_reference.py', 'owner_handoff.py',
+                  'voice_db_trace.py', 'voice_trace.py', 'voice_clauses.py', 'fast_draft.py', 'host_pipeline.py',
+                  'voice_playout.py', 'voice_resume.py', 'voice_activity.py', 'voice_tail.py', 'memory.py',
+                  'llm/openai/voice.py', 'llm/openai/owner_partner.py', 'llm/openai/spend_guard.py',
+                  'luna_transport.py', 'luna_budget.py', 'voice_movie.py', 'voice_movie_render.py')
         names += tuple(
-            path.relative_to(source).as_posix() for path in sorted((source / 'voice').glob('*.py'))
+            path.relative_to(source).as_posix()
+            for package in ('voice', 'adapters', 'storage', 'chat', 'rendering')
+            for path in sorted((source / package).glob('*.py'))
         )
         self.implementation = {name: hashlib.sha256((source/name).read_bytes()).hexdigest() for name in names}
         self.root.mkdir(mode=0o2770, parents=True, exist_ok=False)
@@ -191,7 +198,8 @@ class VoiceEvaluation:
                 self.errors.append(code)
             return None
 
-    def start(self, key, input_id, session, *, source, end_mode, language, settings):
+    def start(self, key, input_id, session, *, source, end_mode, language, settings, llm_model=None,
+              monitor_mode=None, endpoint_mode=None):
         if self.closed or self.errors or self.limit:
             return
         if len(self.rows) >= self.config.max_inputs:
@@ -204,7 +212,9 @@ class VoiceEvaluation:
                           'provenance': 'mock' if self.mode == 'mock' else self.config.provenance,
                           'created_at_jst': dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).isoformat(),
                           'input_source': source, 'end_mode': end_mode, 'language': language,
-                          'stt_model': settings.voice_stt_model, 'llm_model': settings.gemini_model, 'tts_voice': streaming_voice(settings.voice_tts_voice,language),
+                          'monitor_mode': monitor_mode, 'endpoint_mode': endpoint_mode,
+                          'stt_model': settings.voice_stt_model, 'llm_model': llm_model or settings.gemini_model,
+                          'tts_voice': streaming_voice(settings.voice_tts_voice,language),
                           'voice_resume': settings.voice_resume, 'adaptive_preview': settings.voice_adaptive_preview,
                           'classify_delivery': settings.voice_classify_delivery, 'correction_error': None,
                           'input_chunk_ms': settings.voice_input_chunk_ms, 'outcome': 'recording', 'pcm_bytes': 0,

@@ -1,18 +1,29 @@
 """開発比較用のLuna Fast。接続先を固定し、暗黙の再接続・再送を行わない。"""
 import asyncio
 from contextlib import aclosing
-from dataclasses import replace
+from dataclasses import dataclass, replace
+from typing import Callable
 import json
 import logging
+import secrets
+import threading
 import time
 
+from ravora import voice_trace
+from ravora.adapters.errors import ProviderError
 from ravora.openai_voice import PROFILES, Responses, ResponseError, decode, payload, report_usage
 
 PROFILE = PROFILES['luna']
+OWNER_LOW = replace(PROFILE, effort='low', output_limit=1024)
 TIER_PROFILE = replace(PROFILE, output_limit=1200)
 EXTENSION_PROFILE = replace(PROFILE, output_limit=240)
 REVIEW_PROFILE = replace(PROFILE, output_limit=128)
 ROUTES = ('responses', 'chat', 'ws')
+
+# 本人用B3の発話だけ。直近の完了176要求のうち175件は最初の本文が1.7秒以内。
+# 送信済みの要求は期限を越えても自動再送しない。接続、予約処理、再接続とは別枠。
+OWNER_TEXT_WAIT = 3.5
+OWNER_RECEIVE_LIMIT = 7.0
 
 
 def require_websocket():
@@ -32,9 +43,9 @@ def require_websocket():
     raise SettingsError('LUNA_WEBSOCKETS_UNAVAILABLE')
 
 
-def encode(route, prompt, parts, output):
+def encode(route, prompt, parts, output, *, profile=PROFILE):
     """3経路で同じ指示、入力、出力制約、推論量と保存設定を使う。"""
-    raw = payload(PROFILE, prompt, parts, output)
+    raw = payload(profile, prompt, parts, output)
     if route == 'responses':
         return raw
     data = json.loads(raw)
@@ -114,6 +125,118 @@ class Chat(Responses):
     decoder = staticmethod(chat_stream)
 
 
+@dataclass(frozen=True)
+class VoiceReservation:
+    """本人用。DB取引だけを分離し、通知・重複記録と送信はイベントループに残す。"""
+    reserve: Callable
+    publish: Callable
+    # 発声再開後の作り直し、または照合で旧案を棄却した確定要求だけが指定する。
+    discarded_draft: bool = False
+
+    def __call__(self, *args):
+        self.reserve(*args)
+        self.publish(*args)
+
+
+@dataclass(frozen=True)
+class CheckedDispatch:
+    """接続後に照合と予算予約を完了する。取り消し時も取引完了を確認してから戻る。"""
+    verify: Callable[[], None]
+    send: Callable
+    reserve: Callable | None = None
+
+    def __call__(self, *args):
+        # 同期の転送実装でも検証を飛ばさない。
+        self.verify()
+        if self.reserve is not None:
+            self.reserve(*args)
+            self.verify()
+        self.send(*args)
+
+    async def authorize(self, *args):
+        if self.reserve is None:
+            await asyncio.to_thread(self.verify)
+        else:
+            cancelled = threading.Event()
+            def allow():
+                self.verify()
+                if cancelled.is_set():
+                    return
+                self.reserve(*args)
+                # 台帳のロック待ち中にも元の発言や資料は削除・失効し得る。
+                # 予約は残し、再照合が通った場合だけ送信する。
+                if not cancelled.is_set():
+                    self.verify()
+            work = asyncio.create_task(asyncio.to_thread(allow))
+            try:
+                await asyncio.wait((work,))
+            except asyncio.CancelledError:
+                cancelled.set()
+                # スレッドはキャンセルできない。未精算の予約を上書きしない。
+                while not work.done():
+                    try:
+                        await asyncio.wait((work,))
+                    except asyncio.CancelledError:
+                        continue
+                if not work.cancelled():
+                    work.exception()
+                raise
+            work.result()
+        self.send(*args)
+
+
+class PreviewExpired(ProviderError):
+    """下書きが外部送信前に失効。確定済みの予約があれば台帳に残す。"""
+
+
+class VoiceLinkError(ProviderError):
+    """本人用の通信区間だけを表す。例外本文や応答データを記録に渡さない。"""
+    def __init__(self, code, stage, recoverable, **details):
+        super().__init__(code)
+        self.recoverable = recoverable
+        self.details = dict(code=code, stage=stage, incident=secrets.token_hex(6),
+                            recoverable=recoverable, **details)
+
+
+def voice_link_error(exc, stage, started, channel, chunks):
+    from websockets.exceptions import ConnectionClosed, InvalidStatus
+    from ssl import SSLCertVerificationError
+    if stage not in ('connect', 'send', 'receive') or not isinstance(exc, Exception):
+        return None
+    http = close = number = None
+    retry = False
+    if isinstance(exc, InvalidStatus):
+        http = exc.response.status_code
+        code, retry = 'HTTP', 500 <= http < 600 or http == 408
+    elif isinstance(exc, ConnectionClosed):
+        close = exc.rcvd.code if exc.rcvd else 1006
+        code, retry = 'CLOSED', close in (1000,1001,1005,1006,1011,1012,1013,1014)
+    elif isinstance(exc, TimeoutError):
+        code, retry = 'TIMEOUT', True
+    elif isinstance(exc, SSLCertVerificationError):
+        code = 'TLS_VERIFY'
+    elif isinstance(exc, OSError):
+        number = exc.errno if type(exc.errno) is int else None
+        code, retry = 'IO', True
+    elif isinstance(exc, json.JSONDecodeError):
+        code, retry = 'BAD_JSON', True
+    elif isinstance(exc, ResponseError):
+        # ホストから受けた任意のエラー文は通さない。拒否、認証、料金、検査失敗は停止。
+        transient = {'WS_ERROR', 'OPENAI_TRUNCATED', 'WS_SERVER_ERROR',
+                     'WEBSOCKET_STREAM_LIMIT_REACHED','WEBSOCKET_CONNECTION_LIMIT_REACHED'}
+        known = transient | {'RATE_LIMIT_EXCEEDED','INSUFFICIENT_QUOTA','WS_REQUEST_REJECTED',
+                             'WS_STREAM_MISMATCH','WS_RESPONSE_MISMATCH','OPENAI_MODEL_MISMATCH',
+                             'OPENAI_BAD_USAGE','OPENAI_TIER_MISMATCH','OPENAI_INCOMPLETE',
+                             'OPENAI_PROTOCOL','OPENAI_LIMIT','OPENAI_TEXT_MISMATCH','OPENAI_EVENT_LIMIT'}
+        code = str(exc) if str(exc) in known else 'PROTOCOL'
+        retry = code in transient
+    else:
+        code = 'UNEXPECTED'
+    return VoiceLinkError('LUNA_'+stage.upper()+'_'+code, stage, retry,
+        elapsed_ms=round((time.monotonic()-started)*1000), connection=channel.connections,
+        request=channel.requests, chunks=chunks, http=http, close=close, errno=number)
+
+
 class WebSocket:
     """接続だけ再利用。各要求は独立しており、処理中の接続を他の発話に貸さない。"""
     def __init__(self, key):
@@ -123,6 +246,9 @@ class WebSocket:
         self.opened = 0.
         self.connections = 0
         self.requests = 0
+        self.retire_on_cancel = False
+        self.owner_deadline = False
+        self._retiring = set()
 
     async def connect(self):
         from websockets.asyncio.client import connect
@@ -139,37 +265,94 @@ class WebSocket:
             self.connection = await Direct(
                 'wss://api.openai.com/v1/responses', proxy=None, compression=None,
                 additional_headers={'Authorization': 'Bearer ' + self._key}, logger=log,
-                max_size=262144, open_timeout=8, close_timeout=2)
+                max_size=262144, open_timeout=4 if self.owner_deadline else 8, close_timeout=2)
             self.opened = time.monotonic()
             self.connections += 1
             self.requests = 0
 
     async def close(self):
         ws, self.connection = self.connection, None
-        if ws:
-            await ws.close()
+        try:
+            if ws:
+                await ws.close()
+        finally:
+            if self._retiring:
+                await asyncio.gather(*self._retiring, return_exceptions=True)
+
+    def closing_tasks(self):
+        return tuple(task for task in self._retiring if not task.done())
+
+    def _retire(self):
+        # 取り消した応答は接続ごと切り離す。次の発話で再利用せず、終了通知を待つのは裏側だけ。
+        ws, self.connection = self.connection, None
+        if ws is None:
+            return
+
+        async def finish():
+            try:
+                await ws.close()
+            except Exception:
+                logging.getLogger(__name__).warning('LUNA_RETIRED_CONNECTION_CLOSE_FAILED')
+
+        task = asyncio.create_task(finish())
+        self._retiring.add(task)
+        task.add_done_callback(self._retiring.discard)
 
     async def _events(self, stream_id):
         size = 0
         response_id = None
+        first_frame = first_text = True
+        bounded = self.owner_deadline and stream_id == 'ray_voice'
+        if bounded:
+            now = asyncio.get_running_loop().time
+            remaining = OWNER_RECEIVE_LIMIT
+            progress = OWNER_TEXT_WAIT
         while True:
-            raw = await self.connection.recv()
+            if bounded:
+                # recv のみに期限を適用し、呼び出し側の検査・精算をキャンセルしない。
+                wait = min(progress, remaining)
+                if wait <= 0:
+                    raise TimeoutError
+                start = now()
+                async with asyncio.timeout(wait):
+                    raw = await self.connection.recv()
+                spent = now() - start
+                progress -= spent
+                remaining -= spent
+            else:
+                raw = await self.connection.recv()
+            if first_frame:
+                voice_trace.mark('model_received', self.connections, self.requests)
+                first_frame = False
             size += len(raw)
             if size > 2_000_000:
                 raise ResponseError('OPENAI_EVENT_LIMIT')
             event = json.loads(raw)
             if event.get('stream_id', stream_id) != stream_id:
                 raise ResponseError('WS_STREAM_MISMATCH')
-            if event.get('type') == 'error':
-                code = (event.get('error') or {}).get('code')
+            if event.get('type') == 'error' or (self.retire_on_cancel and event.get('type') == 'response.failed'):
+                error = event.get('error') or (event.get('response') or {}).get('error') or {}
+                code = error.get('code')
                 if code in ('websocket_stream_limit_reached', 'websocket_connection_limit_reached',
                             'rate_limit_exceeded', 'insufficient_quota'):
                     raise ResponseError(code.upper())
+                if self.retire_on_cancel:
+                    if code in ('server_error','internal_error','service_unavailable') or error.get('type') == 'server_error':
+                        raise ResponseError('WS_SERVER_ERROR')
+                    if code or error.get('type'):
+                        raise ResponseError('WS_REQUEST_REJECTED')
                 raise ResponseError('WS_ERROR')
             current = (event.get('response') or {}).get('id') or event.get('response_id')
             if response_id and current and current != response_id:
                 raise ResponseError('WS_RESPONSE_MISMATCH')
             response_id = response_id or current
+            if event.get('type') == 'response.output_text.delta' and event.get('delta'):
+                # 接続確認や空差分、進捗通知だけでは待機時間を延ばさない。
+                if bounded:
+                    progress = OWNER_TEXT_WAIT
+                if first_text:
+                    voice_trace.mark('model_text')
+                    first_text = False
             yield event
             if event.get('type') == 'response.completed':
                 return
@@ -185,12 +368,18 @@ class WebSocket:
             if (type(limit) is not int or not 16 <= limit <= LIVE_MAX_OUTPUT
                     or profile != replace(PROFILE, output_limit=limit)):
                 raise ResponseError('WS_NOT_AVAILABLE')
-        elif profile not in (PROFILE, TIER_PROFILE, EXTENSION_PROFILE, REVIEW_PROFILE):
+        elif profile not in (PROFILE, OWNER_LOW, TIER_PROFILE, EXTENSION_PROFILE, REVIEW_PROFILE):
             raise ResponseError('WS_NOT_AVAILABLE')
         self.busy = True
+        authorizing = False
+        started, stage, chunks = time.monotonic(), 'connect', 0
         try:
             async with asyncio.timeout(25):
+                connections = self.connections
+                voice_trace.mark('model_link')
                 await self.connect()
+                stage = 'authorize'
+                voice_trace.mark('model_ready', int(self.connections != connections), self.connections)
                 # 1接続で別名は32個まで。同時実行は1件、履歴を継ぐIDは使わない。
                 stream_id = 'ray_news' if news else 'ray_voice'
                 if (data.get('model') != profile.model or data.get('service_tier') != profile.tier
@@ -201,16 +390,43 @@ class WebSocket:
                     raise ResponseError('WS_UNEXPECTED_CONTEXT')
                 wire = json.dumps(dict(data, stream_id=stream_id), ensure_ascii=False,
                                   separators=(',', ':'))
-                before_send(len(wire.encode()), profile.output_limit, 1)
+                if isinstance(before_send, CheckedDispatch):
+                    authorizing = True
+                    await before_send.authorize(len(wire.encode()), profile.output_limit, 1)
+                    authorizing = False
+                else:
+                    before_send(len(wire.encode()), profile.output_limit, 1)
                 self.requests += 1
                 usage.update(rpc_attempts=1, connection_number=self.connections,
                              connection_request=self.requests)
-                await self.connection.send(wire)
+                voice_trace.mark('model_wire', self.connections, self.requests)
+                stage = 'send'
+                if self.owner_deadline and not news:
+                    async with asyncio.timeout(OWNER_TEXT_WAIT):
+                        await self.connection.send(wire)
+                else:
+                    await self.connection.send(wire)
+                stage = 'receive'
+                voice_trace.mark('model_written')
                 async with aclosing(self._events(stream_id)) as events:
                     async for item in decode(events, profile, usage, max_chars=8*limit if news else 3048):
+                        chunks += 1
                         yield item
-        except BaseException:
-            await self.close()
+        except BaseException as exc:
+            # 本人用の照合・予約中に話し直した場合、ローカル取引は既に回収済み。
+            # 未送信なので応答は残らず、接続の終了待ちで次の発話を塞ぐ必要もない。
+            # send 開始後は失敗・取消を含め、必ず元の接続を切り離す。
+            if authorizing and (self.retire_on_cancel or isinstance(exc, PreviewExpired)):
+                raise
+            if self.retire_on_cancel:
+                failure = voice_link_error(exc, stage, started, self, chunks)
+                if failure:
+                    self._retire()
+                    raise failure from exc
+            if self.retire_on_cancel and isinstance(exc, (asyncio.CancelledError, GeneratorExit)):
+                self._retire()
+            else:
+                await self.close()
             raise
         finally:
             self.busy = False

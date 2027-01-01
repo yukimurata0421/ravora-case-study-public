@@ -30,6 +30,19 @@ class SettingsError(ValueError):
     pass
 
 
+# 開発者とのローカル日本語音声でだけ使用。環境変数には任意の指示文を入れない。
+VOICE_DIALECTS = ('hokkaido', 'hokkaido_extra')
+
+
+def voice_dialects(value):
+    if value.strip().lower() in ('', 'off'):
+        return ()
+    groups = tuple(dict.fromkeys(t.strip().lower() for t in value.split(',')))
+    if not all(key in VOICE_DIALECTS for key in groups):
+        raise SettingsError('INVALID_VOICE_DIALECTS')
+    return groups
+
+
 def validate_handsfree_onset_dbfs(value):
     if type(value) not in (int, float) or not -60 <= value <= -20:
         raise SettingsError('handsfree_onset_dbfs must be a number in -60..-20')
@@ -81,6 +94,7 @@ class ProviderSettings:
     voice_cohost_preview: bool = False
     voice_adaptive_preview: bool = False
     voice_resume: bool = False
+    voice_dialects: tuple[str, ...] = field(default=(), kw_only=True)
     voice_tail_check: bool = False
     voice_hedge_ms: int = 1300
     voice_jitter_buffer_ms: int = 60
@@ -180,6 +194,11 @@ class ProviderSettings:
     twitch_en_tts: str = 'kokoro'
     tts_language_confidence: float = 0.80
 
+    def __post_init__(self):
+        # 本人用画面は親から子へ設定をJSONで渡す。受け取った配列は再び不変にする。
+        if isinstance(self.voice_dialects, list):
+            object.__setattr__(self, 'voice_dialects', tuple(self.voice_dialects))
+
     def validate(self):
         if type(self.voice_speculative) is not bool or type(self.voice_local_overlap) is not bool:
             raise SettingsError('INVALID_VOICE_SPECULATIVE')
@@ -195,6 +214,9 @@ class ProviderSettings:
             raise SettingsError('INVALID_VOICE_ADAPTIVE_PREVIEW')
         if type(self.voice_resume) is not bool:
             raise SettingsError('INVALID_VOICE_RESUME')
+        if (not isinstance(self.voice_dialects, tuple) or len(self.voice_dialects) > len(VOICE_DIALECTS)
+                or any(group not in VOICE_DIALECTS for group in self.voice_dialects)):
+            raise SettingsError('INVALID_VOICE_DIALECTS')
         if type(self.voice_tail_check) is not bool or (self.voice_tail_check and not self.voice_local_overlap):
             raise SettingsError('INVALID_VOICE_TAIL_CHECK')
         if type(self.voice_hedge_ms) is not int or not 600 <= self.voice_hedge_ms <= 1300:
@@ -309,7 +331,7 @@ class ProviderSettings:
             'character_enabled','character_initiative_enabled','character_idle_seconds','character_max_initiatives',
             'early_reaction_debounce_ms','early_reaction_cooldown_ms','early_reaction_max_requests',
             'twitch_recall_mode','monthly_reply_llm_usd','context_enabled','context_max_items','context_max_chars','relationship_enabled','voice_profile','voice_stt_region','voice_stt_model','voice_input_language',
-            'voice_tts_region','voice_tts_voice','voice_ja_tts','voice_input_chunk_ms','voice_jitter_buffer_ms','voice_stream_max_seconds','voice_speculative','voice_classify_delivery','voice_parallel_delivery','voice_local_overlap','voice_cohost_preview','voice_adaptive_preview','voice_resume','voice_tail_check','voice_hedge_ms','stt_provider','stt_model_path','stt_noise_percentile',
+            'voice_tts_region','voice_tts_voice','voice_ja_tts','voice_input_chunk_ms','voice_jitter_buffer_ms','voice_speculative','voice_classify_delivery','voice_parallel_delivery','voice_local_overlap','voice_cohost_preview','voice_adaptive_preview','voice_resume','voice_tail_check','voice_hedge_ms','stt_provider','stt_model_path','stt_noise_percentile',
             'stt_margin_db','stt_floor_db','stt_min_speech_ms','stt_silence_ms','stt_pad_ms','stt_min_output_ms',
             'stt_vad_probability','stt_no_speech','stt_log_probability','stt_compression','stt_language_probability')}
 
@@ -344,6 +366,7 @@ def load_settings(path: Path, *, mode=None, environ=None, live_studio=False):
         'voice_cohost_preview':('RAVORA_VOICE_COHOST_PREVIEW',boolean),
         'voice_adaptive_preview':('RAVORA_VOICE_ADAPTIVE_PREVIEW',boolean),
         'voice_resume':('RAVORA_VOICE_RESUME',boolean),
+        'voice_dialects':('RAVORA_VOICE_DIALECTS',voice_dialects),
         'voice_classify_delivery':('RAVORA_VOICE_CLASSIFY_DELIVERY',boolean),
         'voice_parallel_delivery':('RAVORA_VOICE_PARALLEL_DELIVERY',boolean),
         'voice_speculative':('RAVORA_VOICE_SPECULATIVE',boolean),'voice_ja_tts':('RAVORA_VOICE_JA_TTS',str),

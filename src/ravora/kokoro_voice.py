@@ -5,8 +5,8 @@ from pathlib import Path
 import re
 import time
 
-from ravora.edge_grpc import pcm_wave
-from ravora.providers import ProviderError
+from ravora.adapters.audio import pcm_wave
+from ravora.adapters.errors import ProviderError
 from ravora.kokoro_profile import RayEnglishProfile
 from ravora.spoken_language import can_stream_reply_parts
 

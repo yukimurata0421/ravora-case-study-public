@@ -954,7 +954,7 @@ def edit_round(bank, slot, ask_for, *, active):
     from ravora.japanese_news_desk import _paragraphs
     from ravora.japanese_news_edit import expanded, revise
     from ravora.japanese_news_rewrite import rewrite_rejected
-    from ravora.providers import ProviderError
+    from ravora.adapters.errors import ProviderError
 
     def missing(*_):
         raise LookupError

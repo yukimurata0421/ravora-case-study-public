@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import io
+import os
 from hashlib import sha256
 import re
 from bisect import bisect_right
@@ -11,6 +12,7 @@ import threading
 import av
 import numpy as np
 
+from ravora.program.codecs import add_streams
 from ravora.article_reading import OnAirTopic
 from ravora.live_overlay import AVATAR_X, AVATAR_Y, ChatLine, Overlay, SIZE, caption_layout
 
@@ -262,6 +264,8 @@ class Scene:
         self.overlay = Overlay(directory, live=live, animated=animated, hours=hours)
         self.video = None
         self.avatar = self.clip = self.portrait = None
+        self._convert = av.video.reformatter.VideoReformatter()
+        self._threads = min(6, os.cpu_count() or 1)
         self.tick = 0
         self.last=self.frame=self.image=None
         self.revision=0
@@ -285,8 +289,9 @@ class Scene:
         if stage != self.last or portrait is not None or stage.thinking or stage.host_speaking or self.overlay.clock_changed() or getattr(self.overlay, 'animating', False):
             options = {'video': self.video} if self.video is not None else {}
             image = self.overlay.compose(stage, self.portrait, tick=self.tick, **options)
-            frame = (image if isinstance(image, av.VideoFrame) else
-                     av.VideoFrame.from_image(image).reformat(format='yuv420p',dst_colorspace='ITU709'))
+            frame = image if isinstance(image, av.VideoFrame) else self._convert.reformat(
+                av.VideoFrame.from_image(image), format='yuv420p', dst_colorspace='ITU709', threads=self._threads
+            )
             with self.lock:
                 self.last,self.image,self.frame=stage,image,frame
                 self.revision+=1
@@ -335,43 +340,10 @@ class ProgramWriter:
         self.output = av.open(io.BytesIO() if publish else str(target), 'w', format='flv')
         self.mux = self.output.mux
         try:
-            self.video = self.output.add_stream(video_encoder, rate=FPS)
-            self.video.width, self.video.height = SIZE
-            self.video.pix_fmt = 'yuv420p'
-            bitrate_kbps = 4500 if twitch else 6000
-            self.video.bit_rate = bitrate_kbps * 1000
-            codec = self.video.codec_context
-            if video_encoder in ('hevc_nvenc', 'h264_nvenc'):
-                codec.gop_size = 2 * FPS
-                codec.max_b_frames = 0
-                codec.color_primaries = codec.color_trc = codec.colorspace = 1  # BT.709
-                self.video.options = {
-                    'preset': 'p4', 'tune': 'll', 'rc': 'cbr', 'cbr_padding': '1',
-                    'maxrate': str(self.video.bit_rate), 'bufsize': str(self.video.bit_rate * 2), 'rc-lookahead': '0',
-                    'no-scenecut': '1', 'strict_gop': '1', 'zerolatency': '1', 'delay': '0',
-                }
-                if twitch:
-                    self.video.options = {**self.video.options, 'profile': 'high'}
-            elif twitch:
-                codec.thread_count = 3
-                self.video.options = {
-                    'preset': 'veryfast', 'tune': 'zerolatency', 'profile': 'high',
-                    'x264-params': f'keyint={2 * FPS}:min-keyint={2 * FPS}:scenecut=0:bframes=0:'
-                                   f'vbv-maxrate={bitrate_kbps}:vbv-bufsize={2 * bitrate_kbps}:nal-hrd=cbr:'
-                                   'colorprim=bt709:transfer=bt709:colormatrix=bt709',
-                }
-            else:
-                codec.thread_count = 3
-                self.video.options = {
-                    'preset': 'ultrafast',
-                    'x265-params': 'pools=3:frame-threads=3:rc-lookahead=0:qpmin=22:ctu=64:min-cu-size=32:me=dia:merange=8:rd=1:subme=0:max-merge=1:sao=0:deblock=0:keyint=60:min-keyint=60:scenecut=0:bframes=0:'
-                                   'vbv-maxrate=6000:vbv-bufsize=12000:strict-cbr=1:colorprim=bt709:transfer=bt709:colormatrix=bt709:repeat-headers=1:log-level=error',
-                }
-            if publish:
-                self.video.options = {**self.video.options, 'forced-idr': '1'}
-            self.audio = self.output.add_stream('aac', rate=RATE)
-            self.audio.layout = 'stereo'
-            self.audio.bit_rate = 128000
+            self.video, self.audio = add_streams(
+                self.output, video_encoder, fps=FPS, sample_rate=RATE, size=SIZE,
+                twitch=twitch, publish=publish,
+            )
             self.output.start_encoding()
             if publish and target is not None:
                 self.start_publish(target)

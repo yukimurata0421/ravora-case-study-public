@@ -7,7 +7,7 @@ from ravora import viewer_subject
 from ravora.memory_extraction import (LocalPreferenceExtractor, POLICY, JapanesePreferenceExtractor,
                                       BroadcastPreferenceExtractor, LOCAL_EXTRACTORS)
 from ravora.gemini_memory import GeminiMemoryExtractor,GeminiExtraction,GEMINI_POLICY,source_block_reason
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.semantic_memory import EPISODE_POLICY
 from ravora.ray_memory import CharacterMemory
 from ravora.ray_character import owner_hash

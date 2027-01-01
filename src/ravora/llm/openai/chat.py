@@ -5,7 +5,7 @@ import re
 from ravora import luna_budget, luna_english, luna_phrasing, luna_viewer
 from ravora.llm import public
 from ravora.luna_transport import structured
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import PUBLIC_OUTPUT_SCHEMA, PublicOutput
 from ravora.twitch_viewer_role import unsafe_speech
 

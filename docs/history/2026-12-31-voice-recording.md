@@ -1,6 +1,6 @@
 # Recording a conversation and handling delayed acknowledgements
 
-December 31, 2026 · [Console guide](../voice-evaluation.md#record-a-conversation-clip) · [Source map](../../publication/source-map.json) · [Local checks](../../publication/validation.json)
+December 31, 2026 · [Console guide](../voice-evaluation.md#record-a-conversation-clip) · [Source map](../../publication/source-map.json) · [Local checks](../../publication/history/2026-12-31-voice-recording-validation.json)
 
 ## When to stop
 

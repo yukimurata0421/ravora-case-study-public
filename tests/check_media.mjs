@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import './voice_resume.mjs';
 import {alignedMouth, createWordHandoff} from '../src/ravora/web/articulation.mjs';
 import {createPreviewMouth} from '../src/ravora/web/preview-mouth.mjs';
 import {createAudioClockCapture, encodeObservedDraws} from '../src/ravora/web/audio-clock-capture.mjs';

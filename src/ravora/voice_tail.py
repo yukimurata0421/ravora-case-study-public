@@ -6,7 +6,7 @@ import re
 import time
 from types import SimpleNamespace
 
-from ravora.host_pipeline import asks_for_reply, turn_cue
+from ravora.voice.intent import asks_for_reply, turn_cue
 
 MAX_TAIL_SECONDS = 2
 
@@ -82,7 +82,7 @@ class TailCheck:
         return ok
 
     async def _recognize(self, audio, ready, binding):
-        from ravora.fast_voice import error_code
+        from ravora.voice.errors import error_code
         s = self.session
         seconds = math.ceil(len(audio)/32000)
         start = time.monotonic()

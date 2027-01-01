@@ -3,7 +3,7 @@ from contextlib import contextmanager
 import re
 import threading
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 ENDPOINT = 'dns:///youtube.googleapis.com:443'
 METHOD = '/youtube.api.v3.V3DataLiveChatMessageService/StreamList'

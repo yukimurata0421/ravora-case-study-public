@@ -1,11 +1,13 @@
-"""Bounded numeric timing events for a single local voice connection."""
+"""本人用会話だけの数値トレース。音声・文面・DBの値・外部IDは受け取らない。"""
 from collections import deque
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import wraps
 from threading import RLock
 from math import isfinite
 from time import monotonic, time
 
-# Numeric event kinds keep transcripts and external identifiers out of the chart.
+# パケットの欠落と未実行を区別する。後段での取り消しや失敗は別のイベント。
 KINDS = frozenset("""
     model_queue model_slot model_link model_ready model_refs onset onset_limit request_focus input_mode
     protected stt_decode stt_done stt_busy open route mic voice endpoint_voice stop stt_read stt_step stt_window stt_block stt_preview partial segment final
@@ -16,6 +18,7 @@ KINDS = frozenset("""
     tts_ready tts_part tts_raw tts_part_end tts_pcm tts_fallback transmit generation_end
     interrupted resume cancelled failed played held muted
 """.split())
+_active = ContextVar('developer_voice_observation', default=(None, 0))
 
 
 def _exclusive(method):
@@ -27,14 +30,14 @@ def _exclusive(method):
 
 
 class Journal:
-    """A bounded window of events for one connection."""
+    """1接続の末尾を保持。サーバー側で再生したり、書き込みや通知を行ったりしない。"""
     MAX_EVENTS = 64000
     MAX_TURNS = 32
     PAGE = 768
 
     def __init__(self, *, evaluation_inputs=0):
-        # The event limit applies even when the evaluation keeps
-        # a larger window of turns.
+        # 表示用の数値だけを評価対象の件数まで残す。音声、保存中の記録、
+        # 再生報告の受付件数、総イベント数には影響させない。
         if type(evaluation_inputs) is not int or not 0 <= evaluation_inputs <= 200:
             raise ValueError('INVALID_TRACE_WINDOW')
         self.evaluation_inputs = evaluation_inputs
@@ -43,12 +46,16 @@ class Journal:
         self.closed = False
         self.first = self.sequence = self.turn = self.errors = 0
         self.turns = deque()
+        self.recordings = {}
 
     @_exclusive
     def start(self, source, parent=0):
         self.turn += 1
         flow = Turn(self, self.turn)
         self.turns.append(self.sequence+1)
+        old = self.recordings.pop(self.turn-self.MAX_TURNS, None)
+        if old:
+            old.flush()
         if len(self.turns) > max(self.MAX_TURNS, self.evaluation_inputs):
             self.turns.popleft()
             while self.first+1 < self.turns[0]:
@@ -63,17 +70,40 @@ class Journal:
             return
         self.sequence += 1
         self.rows[self.sequence] = event
+        if number in self.recordings:
+            self.recordings[number].server(event)
         if len(self.rows) > self.MAX_EVENTS:
             self.first += 1
             del self.rows[self.first]
 
     @_exclusive
+    def record(self, turn, target):
+        if self.closed or turn.number != self.turn or turn.journal is not self:
+            raise ValueError('STALE_TRACE')
+        self.recordings[turn.number] = target
+        # 受付処理のDBアクセスなど、評価入力の登録前からの数値も同じ発話に含める。
+        for i in range(max(self.first+1, self.turns[-1]), self.sequence+1):
+            event = self.rows[i]
+            if event[0] == turn.number:
+                target.server(event)
+
+    @_exclusive
     def failure(self, number):
         self.errors += 1
+        target = self.recordings.get(number)
+        if target:
+            target.errors += 1
+            target.dirty = True
+
+    @_exclusive
+    def playback(self, number, start, rows):
+        if self.closed or type(number) is not int or number not in self.recordings:
+            raise ValueError('STALE_PLAYBACK')
+        self.recordings[number].browser(number, start, rows)
 
     @_exclusive
     def read(self, after):
-        """Return a page after the last consumed sequence number."""
+        """afterは最後に受け取った通番。ページをまたいでもデータを重複させない。"""
         if type(after) is not int or after < 0:
             raise ValueError('INVALID_TRACE_CURSOR')
         start = max(after if after <= self.sequence else 0, self.first)
@@ -86,6 +116,9 @@ class Journal:
     @_exclusive
     def clear(self):
         self.closed = True
+        for record in self.recordings.values():
+            record.flush()
+        self.recordings.clear()
         self.rows.clear()
         self.turns.clear()
         self.first = self.sequence
@@ -102,7 +135,7 @@ class Turn:
         if self.closed:
             return
         try:
-            # Bound branch indices as well as event values.
+            # 先行2案に加え、本人用の入力上限60秒内の無音500msごとに1案。
             if kind not in KINDS or type(branch) is not int or not 0 <= branch <= 122:
                 raise ValueError
             if not all(type(v) in (int, float) and abs(v) < 1e14 and isfinite(v) for v in (x, y, z)):
@@ -114,7 +147,7 @@ class Turn:
             if kind in ('played', 'cancelled', 'interrupted', 'held', 'failed', 'muted'):
                 self.closed = True
         except Exception:
-            # A trace failure must not affect input or playback.
+            # 観測失敗の件数は見せる。送話、予約、保存、失効には関与しない。
             self.journal.failure(self.number)
 
     def packet(self, through, size, backlog, last_voice, captured_ms, *, manual=False):
@@ -124,12 +157,46 @@ class Turn:
             self.voiced = last_voice, at-(through-last_voice), 1 if manual else 2
 
     def stop(self, through, evaluation=None):
-        # Use the evaluation clock for speech end when available.
+        # 評価が無効でもVADの推定位置は出す。実機の発話末と混同しない。
         if self.voiced and self.voiced[2] == 2:
-            # Endpoint detection and the evaluation threshold can differ.
+            # 入力終了に使う音量・VADの位置と、評価用の固定RMSの位置は一致しないことがある。
             self.mark('endpoint_voice', self.voiced[0], at=self.voiced[1])
         if evaluation and evaluation.get('last_voice_server_ms') is not None:
             self.mark('voice', evaluation.get('last_voice_pcm_ms') or 0, 1, at=evaluation['last_voice_server_ms'])
         elif self.voiced:
             self.mark('voice', self.voiced[0], self.voiced[2], at=self.voiced[1])
         self.mark('stop', through)
+
+
+@contextmanager
+def bind(turn, branch=0):
+    token = _active.set((turn, branch))
+    try:
+        yield
+    finally:
+        _active.reset(token)
+
+
+def branch():
+    return _active.get()[1]
+
+
+def current():
+    return _active.get()[0]
+
+
+def mark(kind, x=0, y=0, z=0, *, branch=None):
+    flow, active = _active.get()
+    if flow is not None:
+        flow.mark(kind, x, y, z, branch=active if branch is None else branch)
+
+
+def hypothesis(event, through):
+    if current() is None:
+        return
+    kind = event.get('kind')
+    if kind == 'stt_partial':
+        kind = 'segment' if event.get('segment_final') else 'partial'
+    if kind in ('partial', 'segment', 'stt_preview', 'stt_block', 'stt_window'):
+        mark(kind, event.get('through_ms') or event.get('snapshot_until_ms') or through,
+             len(event.get('text') or ''), event.get('final_chars') or 0)

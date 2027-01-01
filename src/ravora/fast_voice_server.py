@@ -79,7 +79,8 @@ MockVoiceClients.generate.ray_public_output = True
 
 class FastVoiceServer:
     def __init__(self,settings,store,output,*,mode='cloud',port=0,clients=None,avatar_binding=None,
-                 default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation=None,luna=None):
+                 default_input='windows',dell_device=None,default_end_mode='manual',end_silence_ms=800,evaluation=None,luna=None,
+                 owner_pause=False,recognizer=None):
         self.presentation = 'console'
         self.demo_assets,self.demo_avatar=avatar_binding or ({},None)
         if getattr(store,'console_allowance',None) is not None and (
@@ -90,6 +91,12 @@ class FastVoiceServer:
             if mode != 'cloud' or clients is not None:
                 raise EdgeError('INVALID_LUNA_VOICE_SERVER')
             settings = settings_for_voice(settings)
+        if recognizer is not None and (luna is None or not recognizer.local):
+            raise EdgeError('INVALID_STT_BINDING')
+        if owner_pause and (not luna or not getattr(store, 'console_allowance', None) or not dell_device):
+            raise EdgeError('INVALID_LUNA_VOICE_BINDING')
+        self.owner_pause = owner_pause
+        self.recognizer = recognizer
         self.luna = luna
         self.settings=settings;self.store=store;self.output=Path(output);self.mode=mode;self.port=port;self.port_requested=bool(port)
         self.default_input=default_input;self.dell_device=dell_device
@@ -119,7 +126,7 @@ class FastVoiceServer:
                     stt_region=self.settings.voice_stt_region,tts_region=self.settings.voice_tts_region,
                     project=self.settings.cloud_project,language=self.settings.voice_input_language,
                     voice=self.settings.voice_tts_voice,speaking_rate=self.settings.speaking_rate,
-                    stream_pitch=self.settings.pitch,luna=self.luna)
+                    stream_pitch=self.settings.pitch,luna=self.luna,recognizer=self.recognizer)
                 if self.settings.voice_ja_tts == 'irodori':
                     from ravora.irodori_worker import StudioWorker
                     from ravora.local_voice import IrodoriStream
@@ -256,7 +263,8 @@ class FastVoiceServer:
         async def pcm(token,data):
             if session.current(token):await ws.send(bytes.fromhex(token['turn_id'])+data)
         session=FastVoiceSession(self.settings,self.store,self.output,self.clients,send,pcm,mock=self.mode=='mock',
-            dialogue_reactions=True,end_silence_ms=self.end_silence_ms,evaluation=self.evaluation)
+            dialogue_reactions=True,end_silence_ms=self.end_silence_ms,evaluation=self.evaluation,
+            owner_pause=self.owner_pause)
         if self.mode == 'mock' and self.evaluation and self.default_input == 'dell':
             session.observer = voice_trace.Journal()
         session.analyzer = self.analyzer
@@ -318,8 +326,18 @@ class FastVoiceServer:
                         if not isinstance(value['text'],str):raise EdgeError('INVALID_TEXT')
                         await session.start_text(value['input_id'],value['text'],language=value.get('language'))
                     elif kind=='cancel' and set(value)=={'kind'}:await session.cancel()
+                    elif kind=='playout_started' and set(value)=={'kind','token'} and isinstance(value['token'],dict):
+                        session.playout_started(value['token'])
+                    elif kind=='playout_stopped':
+                        # 遅れた通知・再送で新しい録音を取り消さない。
+                        if set(value)=={'kind','token','next_id','frames','fade'}:
+                            session.stopped_playout(value['token'],value['next_id'],value['frames'],value['fade'])
                     elif kind=='played' and set(value)=={'kind','token','frames'}:
                         if not isinstance(value['token'],dict) or set(value['token'])!={'session','generation','turn_id'}:raise EdgeError('INVALID_TURN_TOKEN')
+                        if session.monitor and session.monitor.probe and value['token']==session.token:
+                            # 照会開始と完了通知のすれ違い。相づちの確定後に同じ画面で再照合する。
+                            await send({'kind':'played_pending','token':value['token']})
+                            continue
                         accepted=session.played(value['token'],value['frames'])
                         if accepted:await send({'kind':'reaction_reset','input_id':session.input_id,'token':value['token']})
                         await send({'kind':'played_ack','accepted':accepted,'token':value['token']})
@@ -352,7 +370,9 @@ class FastVoiceServer:
             await send({'kind':'evaluation_snapshot',**self.evaluation.snapshot(include_rows=True)})
         elif kind=='evaluation_timing' and set(value)=={'kind','token','timing'}:
             token=value['token']
-            if not isinstance(token,dict) or set(token)!={'session','generation','turn_id'} or not session.current(token):raise EvaluationError('STALE_EVALUATION_TIMING')
+            if (not isinstance(token,dict) or set(token)!={'session','generation','turn_id'}
+                    or not (session.current(token) or session.stopping_playout(token))):
+                raise EvaluationError('STALE_EVALUATION_TIMING')
             self.evaluation.browser(session.key,token,value['timing'])
         elif kind=='evaluation_annotate' and set(value)=={'kind','id','fields'}:
             if not isinstance(value['id'],str):raise EvaluationError('INVALID_EVALUATION_INPUT')

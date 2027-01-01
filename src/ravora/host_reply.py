@@ -2,6 +2,7 @@
 import json
 import re
 
+from ravora.voice.intent import feedback_ending
 from ravora.host_delivery import CONTRAST, LABELS
 from ravora.ray_character import CharacterError, PUBLIC_OUTPUT_SCHEMA, PublicOutput, _pairs
 
@@ -25,8 +26,15 @@ SPOKEN_ANSWER = ('前置きや復唱を省き、答えから一息の一文で�
 
 def _last_request(text):
     # STTの誤った句点で短い言い直しを孤立させない。原文の連続区間を返す。
+    from ravora.voice_clauses import spoken_parts
     tail = text.rstrip()[-96:]
     cuts = [m.end() for m in re.finditer(r'[。！？!?]\s*', tail)]
+    if len(text) >= 100 and not any(k < len(tail) for k in cuts):
+        offset = 0
+        for part in spoken_parts(tail)[:-1]:
+            offset += len(part)
+            cuts.append(offset)
+        cuts.sort()
     return next((tail[k:] for k in reversed(cuts) if len(tail[k:]) >= 14), tail)
 
 
@@ -89,15 +97,6 @@ def _revised_question(text):
     tail = re.sub(r'\s+', '', parts[-1]).strip('、。')
     match = re.fullmatch(r'(.{2,48}?だけ)[、。]?((?:残す|外す|消す|選ぶ|使う|戻す|変える)のは(?:どっち|どれ|何|どちら)[？?。]?)', tail)
     return match.groups() if match else None
-
-
-# 相手への短い評価。途中の相づちや、引用・自問は含めない。
-_FEEDBACK = re.compile(r'(?:ちょっと|かなり|だいぶ|少し|ずいぶん|すごく|とても|本当に)'
-                       r'[^。？！!?「」]{1,14}(?:いよ|かったよ|すぎるよ|過ぎるよ|すぎたよ)$')
-
-
-def feedback_ending(text):
-    return bool(_FEEDBACK.search(text.rstrip('。！!')))
 
 
 _NUMERAL = re.compile(r'[0-9０-９〇零一二三四五六七八九十百千]+')
@@ -193,7 +192,7 @@ def response_direction(text):
         return hint + 'ただし後の言い直しが優先。'
     target = _addressed_to(text)
     if target == 'speaker':
-        return '対象は相手。今の会話に出た行動を「君が〜するところ」の形で一つだけ。レイの一人称は私。僕・俺は使わない。'
+        return '対象は相手。最後の問いより前の会話から「君が〜するところ」と行動を一つ。質問自体は除く。主語は君。僕・俺は使わない。'
     if target == 'ray':
         return '対象はレイ自身。自分の振る舞いを一つ具体的に答える。'
     if feedback_ending(tail):
@@ -217,9 +216,11 @@ def response_direction(text):
     if re.search(r'話.{0,16}聞いて|聞いて(?:くれ|もら|ほし)', tail):
         return '聞き役を頼まれた。聞く意思を明言し、急かさず相手に番を返す。'
     if re.search(r'覚えて|忘れないで|忘れずに', tail):
+        if recall_question(tail):
+            return '思い出す質問。確認できた範囲の具体例で答え、保存の約束や操作の説明はしない。'
         return '記憶できる範囲は今の会話内。何の話の続きか、具体的な話題を入れて答える。'
     if re.search(r'どこまで|確認できた範囲|何が分かった', tail):
-        return '相手が報告した事実を一つ挙げ、原因など分からない点と区別。自分が作業、試験、画面確認をしたとは言わない。'
+        return '根拠は相手が今話した説明まで。説明された事実を一つ挙げ、未確認の部分と分ける。相手が書いた、自分で見た、試したとは言わない。'
     if re.search(r'(?:カメラ|顔|声|映像|表情).{0,17}(?:分か|わか|気づ|気付|読め|予測|見え|聞こえ)', re.sub(r'\s+', '', text[-180:])):
         return '察した理由は会話の流れからの推測にとどめる。映像や声の調子から判断できない。'
     if re.search(r'戻して|直して|修正して|編集して|消して|復元して|削除して', tail):
@@ -236,6 +237,9 @@ def response_direction(text):
         return '人手を増やす代わりにその作業をなくす提案を一つ。相手の態度を責めない。'
     if (re.search(r'えら[ぶん]|選[ぶん]|選択|決め', text[-180:])
             and re.search(r'[0-9０-９一二三四五六七八九十]+[個本点枚つ件人曲作]', text[-180:])):
+        if re.search(r'理由|順番|順序', text[-180:]) and re.search(r'先に|後に|後から|あとから|だけ|場合', text[-180:]):
+            return ('自分の選択基準と個数を最初に明言。後で準備する約束はしない。'
+                    '手順は理由を話す順番や例外まで具体的に。選択肢の説明は省く。二文まで。')
         return '選ぶ対象・個数を文脈から復元して返事する。言い直しや不自然な重複より明示された条件を重視。'
     if re.search(r'僕|私の|俺の|自分の', tail):
         return '相手についての問いなら、今回実際にした言動を一つ根拠にし、性格を推測しない。'
@@ -326,10 +330,81 @@ def _unknown_destination(text):
             and target[1] not in prior and not re.search(r'そこ|あそこ|ここ|そっち|目的地', target[1]))
 
 
-def _capability_limit(text, speech):
+def recall_question(text):
+    from ravora.voice_clauses import short_lead_enabled
+    return (short_lead_enabled() and bool(re.search(r'覚えて(?:い?る|た|い?た|い?ます|んの|んのか|んだ)', text))
+            and not re.search(r'今後|次(?:回|の会話)|これからも|ずっと|忘れないで|忘れずに|覚えて(?:お|て|くれ|ほし)', text))
+
+
+_MEDIA_TIME = re.compile(r'[0-9０-９一二三四五六七八九十]+[分秒]半?')
+_INTERVAL = re.compile(r'ごと|毎に|ずつ|おき|単位')
+
+
+_PLAYBACK = re.compile(r'流す|(?:流し|鳴らし)(?:てみる|ておく|た|ます)|再生(?:する|した|しておく|します)|[聴聞]かせ(?:る|た)よ?')
+_AUDIO_ENGINEERING = re.compile(r'(?i:STT|TTS|LLM|PCM|API)|音声合成|バッファ|チャンク|遅延|読み上げ処理')
+
+
+def _playback_claim(text, line, *, partner_b2):
+    """説明中の「流す」とこの場での再生の約束を区別。別の節の約束も調べる。"""
+    line = re.sub(r'(?:聞き|聴き|きき)流(?:す|してみる|しておく|した|します)', '', line)
+    if not partner_b2:
+        return bool(_PLAYBACK.search(line))
+    line = re.sub(r'(?:受け|読み)流(?=[すし])', '・', line)
+    technical = (_AUDIO_ENGINEERING.search(text) and not re.search(
+        r'再生して(?:よ|ね|ほしい|くれ|もら|みて|ください|[。？！!?]|$)|流して|[聴聞]かせて|鳴らして', text))
+    for clause in re.split(r'[。？！!?]', line):
+        for verb in _PLAYBACK.finditer(clause):
+            # 断定・完了や依頼への返答は従来どおり制限する。
+            before, after = clause[:verb.start()], clause[verb.end():]
+            if (technical and verb[0] in ('流す','再生する')
+                    and not re.search(r'私が|ここで|今から|これから|音楽|曲|動画|約束', clause)):
+                # 条件・所要時間、または技術的な手順の提案に限る。「流すね」等の確約は残す。
+                if re.match(r'と(?:き|ころ|、|速く|短縮|遅く|早く|初音|待ち|音声|少し|効く|処理)|なら|まで|前|後|より|方|ほう|'
+                            r'こと|構成|設計|仕組み|時間|処理|部分|間|方法|の[がはにを]|だけで|案', after):
+                    continue
+                if (re.search(r'(?i:TTS|PCM)|文字|テキスト|データ|チャンク|短文|先頭|一文目|句読点',before)
+                        and (not after or after in ('わ','かな','かしら','のよ','のね'))
+                        and (re.search(r'私なら|おすすめ|勧め|例えば|提案|手なら|どうせなら',clause)
+                             or re.search(r'(?i:TTS|PCM)(?:に|へ|で)|チャンク(?:に|ごとに)', before))):
+                    continue
+            return True
+    return False
+
+
+def _complete_reply(line):
+    """96文字で閉じたJSONを再生する前に、完結した文だけを残す。引用内の句点では区切らない。"""
+    from ravora.spoken_language import japanese_reply_parts
+    done = ''
+    tail = line
+    while len(parts := japanese_reply_parts(tail)) > 1 and parts[0].endswith(('。','！','？')):
+        done += parts[0]
+        tail = parts[1]
+    # 未完の条件を捨てると、提案に無条件で賛成したように聞こえる。
+    caveat = re.match(r'(?:ただ[、し]|でも|ところが|とはいえ|例外|訂正|取り消|[^。！？]{1,20}けど、)', tail.lstrip())
+    if (not done or caveat
+            or re.fullmatch(r'(?:うん|はい|ああ|なるほど|そうね|そうだね|ごめん)[。！？]', done)):
+        return 'ごめん、今の返事は途中で切れちゃった。'
+    return done
+
+
+def _capability_limit(text, speech, *, edit_intervals=(), partner_b2=False):
     """会話だけの入口で明示的に不可能な約束を読み上げない。"""
     tail = re.sub(r'\s+', '', _last_request(text))
     line = re.sub(r'\s+', '', speech)
+    if partner_b2:
+        from ravora.jawiki import capability_reply
+        if answer := capability_reply(text, speech):
+            return answer
+        # 控除後の「安い」は費用と可処分額で意味が逆になる。金額の対象が
+        # 明示されていないのにモデルが手取りの大小を補った場合だけ確認する。
+        if (re.search(r'税引|控除|差し引', tail)
+                and re.search(r'(?:の方|のほう|より)(?:が|は|も)?(?:安い|高い)', tail)
+                and not re.search(r'手取り|可処分|残[るりっ]|生活費|支出|負担額|物価|給料|給与|年収|'
+                                  r'(?:家賃|費用|料金|価格|税金)(?:は|が|の方|のほう)',tail)
+                and not re.search(r'[「『“"？?]|引用|訳して|繰り返|やめて|訂正',tail)
+                and re.search(r'手取り|手元に残|可処分', line)
+                and not re.search(r'[？?]|どちら|どっち|確認', line)):
+            return '比べているのは、出ていくお金と手元に残るお金、どっち？'
     if not re.search(r'[「『“"]|じゃなくて|ではなく|訂正|やっぱり|例文|台詞|セリフ', tail):
         if (re.search(r'(?:この話|その話|話題|続き).{0,12}(?:やめ|置いと|ここまで)|無理に.{0,10}しなくていい|触れないで', tail)
                 and re.search(r'[？?]|どうして|教えて|聞かせて|なのかな|話してみて|(?:^|[。、])(?:僕|俺)[もはが]', line)):
@@ -376,17 +451,34 @@ def _capability_limit(text, speech):
             if re.search(r'から(?:想像|推測|判断)|を(?:参考|手がかり)に', line):
                 return '話の流れから想像しただけだよ。'
             if re.search(r'見た|見え|読んだ|確認し|確認できた|載って|ヒント|手がかり|記録から|によると', line):
-                return 'そこまで確認できたとは言えないよ。'
+                return '私に分かるのは君が話してくれた範囲だけよ。'
     if re.search(r'覚えて|忘れないで|忘れずに', tail):
-        if (re.search(r'覚え(?:る|て(?:おく|る|待|い|あげ))|忘れない|記憶し|保存し|控えておく|続き.{0,8}待ってる', line)
+        present = recall_question(tail) and not re.search(r'今後|次回|次の会話|これから|ずっと|いつまでも|明日|約束', line)
+        claim = re.sub(r'覚えて(?:い?る|い?た|い?ます)(?!ように|つもり)', '', line) if present else line
+        if (re.search(r'覚え(?:る|て(?:おく|る|待|い|あげ|おこ))|忘れない|記憶し|保存し|控えておく|続き.{0,8}待ってる', claim)
                 and not re.search(r'この会話|この場|今の会話|このやり取り', line)):
             return 'この会話の中なら、続きから話せるよ。'
-    if re.search(r'音|曲|歌|再生|映像|動画', tail):
+    media = re.search(r'音|曲|歌|再生|映像|動画', tail)
+    if media or (partner_b2 and re.search(r'(?i:TTS)', tail)):
         play_request = (re.search(r'(?:(?<![本弱])音|曲|歌)(?:を)?[聞聴]かせて', tail)
                         and not re.search(r'例文|台詞|セリフ|[「『]', tail))
         if play_request and re.search(r'(?:音|曲|歌)(?:を)?[聞聴]かせて(?:よ|ね|ほしい|くれる)?[。！？!?]*$', line):
             return '片耳ずつ、同じところを聴き比べてみて。'
-        if any(t not in text for t in re.findall(r'[0-9０-９一二三四五六七八九十]+[分秒]半?', line)):
+        latency = (partner_b2 and re.search(r'(?i:TTS|LLM|STT|レイテンシ|音声合成)',text)
+                   and re.search(r'(?i:速度|遅|待ち|P(?:50|95)|秒|ms|合成時間)',text)
+                   and not play_request and not re.search(r'曲|音源|動画|録音|映像|再生位置|秒目|秒のところ',text+line))
+        for stamp in _MEDIA_TIME.finditer(line):
+            if latency:
+                continue
+            if stamp[0] in text:
+                continue
+            # 「一秒ごとに調整」の一秒は再生位置「一秒のところ」と別。
+            if stamp[0] in edit_intervals and _INTERVAL.match(line, stamp.end()):
+                continue
+            if re.search(r'動画|映像', tail) and not play_request:
+                from ravora.voice_clauses import short_lead_enabled
+                if short_lead_enabled():
+                    return '動画のどの部分のことか、もう少し教えて。'
             return '重なってる音を一つずつ追ってみて。'
         if (re.search(r'(?:曲|音源|音楽|歌|音).{0,14}(?:聞かせ|聴かせ|流して|再生)', tail)
                 and re.search(r'(?:一緒に|二人で).{0,16}[聴聞](?:こう|いてみよう|きましょう)', line)):
@@ -395,8 +487,9 @@ def _capability_limit(text, speech):
             return '私は試聴できないけど、片耳ずつ聴き比べてみて。'
         if re.search(r'[聴聞]いて(?:みる|みた|いる|る|おく)', line):
             return '私には試聴できないよ。どんな音だった？'
-        if re.search(r'流す|(?:流し|鳴らし)(?:てみる|ておく|た|ます)|再生(?:する|した|しておく|します)|[聴聞]かせ(?:る|た)よ?', line):
-            return 'ここからは再生できないよ。'
+    if ((media or (partner_b2 and re.search(r'(?i:TTS|PCM)', tail)))
+            and _playback_claim(tail, line, partner_b2=partner_b2)):
+        return 'ここからは再生できないよ。'
     if re.search(r'編集|戻して|修正して|消して|削除して|直して|どう直せ', tail):
         if re.search(r'(?:戻|直|消)す(?:よ(?!り)|ね|から|[。！]|$)|(?:編集|修正|削除)(?:した|する|します)|(?:戻|直|消)したよ', line):
             if (re.search(r'(?:ここ|そこ|この部分|その部分|今のところ|指定箇所|[一1１]か所)だけ.{0,14}戻して', tail)
@@ -449,10 +542,17 @@ class HostReply:
             raise ValueError('UNEXPECTED_DELIVERY_INPUT')
         self.classify = classify
         self.estimate = estimate
+        self.partner_b2 = self.incomplete = False
+        if kanon and focus:
+            from ravora.voice_clauses import OWNER_SPEECH_CHARS, short_lead_enabled, partner_b2_enabled
+            self.partner_b2 = partner_b2_enabled()
+            if short_lead_enabled():
+                limit = min(limit, OWNER_SPEECH_CHARS)
         self.limit = limit
         self.kanon = kanon
         self.focus = focus
         self.source = source if focus else ''
+        self.edit_intervals = ()
         self.options = numbered_options(self.source)
         self.pick = None
         self.corrected = False
@@ -492,10 +592,36 @@ class HostReply:
         return (start + (SPOKEN_ANSWER if self.kanon or len(self.source) >= 100 else '') + FOCUS + '「返答先」は発話末尾の引用。' + labels + '。曖昧ならhold。' + hint
                 + '\n感情の候補は応じ方の参考だけ。見聞きした証拠にしない。' + direction)
 
+    def bind_edit_intervals(self, context):
+        """本人用の一回答で、直前の本人発話にある動画の編集間隔だけを照合する。"""
+        from ravora.voice_clauses import short_lead_enabled
+        self.edit_intervals = ()
+        if not short_lead_enabled() or not re.search(r'映像|動画', self.source):
+            return
+        from ravora.developer_profile import SessionExcerpts
+        from ravora.developer_subject import recent_questions
+        if not isinstance(context, SessionExcerpts) or context.query != self.source:
+            return
+        turns = recent_questions(context.projection(self.source))
+        if not turns:
+            return
+        prior = turns[-1][1]
+        if (not re.search(r'動画|映像', prior) or not re.search(r'調整|補正|編集|直し|直す|カット', prior)
+                or re.search(r'[「『“"?？]|別の|話を変|ところで|じゃなく|訂正|やめて|違う|再生位置|タイムスタンプ',
+                             prior + self.source)):
+            return
+        self.edit_intervals = tuple(m[0] for m in _MEDIA_TIME.finditer(prior) if _INTERVAL.match(prior, m.end()))
+
     def _checked(self, output, pick=None):
         if not self.source:
             return output
-        line = _capability_limit(self.source, output.speech)
+        line = _capability_limit(self.source, output.speech, edit_intervals=self.edit_intervals,
+                                 partner_b2=self.partner_b2)
+        if self.partner_b2 and len(line) == self.limit and not re.search(r'[。！？!?][」』”]*$', line):
+            # maxLength で閉じた JSON も、単語の途中で終わり得る。原文の検査は先に行う。
+            self.incomplete = True
+            line = _capability_limit(self.source, _complete_reply(line), edit_intervals=self.edit_intervals,
+                                     partner_b2=True)
         if self.options:
             if pick not in self.options or (self.pick and self.pick != pick):
                 raise CharacterError('PUBLIC_OUTPUT_SCHEMA_INVALID')
@@ -558,6 +684,34 @@ class HostReply:
         if not self.kanon:
             return None
         return self.closed_speech(wire)
+
+    def sentence_prefix(self, wire):
+        """端末内の合成候補。閉じた本文・演技・配信許可は一切更新しない。"""
+        if (not self.kanon or self.options or self.local_speech or self.preview
+                or len(wire) > self.limit + 2048 or not re.search(r'[。！？、]|\\u', wire)):
+            return None
+        match = self._opening(wire, speech=True)
+        if not match or not wire[match.end():].startswith('"'):
+            return None
+        # 未閉鎖の文字列だけを読む。中途のエスケープ、不正な末尾、複数フィールドを拒否する。
+        try:
+            raw = json.loads(wire[match.end():] + '"')
+            raw.encode('utf-8', 'strict')
+            speech = PublicOutput.validate(dict(speech=raw, expression='neutral', motion='none'),
+                                           limit=self.limit).speech
+        except (ValueError, CharacterError):
+            return None
+        from ravora.spoken_language import first_spoken_clause, japanese_reply_parts
+        from ravora.voice_clauses import short_lead_enabled
+        clause = first_spoken_clause(speech, partial=True) if short_lead_enabled() else None
+        head = (clause or japanese_reply_parts(speech, spoken_host=True))[0]
+        if (not 4 <= len(head) <= self.limit or (not clause and head[-1] not in '。！？')
+                or re.search(r'[「」『』（）“”()"\\]', head)
+                or head.rstrip('。！？') in ('うん','はい','そうだね','なるほど','えっと')
+                or (self.source and _capability_limit(self.source, head, edit_intervals=self.edit_intervals,
+                                                       partner_b2=self.partner_b2) != head)):
+            return None
+        return head, match['acting']
 
     def closed_speech(self, wire):
         # Local-only preparation, never the output or playback authorization.

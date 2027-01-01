@@ -144,10 +144,23 @@ def acknowledgment(text):
     return laughter_only(text) or (bool(words) and "?" not in text and set(words) <= ACK_WORDS)
 
 
+_SPEAKER = r'(?:僕|ぼく|俺|おれ|私|わたし)'
+_BANTER_STYLE = (r'(?:(?:軽い|軽めの|こういう|辛口の|辛辣な)?(?:いじり|からかい|ツッコミ)|'
+                 r'(?:いじられる|からかわれる|ツッコまれる)の)')
+
+
 def banter_preference(text):
     """Only an explicit, standalone request or first-person preference can persist."""
     words = text.casefold().replace("’", "'").strip().rstrip("!.。！").strip()
     words = re.sub(r',? please$', '', words)
+    # 好みの表明だけを扱う。今回だけの誘い、引用、設定の変更依頼には広げない。
+    style = rf'(?:{_SPEAKER}は[、,]?)?{_BANTER_STYLE}[がは]'
+    if (re.fullmatch(style + r'(?:苦手|嫌い|好きじゃない)(?:です|だよ|だな)?', words)
+            or re.fullmatch(_BANTER_STYLE + r'[はを]?(?:もう)?(?:控えて|やめて)(?:ほしい|欲しい|ください|ね)?', words)
+            or re.fullmatch(rf'{_SPEAKER}(?:のこと)?を(?:もう)?いじらないで(?:ほしい|欲しい|ください)?', words)):
+        return 'dislike'
+    if re.fullmatch(style + r'(?:好き|大好き)(?:です|だよ|だな|なんだよね)?', words):
+        return 'like'
     if re.fullmatch(r"(?:please )?(?:stop teasing me|(?:don't|do not) tease me)(?: anymore)?"
                     r"|i (?:dislike|(?:don't|do not) (?:like|enjoy)) (?:being teased|(?:it )?when you tease me|this kind of teasing|our banter)"
                     r"|(?:もう)?からかわないで(?:ほしい|ください)?", words):

@@ -164,12 +164,19 @@ async function setupOutput(context,rate){
   node.port.onmessage=({data})=>{
     if(data.kind==='error'){fail('Playback buffer full.');return;}
     if(data.kind==='interrupted'){
+      const token=continuation?.stopToken;
+      if(token&&token.turn_id===data.turn_id&&continuation.id===inputId&&!continuation.reported){
+        continuation.reported=true;
+        if(ws?.readyState===WebSocket.OPEN)send({kind:'playout_stopped',token,next_id:inputId,
+          frames:data.frames,fade:data.fade_frames});
+      }
       const cancelled=diagnostics.interruptions.find(row=>row.turn_id===data.turn_id);
       if(cancelled)cancelled.playout={...data,stoppedPerformanceMs:performance.now()};
       return;
     }
     if(data.kind==='started'&&current?.token.turn_id===data.turn_id)releasePilot();
     if(data.kind==='started'&&current?.token.turn_id===data.turn_id&&!current.ended&&!reactionLocked){
+      if(cfg?.local_backchannel&&monitoring)send({kind:'playout_started',token:current.token});
       current.speaking=true;current.playoutPerformanceMs=performance.now();
       listener?.reply(current.action?.expression,current.playoutPerformanceMs);
       listener?.start(current.playoutPerformanceMs);
@@ -199,7 +206,7 @@ async function output(rate=outputRate()){
   await active.resume();
   if(busy && !current?.speaking)releaseOutput??=holdOutput(ctx);
 }
-function ack(){if(current?.ended&&current?.complete&&!current.ackSent){current.ackSent=true;evaluation.timing(current);send({kind:'played',token:current.token,frames:current.frames});}}
+function ack(){if(current?.ended&&current?.complete&&!current.ackSent&&!current.checkingSpeech){current.ackSent=true;evaluation.timing(current);send({kind:'played',token:current.token,frames:current.frames});}}
 function discard(interrupt=false){
   const turn=current?.token.turn_id;
   // 認識中の取り消しには、まだこの入力の吹き出しが存在しない。
@@ -458,8 +465,23 @@ async function connect(){
       return;
     }
     if(value.input_id&&value.input_id!==inputId)return;
+    if(value.kind==='speech_check'&&current&&current.token.turn_id===value.token?.turn_id){
+      current.checkingSpeech=value.pending;
+      node.port.postMessage({kind:'duck',turn_id:current.token.turn_id,active:value.pending});
+      if(!value.pending)ack();
+      return;
+    }
+    if(value.kind==='played_pending'&&current&&current.token.turn_id===value.token?.turn_id){
+      current.ackSent=false;
+      ack();
+      return;
+    }
     if(value.kind==='resumed'){
       continuation={id:value.next_id,stage:current?.ended?'ended':current?.speaking?'playing':'before'};
+      if(current&&value.stop_token?.turn_id===current.token.turn_id){
+        continuation.stopToken=current.token;
+        if(!current.ackSent){try{evaluation.timing(current);}catch{ /* Stop audio even if timing failed. */ }}
+      }
       diagnostics.interruptions.push({input_id:inputId,turn_id:current?.token.turn_id,
         speaking:Boolean(current?.speaking),elapsed_ms:value.offset_ms});
       // 旧音声と判定は即時に取り消す。最後に描いた姿勢だけを次の入力へつなぐ。
@@ -468,8 +490,16 @@ async function connect(){
       inputId=value.next_id;inputEnd=null;finalSttPerformanceMs=undefined;
       reactionSeq=0;reactionLocked=false;listening=false;startAt=performance.now();
       listener=createListeningFace(selectedFaceMode(),previousPose,startAt);
-      $('resume-status').textContent='Previous reply cancelled. Listening for more.';
+      $('resume-status').textContent=continuation.stopToken?'Playback stopped. Listening for more.':'Previous reply cancelled. Listening for more.';
       status('Listening for more…');controls();return;
+    }
+    if(value.kind==='playout_saved'){
+      if(!continuation?.reported||continuation.saved||continuation.stopToken?.turn_id!==value.token?.turn_id)return;
+      continuation.saved=true;
+      message('user',value.question);
+      message('assistant',value.partial?(value.reply+' [interrupted]').trim():value.reply);
+      $('resume-status').textContent='Saved the played portion. Listening for more.';
+      return;
     }
     if(value.kind==='monitor_ended'){
       if(monitoring){await stopMic();controls();}

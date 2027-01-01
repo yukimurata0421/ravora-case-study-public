@@ -141,7 +141,8 @@ class GeminiMemoryTests(unittest.TestCase):
 
     def test_private_source_or_opt_out_never_reaches_the_extractor_transport(self):
         for text in ["I rebuilt an oven, but don't save this.",'My contact is me@example.test and I enjoy pottery.',
-                     'これはオフレコ。謎解きが好き。','ここに私の暗証番号を書くよ。','この話は覚えておかないで。']:
+                     'これはオフレコ。謎解きが好き。','ここに私の暗証番号を書くよ。','この話は覚えておかないで。',
+                     'この記事は記録しないでほしい。']:
             http=HTTP();result=GeminiMemoryExtractor(self.s,http).extract_job({'text':text})
             self.assertEqual(result.candidates,());self.assertEqual(http.calls,[])
 

@@ -10,7 +10,7 @@ import threading
 import time
 import wave
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.public_privacy import contact_details
 from ravora.ray_character import PublicOutput
 from ravora.speech import utterance_word_starts

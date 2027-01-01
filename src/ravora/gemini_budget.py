@@ -2,7 +2,7 @@
 from datetime import datetime, timedelta, timezone
 import logging
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 JST = timezone(timedelta(hours=9))
 MONTH_USD = 20

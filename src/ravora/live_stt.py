@@ -7,7 +7,7 @@ import time
 
 from ravora.input_records import DeveloperError, InputRecords
 from ravora.developer_http import RequestError
-from ravora.providers import ProviderError, Transport
+from ravora.adapters.transport import ProviderError, Transport
 from ravora.settings import SettingsError
 from ravora.stt import speech_access_token
 

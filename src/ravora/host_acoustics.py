@@ -403,3 +403,36 @@ class Analyzer:
                 if status == 'ready' and candidate:
                     features = replace(features, expression=candidate)
         return features, metrics
+
+
+def relative_opening(features, acting):
+    """感情の分類とは独立。発話の最初と最後の各1/3で、音高と音量が揃って動いた時だけ追従。"""
+    if (features.voiced_fraction < .5 or features.speech_seconds < 1.
+            or len(features.pitch_path) != 3 or len(features.energy_path) != 3):
+        return ''
+    pitch = features.pitch_path[-1] - features.pitch_path[0]
+    energy = features.energy_path[-1] - features.energy_path[0]
+    if pitch >= 3 and energy >= 3 and acting in ('normal', 'amused', 'surprised', 'delighted', 'proud'):
+        return 'lift'
+    if pitch <= -3 and energy <= -3 and acting in ('normal', 'warm', 'worried', 'serious', 'ironic'):
+        return 'soft'
+    return ''
+
+
+def shape_opening(pcm, start_frame, rate, style):
+    """先行合成済みの先頭1.2秒だけ強弱を付ける。再合成・長さや音高の変更はしない。"""
+    if style not in ('amused', 'warm', 'lift', 'soft') or start_frame >= rate * 1.2:
+        return pcm
+    n = min(len(pcm)//2, round(rate * 1.2) - start_frame)
+    samples = np.frombuffer(pcm, dtype='<i2', count=n).astype(np.float32)
+    seconds = (np.arange(n) + start_frame) / rate
+    if style in ('amused', 'lift'):
+        # 出だしの山を少し強く。フルスケールに近いピークでは増幅を抑える。
+        gain = np.interp(seconds, [0, .14, .4, .6, 1.2], [0, .20, 0, .10, 0])
+        gain *= 1 - np.abs(samples) / 32768
+    else:
+        gain = np.interp(seconds, [0, .12, .45, 1.2], [0, -.22, -.15, 0])
+    if style in ('lift', 'soft'):
+        gain *= .4  # 物理値だけでは±9%未満。分類名や演技を割り当てない。
+    data = np.rint(samples * (1 + gain)).astype('<i2')
+    return data.tobytes() + pcm[2*n:]

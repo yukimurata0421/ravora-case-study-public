@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from ravora.llm import public
 from ravora.luna_news import NewsModel
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 def aired(db, session, turn, slot):

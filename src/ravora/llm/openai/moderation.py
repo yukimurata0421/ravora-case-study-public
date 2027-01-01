@@ -9,7 +9,7 @@ from ravora.gemini_budget import JST
 from ravora.llm import public
 from ravora.luna_request import request
 from ravora.luna_transport import REVIEW_PROFILE, structured
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 def wire_for(evidence):

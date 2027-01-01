@@ -10,7 +10,7 @@ from urllib.parse import parse_qsl, unquote, urlencode, urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
 from ravora.gemini_memory import INSTRUCTION_LIKE
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import INTEREST_DESCRIPTIONS
 from ravora.ray_memory import character_source_allowed
 from ravora.world_sources import SENSITIVE_EVENT, key, topic_key

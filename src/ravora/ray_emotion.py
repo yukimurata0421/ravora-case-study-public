@@ -10,7 +10,7 @@ import threading
 import time
 
 from ravora.jev_models import LTS, SCHEDULED_MODELS
-from ravora.providers import ProviderError, Transport
+from ravora.adapters.transport import ProviderError, Transport
 
 LOG = logging.getLogger(__name__)
 AXES = {

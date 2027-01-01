@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from ravora.jev_models import BASELINE, INTRO_END, INTRO_RATE, LTS, SCHEDULED_MODELS, STANDARD_RATE
 from ravora import gemini_budget
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 AUX_LIMIT = 2_000_000
 MEMORY_MAX_INPUT_TOKENS = 1_048_576

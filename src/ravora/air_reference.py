@@ -332,7 +332,7 @@ class Reference:
         with service.store.connect() as db:
             owner = public.source(db, service, turn)
             if not owner or owner.parent or self.published!=owner.published:
-                from ravora.providers import ProviderError
+                from ravora.adapters.errors import ProviderError
                 raise ProviderError('ARTICLE_SOURCE_EXPIRED')
             if time.monotonic()>=self.deadline or not self.valid(db,service,owner,tuple(self.offers.values())):
                 return None

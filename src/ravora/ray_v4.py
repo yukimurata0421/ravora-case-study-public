@@ -1,9 +1,7 @@
 """RAY v4 の配信用 desk。起動前に番組専用の素材だけを照合する。"""
-from hashlib import sha256
-import json
 
 from ravora import ray_v2, ray_v3
-from ravora.settings import SettingsError
+from ravora.rendering.bundle import load_bundle
 
 FOLDER = 'web/live/ray-v4'
 FONTS = {f'assets/fonts/{name}.ttf' for name in (
@@ -28,37 +26,19 @@ REQUIRED = MODEL | FONTS | {'ray-v4.js'}
 
 
 def bind(server, root, section):
-    folder = root / FOLDER
-    directory = folder.resolve(strict=True)
-    if directory != root.resolve(strict=True) / FOLDER:
-        raise SettingsError('INVALID_PROGRAM_AVATAR_ASSET')
-    manifest = (directory/'manifest.json').read_bytes()
-    digest = sha256(manifest).hexdigest()
-    if digest != section.get('bundle_sha256'):
-        raise SettingsError('PROGRAM_AVATAR_ASSET_CHANGED')
-    files = json.loads(manifest)
-    if not isinstance(files, dict) or files.keys() != REQUIRED:
-        raise SettingsError('INVALID_PROGRAM_AVATAR_ASSET')
     scene = getattr(server, 'scene', None)
     live = bool(scene and scene.overlay.live)
-    page = (f'<!doctype html><html data-live="{int(live)}"><meta charset="utf-8">'
-            '<script type="module" src="/ray-v4.js"></script></html>')
-    assets = {'/program-avatar': (page.encode(), 'text/html; charset=utf-8')}
-    for name, expected in files.items():
-        path = directory/name
-        if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 12_000_000:
-            raise SettingsError('INVALID_PROGRAM_AVATAR_ASSET')
-        data = path.read_bytes()
-        if sha256(data).hexdigest() != expected:
-            raise SettingsError('PROGRAM_AVATAR_ASSET_CHANGED')
-        if name not in FONTS:
-            mime = {'.js': 'application/javascript', '.json': 'application/octet-stream', '.png': 'image/png'}[path.suffix]
-            assets['/'+name] = data, mime
+    page = (
+        f'<!doctype html><html data-live="{int(live)}"><meta charset="utf-8">'
+        '<script type="module" src="/ray-v4.js"></script></html>'
+    )
+    bundle = load_bundle(root, FOLDER, section, page.encode(), accepts=lambda names: names == REQUIRED)
     if scene is not None:
         from ravora.desk_v4 import DeskOverlay
-        scene.overlay = DeskOverlay(directory, live=live, hours=scene.overlay.hours)
-    server.program_model = assets
-    server.avatar_manifest = dict(type='ray-v4', name='Ray v4', sha256=digest)
+
+        scene.overlay = DeskOverlay(bundle.directory, live=live, hours=scene.overlay.hours)
+    server.program_model = bundle.assets
+    server.avatar_manifest = dict(type='ray-v4', name='Ray v4', sha256=bundle.digest)
 
 
 def controls(stage, clip, *, lead_frames=0):

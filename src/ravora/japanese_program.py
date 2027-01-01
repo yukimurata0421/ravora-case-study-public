@@ -236,7 +236,7 @@ def prepare(slot, articles, prior_plans, previous_text, ask_for, held=()):
         topics.append(dict(key=a.topic_key, title=a.edition.title, target_minutes=target,
                            article=asdict(a), available=list(cached.values())))
         batches.append(source_batches(a))
-    from ravora.providers import ProviderError
+    from ravora.adapters.errors import ProviderError
     for n in range(max(map(len,batches),default=0)):
         for idx,(item,a) in enumerate(zip(topics,selected)):
             if n >= len(batches[idx]):

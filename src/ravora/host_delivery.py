@@ -122,3 +122,12 @@ def select(text, early=None, final=None):
     """完了を待たず、同じ発話について既に利用できる判定のみ参照。"""
     valid = [item for item in (early, final) if item and item.applies(text)]
     return next((item for item in valid if item.label), valid[-1] if valid else None)
+
+
+def owner_voice_style(expression, acting):
+    """本人の声から返答の強弱を選ぶ。レイ自身の演技と矛盾するときは見送る。"""
+    if expression in ('happy', 'surprise') and acting in ('normal', 'amused', 'delighted', 'surprised', 'proud'):
+        return 'amused'
+    if expression in ('fear', 'sad', 'anger', 'disgust') and acting in ('normal', 'warm', 'worried', 'serious'):
+        return 'warm'
+    return ''

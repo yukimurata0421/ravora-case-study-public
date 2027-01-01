@@ -84,8 +84,9 @@ class CharacterMemory:
                         SELECT 1 FROM character_experiences x WHERE x.memory_id=m.memory_id
                         AND NOT EXISTS (SELECT 1 FROM developer_memory_sources d JOIN source_events e ON e.id=d.event_id
                             WHERE d.event_id=x.event_id AND d.owner_key=? AND e.viewer_key=d.owner_key
-                            AND e.platform='developer' AND e.is_deleted=0))"""
-                params += (owner_hash(self.scope,owner),owner)
+                            AND e.platform='developer' AND e.is_deleted=0
+                            AND e.raw_purged_at IS NULL AND e.expires_at>?))"""
+                params += (owner_hash(self.scope,owner),owner,params[1])
             rows = db.execute("""SELECT m.memory_id,owner_hash,kind,topic,strength,importance,
                     EXISTS(SELECT 1 FROM character_preference_history h WHERE h.memory_id=m.memory_id
                            AND h.reason='operator_update')
@@ -108,23 +109,46 @@ class CharacterMemory:
                              (turn_id, now, self.scope)).fetchone()
             if not row or row[4] == 'ray-initiative' or not character_source_allowed(row[2]): return 0
             event, viewer, text, reply, _ = row
+            private_owner = getattr(self.store, 'console_owner', None)
+            target = ''
+            private_turn = private_owner is not None and row[4] == 'developer'
+            if private_turn:
+                from ravora import developer_reference
+                from ravora.developer_identity import PRIVATE_TURN
+                if viewer != private_owner or not developer_reference.safe(text) or not developer_reference.safe(reply):
+                    return 0
+                target = developer_reference.person_target(text)
             topics = topics_in(text)
             if not topics: return 0
             owner = owner_hash(self.scope, viewer)
-            previous = db.execute("""SELECT t.comment FROM conversation_turns t JOIN source_events s ON s.id=t.source_event_id
+            private_filter = (""" AND json_extract(t.metrics,'$.private_input_held') IS NULL
+                    AND json_extract(t.metrics,'$.private_viewer_masked') IS NULL """ + PRIVATE_TURN
+                              if private_turn else '')
+            previous = db.execute("""SELECT t.comment,t.turn_id FROM conversation_turns t JOIN source_events s ON s.id=t.source_event_id
                 WHERE t.viewer=? AND t.played=1 AND t.status='completed' AND s.is_deleted=0
                     AND coalesce(json_extract(t.metrics,'$.cohost_bit'),0)=0
-                    AND s.raw_purged_at IS NULL AND s.expires_at>? ORDER BY t.created_at DESC LIMIT 24""",
+                    AND s.raw_purged_at IS NULL AND s.expires_at>?""" + private_filter +
+                    " ORDER BY t.created_at DESC LIMIT 24",
                                   (self.scope + ':' + viewer, now)).fetchall()
+            if private_turn:
+                if not any(key == turn_id for _,key in previous):
+                    return 0
+                previous = [(line,key) for line,key in previous if developer_reference.safe(line)
+                            and developer_reference.person_target(line) not in ('owner','both','denied','unknown')]
             for topic in topics[:2]:
                 repeated = sum(topic in topics_in(p[0]) and character_source_allowed(p[0]) for p in previous) >= 3
                 future = (re.search(r'(?i)\b(later|next time|another time)\b|今度|後で|次回', text)
-                          and re.search(r'(?i)\b(later|next time|remember|continue)\b|今度|後で|続き', reply))
+                          and (re.search(r'(?i)\b(later|next time|remember|continue)\b|今度|後で|続き', reply)
+                               or (private_turn and re.fullmatch(
+                                   r'(?:うん、|ええ、)?次回(?:にし|話し)ましょう(?:ね)?[。！!]?', reply.strip()))))
                 preference = (re.search(r'(?i)\b(do you (?:like|prefer)|your (?:favorite|opinion))\b|どっちが好き|好み', text)
                               and topic in topics_in(reply) and re.search(r'(?i)\b(i (?:like|prefer|enjoy)|my favorite)\b|好き(?:だ|です|。|！|$)|気に入って', reply))
                 if future:
                     kind, reason, memory_owner, importance = 'goal', 'shared_future_topic', owner, .85
-                elif repeated:
+                elif repeated and target not in ('owner','both','denied','unknown'):
+                    # 本人の好みをレイに移さない。明示的な次回の話題は上で従来どおり扱う。
+                    if private_turn and target != 'ray':
+                        preference = False
                     kind, reason, memory_owner, importance = ('preference','expressed_preference','',.75) if preference else ('interest','repeated_topic',owner,.6)
                 else: continue
                 key = hashlib.sha256((self.scope+'\0'+memory_owner+'\0'+kind+'\0'+topic).encode()).hexdigest()

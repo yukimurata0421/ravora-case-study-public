@@ -5,13 +5,15 @@ import json
 import re
 import time
 
-from ravora.luna_transport import PROFILE, TIER_PROFILE, EXTENSION_PROFILE, REVIEW_PROFILE
-from ravora.providers import ProviderError
+from ravora.luna_transport import PROFILE, OWNER_LOW, TIER_PROFILE, EXTENSION_PROFILE, REVIEW_PROFILE
+from ravora import voice_db_trace
+from ravora.adapters.errors import ProviderError
 
 
 HOUR = 250_000
 DAY = 1_500_000
 TOTAL = 10_000_000
+CONSOLE_TOTAL = 1_000_000
 LIMITS = frozenset(('LOCAL_LUNA_HOUR_LIMIT','LOCAL_LUNA_DAY_LIMIT','LOCAL_LUNA_TOTAL_LIMIT'))
 PROFILES = {'desk_tier': TIER_PROFILE, 'desk_tier_review': TIER_PROFILE, 'viewer_reply': PROFILE}
 DESK_ACTIONS = ('desk_add', 'desk_objection', 'desk_judge', 'desk_appeal')
@@ -38,7 +40,9 @@ class Limits:
     development_sha256: str | None = None
 
     def __post_init__(self):
-        if not all(type(n) is int and 0 <= n <= TOTAL for n in (self.hour, self.day, self.total)):
+        ceiling = CONSOLE_TOTAL if type(self) is ConsoleLimits else TOTAL
+        if (type(self.total) is not int or not 0 <= self.total <= ceiling
+                or not all(type(n) is int and 0 <= n <= TOTAL for n in (self.hour, self.day))):
             raise ValueError('INVALID_LUNA_LIMITS')
         if self.development_sha256 is not None and (
                 type(self.development_sha256) is not str or
@@ -52,7 +56,7 @@ class ConsoleLimits(Limits):
 
     def __post_init__(self):
         super().__post_init__()
-        if (self.development_sha256 is not None or not 0 < self.total <= 1_000_000
+        if (self.development_sha256 is not None or not 0 < self.total <= CONSOLE_TOTAL
                 or not 0 < self.hour <= HOUR or not 0 < self.day <= DAY):
             raise ValueError('INVALID_CONSOLE_ALLOWANCE')
 
@@ -99,14 +103,8 @@ _BOOKINGS = """
         FROM provider_calls WHERE provider='openai' AND attempted=1"""
 
 
-def usage(db, now, limits=None):
-    """前準備・別枠・失敗も含む。送信時刻を固定し、日付や起動単位でリセットしない。"""
-    # PostgreSQLは同じ行の生成列を参照する。時間窓と精算条件は両DBで共通。
-    bookings = getattr(type(db),'luna_bookings',_BOOKINGS)
-    # The all-accounts audit keeps every row. A named limit excludes only new
-    # voice reservations explicitly tagged by the dispatch transaction below.
-    if limits is not None:
-        bookings += (' AND ' if isinstance(limits, ConsoleLimits) else ' AND NOT ') + _CONSOLE
+@voice_db_trace.stage(9)
+def _rollup(db, now, bookings, params=()):
     row = db.execute(f"""WITH bookings AS ({bookings})
         SELECT COALESCE(SUM(COALESCE(charged,held)) FILTER (WHERE sent>?),0),
              COALESCE(SUM(COALESCE(charged,held)) FILTER (WHERE sent>?),0),
@@ -114,9 +112,33 @@ def usage(db, now, limits=None):
              COUNT(*) FILTER (WHERE typeof(held)!='integer' OR held<=0
                   OR typeof(sent) NOT IN ('real','integer') OR sent<=0
                   OR (charged IS NOT NULL AND (typeof(charged)!='integer' OR charged NOT BETWEEN 1 AND held)))
-        FROM bookings""", (now-3600, now-86400)).fetchone()
+        FROM bookings""", (*params,now-3600,now-86400)).fetchone()
     if row[4]:
         raise ProviderError('INVALID_LUNA_LEDGER')
+    return row[:4]
+
+
+def usage(db, now, limits=None, *, history=None):
+    """前準備・別枠・失敗も含む。送信時刻を固定し、日付や起動単位でリセットしない。"""
+    # PostgreSQLは同じ行の生成列を参照する。時間窓と精算条件は両DBで共通。
+    bookings = getattr(type(db),'luna_bookings',_BOOKINGS)
+    prefix = None
+    if history is not None and isinstance(limits,ConsoleLimits):
+        from ravora.llm.openai.voice import VoiceHistory
+        if type(history) is not VoiceHistory:
+            raise ProviderError('INVALID_LUNA_LEDGER')
+        prefix = history.read(db,now)
+        if prefix is None:
+            bookings = getattr(type(db), 'voice_bookings', bookings)
+    # The all-accounts audit keeps every row. A named limit excludes only new
+    # voice reservations explicitly tagged by the dispatch transaction below.
+    if limits is not None:
+        bookings += (' AND ' if isinstance(limits, ConsoleLimits) else ' AND NOT ') + _CONSOLE
+    if prefix is None:
+        row = _rollup(db,now,bookings)
+    else:
+        row = _rollup(db,now,bookings+' AND luna_sent>=?',(prefix.cutoff,))
+        row = (*row[:2],row[2]+prefix.total,row[3]+prefix.reserved)
     spent = dict(hour=row[0], day=row[1], total=row[2], reserved=row[3])
     # 分離を指定した場合だけ、開発枠へ引き継いだ明細と完全に一致する分を分ける。
     # 追加・欠落・事後精算のいずれでも照合が外れるため、無条件に振り替えない。
@@ -128,7 +150,7 @@ def usage(db, now, limits=None):
     return spent
 
 
-def reserve(store, key, size, output, attempts, limits, *, check=None, news=None):
+def reserve(store, key, size, output, attempts, limits, *, check=None, news=None, history=None, owner_low=False):
     """同一DBの書き込みトランザクションで対象、残額、重複を検査し予約してから返す。"""
     with store.connect() as db:
         db.execute('BEGIN IMMEDIATE')
@@ -155,6 +177,11 @@ def reserve(store, key, size, output, attempts, limits, *, check=None, news=None
                 not callable(check) or getattr(store, 'luna_only', False) is not True
                 or not store.scheduled_budget or not getattr(store, 'luna_public_interactions', False)):
             raise ProviderError('LUNA_SOURCE_UNAVAILABLE')
+        if owner_low:
+            if (not console or news is not None or not row or row[4] not in VOICE_ACTIONS
+                    or getattr(store,'owner_settlement',None) is not None):
+                raise ProviderError('INVALID_LUNA_RESERVATION')
+            profile = OWNER_LOW
         if news is not None:
             from ravora.luna_news import NewsRequest, profile_for
             if (type(news) is not NewsRequest or not row or row[4:] != (news.purpose, news.turn)
@@ -168,10 +195,12 @@ def reserve(store, key, size, output, attempts, limits, *, check=None, news=None
             raise ProviderError('DUPLICATE_LUNA_DISPATCH')
         hold = profile.reserve(size)
         now = time.time()
-        spent = usage(db, now, limits)
+        spent = usage(db, now, limits, history=history)
         for window in ('hour', 'day', 'total'):
             if spent[window]+hold > getattr(limits, window):
                 raise ProviderError('LOCAL_LUNA_'+window.upper()+'_LIMIT')
+        program = getattr(store, 'program_window', None) if console else None
+        before = program.ledger_start(db) if program is not None else None
         if check:
             check(db, row[5], row[4], hold)
         if news is not None:
@@ -182,6 +211,10 @@ def reserve(store, key, size, output, attempts, limits, *, check=None, news=None
         db.execute("""UPDATE provider_calls SET summary=json_set(summary,
                 '$.openai_reserved_microusd',?,'$.luna_sent_at',?) WHERE id=?""", (hold,now,key))
         store._call_state(db, key, 'dispatched', attempted=True)
+        if program is not None:
+            receipt = program.ledger_write(db, before)
+    if program is not None:
+        program.committed(receipt)
     return hold
 
 
@@ -192,11 +225,16 @@ def accept(store, key, stats, *, settle=False, news_answer=None):
         row = db.execute("""SELECT json_extract(p.summary,'$.purpose'),
                 json_extract(p.summary,'$.openai_reserved_microusd'),
                 a.response_model,a.input_tokens,a.cached_input_tokens,a.output_tokens,a.total_tokens,
-                json_extract(p.summary,'$.luna_output_limit'),json_extract(p.summary,'$.ja_news_prep_slot')
+                json_extract(p.summary,'$.luna_output_limit'),json_extract(p.summary,'$.ja_news_prep_slot'),
+                json_extract(p.summary,'$.effort'),json_extract(p.summary,'$.luna_account')
             FROM provider_calls p JOIN api_usage a USING(id)
             WHERE p.id=? AND p.attempted=1 AND p.provider='openai' AND a.provider=p.provider
                 AND p.state='response_received' AND a.status=p.state""", (key,)).fetchone()
         profile = PROFILES.get(row[0]) if row else None
+        if row and row[0] in VOICE_ACTIONS and row[9]=='low':
+            if row[10]!='owner_voice_v1' or row[7] is not None:
+                raise ProviderError('LUNA_USAGE_UNCONFIRMED')
+            profile = OWNER_LOW
         if row and row[7] is not None:
             from ravora.luna_news import profile_for
             profile = profile_for(row[0], row[7])
@@ -242,10 +280,8 @@ def status(db, limits, now):
 
 def main():
     import argparse
-    from contextlib import closing
     import json
     from pathlib import Path
-    import sqlite3
     from ravora.luna_live import Settings
 
     parser = argparse.ArgumentParser(description='Luna Fast の送信台帳と残枠を読み取り専用で表示')

@@ -5,7 +5,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass, field
 
 from ravora.gemini_budget import LIMITS as GEMINI_LIMITS
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import INTEREST_DESCRIPTIONS, CharacterOpening, PublicOutput
 from ravora.ray_memory import character_source_allowed
 from ravora.topic_inquiry import NEWS_READING

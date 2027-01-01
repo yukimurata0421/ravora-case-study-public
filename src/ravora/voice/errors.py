@@ -1,7 +1,7 @@
-"""Expose stable error codes at the session boundary."""
+"""音声会話で外部へ返せる固定エラーコードを選ぶ。"""
 
-from ravora.edge_grpc import EdgeError
-from ravora.providers import ProviderError
+from ravora.adapters.errors import EdgeError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import CharacterError
 
 

@@ -119,8 +119,9 @@ You can also [rehearse a storage migration](docs/storage-rehearsal.md) and
 
 ## Code and evidence
 
-- [Follow a turn through Ray](docs/architecture/ray-next.md) maps speech, drafting, playback and history to their Python modules. The [change record](docs/history/2026-12-30-ray-next.md) explains how the public package was split.
+- [Follow a turn through Ray](docs/architecture/ray-next.md) maps speech, drafting, playback and history to their Python modules. See the [first split](docs/history/2026-12-30-ray-next.md) and the [follow-up on interrupted speech, storage and provider adapters](docs/history/2027-01-01-ray-modules.md).
 - [Architecture](docs/case-study.md) explains how recognition, speech, cancellation and memory interact.
+- [Voice and playback decisions](docs/engineering-decisions/README.md) explain how Ray handles corrections, interrupted replies and source checks.
 - [Reproduction guide](docs/reproduce.md) lists focused tests, sample reports and the limits of simulated playback. [CI runs on main](https://github.com/yukimurata0421/ravora-case-study-public/actions/workflows/ci.yml?query=branch%3Amain) show the results for each push.
 - [Avatar versions](avatar/README.md#avatar-versions) shows how to render all three studio layouts. The [recording archive](docs/recording-history.md) preserves the original portrait demos.
 

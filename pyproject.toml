@@ -10,8 +10,10 @@ requires-python = ">=3.11"
 dependencies = ["beautifulsoup4>=4.12,<5"]
 
 [project.optional-dependencies]
-storage = ["psycopg[binary,pool]>=3.3,<4", "redis>=7,<8", "duckdb>=1.5,<2"]
+storage = ["psycopg[binary,pool]>=3.3,<4", "redis>=7,<8", "duckdb>=1.5,<2", "cryptography==51.0.1"]
 article-search = ["numpy>=2,<3", "onnxruntime>=1.20,<2", "tokenizers>=0.21,<1"]
+spoken-search = ["SudachiPy==0.7.0", "SudachiDict-core==20261015"]
+nano-cuda = ["numpy==2.3.5", "onnxruntime-gpu==1.24.4", "onnx-asr==0.13.0", "onnx==1.22.0", "ml-dtypes==0.7.0"]
 observations = ["jsonschema>=4.18,<5"]
 youtube-live = ["google-auth-oauthlib==1.5.0", "google-cloud-texttospeech==2.38.0", "grpcio>=1.85.1,<2", "protobuf>=7.35.1,<8", "av==19.0.2", "numpy>=2.0,<3", "Pillow>=10", "requests>=2.32,<3", "websocket-client==1.9.0"]
 local-stt = ["faster-whisper==1.2.1", "ctranslate2==4.9.0", "onnxruntime>=1.20,<2"]

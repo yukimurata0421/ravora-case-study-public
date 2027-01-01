@@ -9,6 +9,7 @@ The map lists each selected file, its origin and its SHA-256 digest.
 
 | Area | What you can run or inspect |
 | --- | --- |
+| Design | [Eleven decisions about voice and playback](../docs/engineering-decisions/README.md) cover drafts, interruptions, reference lookup and timing. |
 | Avatar | The [v4 desk](../avatar/README.md#ray-v4-desk), [v3 room](../avatar/README.md#ray-v3-room) and [v2 desk](../avatar/README.md#ray-v2), with artwork, rig source, compiled browser code and [notices](../NOTICE.md). |
 | Speech | [Listening reactions](../docs/early-reactions.md), [drafts and synthesis](../docs/conversation-controls.md#optional-japanese-voice-drafts), cancellation, playback checks and [local evaluation](../docs/voice-evaluation.md). |
 | Conversation | A browser console, [bilingual interviews](../docs/character-interview.md), [host dialogue](../docs/studio-operations.md#let-ray-banter-with-the-host) and [microphone rehearsal](../docs/studio-operations.md#private-voice-rehearsal). |
@@ -98,7 +99,8 @@ specific push, match its commit to the [CI run on main](https://github.com/yukim
 
 | Validated (JST) | Snapshot | Record |
 | --- | --- | --- |
-| 2026-12-31 | [Record local conversation clips and distinguish a delayed acknowledgement from a lost connection](../docs/history/2026-12-31-voice-recording.md) | [Record](validation.json) |
+| 2027-01-01 | [Trace a voice interruption, a saved turn and a program frame](../docs/history/2027-01-01-ray-modules.md) | [Record](validation.json) |
+| 2026-12-31 | [Record local conversation clips and distinguish a delayed acknowledgement from a lost connection](../docs/history/2026-12-31-voice-recording.md) | [Record](history/2026-12-31-voice-recording-validation.json) |
 | 2026-12-30 | [Separate voice input, studio replies and program playback](../docs/history/2026-12-30-ray-next.md) | [Record](history/2026-12-30-turn-boundaries-validation.json) |
 | 2026-12-26 | Count phrasing from confirmed private playback without writing to shared speech history | [Record](history/2026-12-26-playback-style-validation.json) |
 | 2026-12-26 | Hide the input cache report when it cannot price the active voice session | [Record](history/2026-12-26-voice-cache-report.json) |

@@ -1,4 +1,5 @@
 """会話画面の日本語音声。文の区切りごとに合成し、再生済みの文を繰り返さない。"""
+from ravora import voice_trace
 import asyncio
 from contextlib import aclosing
 import io
@@ -63,10 +64,20 @@ async def _double_cloud_rate(packets):
         yield pairs(tail + tail[-1:]*2)
 
 
+class DeskPcm(bytes):
+    """本人用合成片の先頭。未採用の先行音声と読み元は同じキュー内で破棄する。"""
+
+    def __new__(cls, pcm, part):
+        packet = super().__new__(cls, pcm)
+        packet.part = part
+        return packet
+
+
 class KanonStream:
     """最初の一区切りができ次第送り、続きはその再生中に作る。"""
     voice = KanonSpeech.voice
     route = 'kanon'
+    allow_cloud_fallback = True
     sample_rate = RATE
 
     def __init__(self, settings, speech=None):
@@ -93,6 +104,14 @@ class KanonStream:
         return voice
 
     _acting = None
+    _completed_parts = None
+    desk = False
+
+    def with_completed_parts(self, parts):
+        from copy import copy
+        voice = copy(self)
+        voice._completed_parts = parts
+        return voice
 
     def render(self, text):
         with tempfile.TemporaryDirectory(prefix='ray-voice-') as path:
@@ -125,18 +144,28 @@ class KanonStream:
             parts = [part for part in japanese_reply_parts(text, spoken_host=True) if part.strip()]
             for index, part in enumerate(parts):
                 started = False
+                frames = 0
                 try:
+                    voice_trace.mark('tts_part', len(part), self.sample_rate)
                     async with aclosing(self._part(part)) as chunks:
                         async for pcm in chunks:
                             if not pcm or len(pcm) % 2:
                                 raise ValueError('INVALID_LOCAL_PCM')
-                            started = True
+                            frames += len(pcm)//2
+                            voice_trace.mark('tts_raw', len(pcm)//2, self.sample_rate)
                             for start in range(0, len(pcm), packet_bytes):
-                                yield pcm[start:start+packet_bytes]
+                                packet = pcm[start:start+packet_bytes]
+                                if self.desk and not started:
+                                    packet = DeskPcm(packet, part)
+                                started = True
+                                yield packet
                     if not started:
                         raise ValueError('EMPTY_LOCAL_PCM')
+                    if self._completed_parts is not None:
+                        self._completed_parts.append((part, frames))
+                    voice_trace.mark('tts_part_end')
                 except Exception as exc:
-                    if started or fallback is None:
+                    if started or fallback is None or not self.allow_cloud_fallback:
                         # 同じ文の前半を既に渡している。文頭からの再生や誤ったACKを避ける。
                         raise
                     async def rest():
@@ -145,13 +174,55 @@ class KanonStream:
                             yield following
                     async with aclosing(fallback(rest(), exc)) as packets:
                         if self.sample_rate == 48000:
+                            first = True
                             async with aclosing(_double_cloud_rate(packets)) as converted:
                                 async for pcm in converted:
-                                    yield pcm
+                                    # 別エンジンには直前の読みを引き継がない。
+                                    yield DeskPcm(pcm, '') if self.desk and first else pcm
+                                    first = False
                         else:
                             async for pcm in packets:
                                 yield pcm
                     return
+
+
+class PrivateHead:
+    """1発話限り。照合までローカルワーカーの先頭1パケットだけを預かる。"""
+    def __init__(self, voice, text, acting, call, current):
+        self.backend, self.text, self.acting = voice.speech, text, acting
+        self.call = call
+        self.used = False
+        self.source = voice.with_acting(lambda: acting)._part(text)
+
+        async def first():
+            if not current():
+                raise asyncio.CancelledError
+            voice_trace.mark('tts_ready', len(text), voice.sample_rate, 1)
+            return await anext(self.source, None)
+        self.task = asyncio.create_task(first())
+
+    def take(self):
+        call, self.call = self.call, None
+        return call
+
+    async def close(self, store=None):
+        self.task.cancel()
+        await asyncio.gather(self.task, return_exceptions=True)
+        await self.source.aclose()
+        if self.call is not None:
+            store.call_state(self.take(), 'outcome_unknown')
+
+    async def consume(self):
+        try:
+            packet = await self.task
+            if packet is None:
+                raise ValueError('EMPTY_LOCAL_PCM')
+            self.used = True
+            yield packet
+            async for packet in self.source:
+                yield packet
+        finally:
+            await self.source.aclose()
 
 
 class IrodoriStream(KanonStream):
@@ -160,17 +231,32 @@ class IrodoriStream(KanonStream):
     route = 'irodori'
     native_acting = True
 
-    def __init__(self, speech):
+    def __init__(self, speech, *, desk=False):
         if not callable(getattr(speech, 'stream_styled', None)):
             raise TypeError('Irodori requires a streaming worker')
         self.speech = speech
         self.sample_rate = speech.sample_rate
+        self.desk = desk
+        self._head = None
+
+    def with_head(self, head):
+        from copy import copy
+        voice = copy(self)
+        voice._head = head
+        return voice
 
     async def _part(self, text):
         from ravora.host_reply import ACTING
         acting = self._acting() if self._acting is not None else 'normal'
         if acting not in ACTING:
             raise ValueError('INVALID_LOCAL_ACTING')
-        async with aclosing(self.speech.stream_styled(text, acting)) as chunks:
+        head, self._head = self._head, None
+        if head and head.backend is self.speech and head.text == text and head.acting == acting:
+            stream = head.consume()
+        else:
+            if head:
+                await head.close()
+            stream = self.speech.stream_styled(text, acting)
+        async with aclosing(stream) as chunks:
             async for pcm in chunks:
                 yield pcm

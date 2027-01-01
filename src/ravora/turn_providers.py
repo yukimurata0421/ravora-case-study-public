@@ -3,7 +3,7 @@
 import threading
 import wave
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.spoken_language import RecordedReply, fixed_reply, split_reply_audio
 
 

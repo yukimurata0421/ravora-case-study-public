@@ -32,7 +32,7 @@ def capture_nodes(device):
 @asynccontextmanager
 async def open_microphone(device):
     import asyncio
-    from ravora.edge_grpc import EdgeError
+    from ravora.adapters.errors import EdgeError
     try:
         proc = await asyncio.create_subprocess_exec(
             sys.executable, '-I', '-S', __file__, device, env={},

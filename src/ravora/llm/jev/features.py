@@ -6,7 +6,7 @@ import time
 
 from ravora.gemini_budget import JST
 from ravora.jev_models import LTS
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora import scheduled_budget
 from ravora.semantic_memory import validated_choice
 

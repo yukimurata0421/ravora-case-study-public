@@ -88,7 +88,7 @@ FIXED = {
     'available': {'en': 'I can speak English or Japanese.', 'ja': '英語か日本語で話せるよ。'},
     'clarify': {'en': 'Could you put that another way?', 'ja': '別の言い方で聞いてもらえる？'},
 }
-ASSETS = Path('state/tts/language-replies')
+ASSETS = Path(__file__).resolve().parents[2] / 'state/tts/language-replies'
 
 # A name or acronym alone is common in chat. Pin only positive language cues.
 _ENGLISH_CUES = frozenset(
@@ -168,8 +168,38 @@ def can_stream_reply_parts(parts, render_ratio):
     return True
 
 
+def first_spoken_clause(text, *, partial=False):
+    """読点の前後が確かめられる先頭句。後続が引用・逆接なら全文で合成し直す。"""
+    from ravora.voice_clauses import owner_clause_enabled
+    head, comma, rest = text.partition('、')
+    if (not comma or not 6 <= len(head) <= 20
+            or re.search(r'[。！？!?「」『』“”"（）()〈〉【】…：:]', head)
+            or re.match(r'(?:なるほど|そうだね|ええと|そうですね|そうなんだ|そうなのね)', head)):
+        return None
+    tail = rest.lstrip()
+    if not re.search(r'(?:だね|だよね?|でしょ|かな|です(?:ね|よ)?|ます(?:ね|よ)?|'
+                     r'よさそうね|いいわね?|にするね|好きよ|たいな|たいね|ないよ|ないわ|なのよ|なのね)$', head):
+        # 本人用B3では語の途中を切らず、後続の内容が見えてから話題・条件の
+        # まとまりもローカル合成へ渡す。確定文と別の分割になれば採用しない。
+        if (not owner_clause_enabled() or text != head + comma + tail
+                or len(tail.rstrip('。！？!?')) < (3 if partial else 4) or len(tail) > 72
+                or not re.search(r'[一-龯ァ-ヶ]', head)
+                or not re.search(r'(?:は|も|なら|とき|だと|だって|として|だったら|だったのに|から|たら|けど|のに|より|だし|ても|ので|よ|ね|わ)$', head)
+                or re.search(r'[0-9０-９]|例えば|たとえば|それとも|もしくは|あるいは|まずは|最初に|ごめん|ありがとう', head)
+                or re.match(r'[「『（(“"、。！？]', tail)):
+            return None
+    if (not partial and len(tail.rstrip('。！？!?')) < 4) or re.match(
+            r'(?:って|と(?:い|言|思)|なんて|という|ではな|じゃな|けど|でも|ただし|いや|が[、。])', tail):
+        return None
+    return head + comma, tail
+
+
 def japanese_reply_parts(text, *, spoken_host=False):
     """Keep quotations intact and join an introductory filler to its answer."""
+    if spoken_host:
+        from ravora.voice_clauses import short_lead_enabled
+        if short_lead_enabled() and (parts := first_spoken_clause(text)):
+            return list(parts)
     closing = {'「':'」', '『':'』', '（':'）', '(':')', '“':'”'}
     stack = []
     clause_start = 0
@@ -310,7 +340,7 @@ def prepare_recorded_replies(language, voice):
 
 def split_reply_audio(text, output, render):
     """Retry a rejected Japanese sentence once, withholding both halves until complete."""
-    from .providers import ProviderError
+    from ravora.adapters.errors import ProviderError
     from .ray_v2_voice import join_plans
 
     middle = len(text) // 2

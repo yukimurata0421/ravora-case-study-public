@@ -10,7 +10,7 @@ import threading
 import time
 import unicodedata
 
-from ravora.providers import ProviderError, Transport
+from ravora.adapters.transport import ProviderError, Transport
 from ravora.scheduled_budget import twitch_review_reservation
 
 FLOOD_WINDOW = 30

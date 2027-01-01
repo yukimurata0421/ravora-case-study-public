@@ -14,7 +14,7 @@ import time
 import urllib.parse
 import wave
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.spoken_language import can_stream_reply_parts, japanese_reply_parts
 
 

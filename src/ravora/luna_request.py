@@ -5,7 +5,7 @@ import time
 
 from ravora import luna_budget
 from ravora.openai_voice import ResponseError
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 async def request(store, api, limits, turn, stage, wire, *, check, info=None, settle=False, current=None,

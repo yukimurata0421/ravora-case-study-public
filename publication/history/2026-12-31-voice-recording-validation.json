@@ -1,0 +1,80 @@
+{
+  "status": "PASS_PUBLIC_VOICE_CLIPS_AND_GUARD",
+  "validated_at_jst": "2026-12-31T20:59:52+09:00",
+  "scope": "Offline console, local MP4 export and synthetic transport observations. No broadcast, physical microphone or production GPU was used.",
+  "checks": {
+    "installed_package": {
+      "3.11.18": {
+        "extras": [
+          "console",
+          "observations"
+        ],
+        "suite": {
+          "tests_run": 1760,
+          "skip_reports": 264,
+          "failures": 0,
+          "errors": 0
+        }
+      },
+      "3.13.18": {
+        "extras": [
+          "console",
+          "observations",
+          "youtube-live"
+        ],
+        "console_startup": [
+          "default",
+          "--no-record",
+          "--no-evaluation"
+        ],
+        "voice_guard_replay": "passed"
+      }
+    },
+    "focused_checkout": {
+      "3.13.18": {
+        "modules": [
+          "test_voice_movie",
+          "test_voice_stream_guard",
+          "test_console_voice",
+          "test_voice_evaluation"
+        ],
+        "tests_run": 49,
+        "skip_reports": 0,
+        "failures": 0,
+        "errors": 0
+      }
+    },
+    "standard_replays": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing"
+    ],
+    "interview_matches_fixture": true,
+    "media_timing_tests_per_interpreter": 30,
+    "chromium": {
+      "input": "Synthetic host microphone, 440 Hz",
+      "reply": "Offline browser output, 220 Hz",
+      "playback_acknowledged": true,
+      "downloaded_and_decoded": true,
+      "short_clip_discarded": true,
+      "video": "H.264 1280x720 24 fps",
+      "audio": "AAC 48000 Hz stereo",
+      "max_duration_difference_seconds": 0.05
+    },
+    "transport": {
+      "synthetic": true,
+      "confirmed_gaps": 1,
+      "queue_warnings": 1,
+      "stopped_on": "CONNECTION_GENERATION_CHANGED"
+    },
+    "public_map": {
+      "python_modules": 306,
+      "top_level_cycles": 0,
+      "files_hashed": 1001
+    }
+  },
+  "included_private_databases_or_recordings": false,
+  "new_inference_api_calls": 0
+}

@@ -1,4 +1,4 @@
-"""Own capture and interruption monitoring while a voice session is listening."""
+"""マイクの取得と終了、再生中の割り込み監視。取得の世代と権限はセッション側で確認する。"""
 
 import asyncio
 import time
@@ -26,6 +26,19 @@ async def stop_monitor(session):
         await session.send({'kind': 'monitor_ended', 'input_id': session.input_id})
 
 
+def playout_started(session, token):
+    """音声を送った時点では早い。再生開始通知のある同じ返答だけを対象にする。"""
+    if (
+        session.monitor
+        and session.duplex
+        and session.incremental_voice
+        and token == session.token
+        and session.current(token)
+        and not session.monitor.continuation
+    ):
+        session.monitor.playing = True
+
+
 async def monitor_audio(session, data):
     """自動終話後の音声は、再発声が確定するまで端末内にだけ保持する。"""
     watch = session.monitor
@@ -39,6 +52,37 @@ async def monitor_audio(session, data):
         if watch.position >= 60000:
             await session.stop_monitor()
         return
+    if not was_pending and watch.playing:
+        decoder = getattr(session.recognizer, 'reply_probe', None)
+        if callable(decoder) and session.recognizer.local:
+            watch.check_reply(decoder)
+            await session.send(
+                {
+                    'kind': 'speech_check',
+                    'input_id': session.input_id,
+                    'token': session.token,
+                    'pending': True,
+                }
+            )
+    if watch.probe:
+        result = await watch.probe.decide(watch.continuation)
+        if session.monitor is not watch or session.mic_muted or result is None:
+            return
+        quiet_only = getattr(watch.probe, 'quiet_only', False) is True
+        watch.resolve(result)
+        if result:
+            if not quiet_only:
+                session.evaluate('event', {'kind': 'backchannel', 'offset_ms': watch.position})
+            await session.send(
+                {
+                    'kind': 'speech_check',
+                    'input_id': session.input_id,
+                    'token': session.token,
+                    'pending': False,
+                }
+            )
+            return
+        was_pending = False
     if not was_pending:
         if session.active_draft:
             session.active_draft.lead.resumed()
@@ -56,13 +100,13 @@ async def monitor_audio(session, data):
         return
     previous, prefix = session.key, session.recognized
     buffered_end_ms = time.monotonic() * 1000
-    old, next_id = session.input_id, uuid.uuid4().hex
-    # 取消の通知を重い後片付けより先に送る。音声・表示・旧ACKを同時に失効。
-    session.cancelled.set()
-    session.fence.cancel()
-    await session.send(
-        {'kind': 'resumed', 'input_id': old, 'next_id': next_id, 'offset_ms': watch.position}
-    )
+    next_id = uuid.uuid4().hex
+    # 返事を聞いた後の声は新しい発話。再生前の話し直しだけ前半と結合する。
+    heard = await session._stop_reply(watch, next_id)
+    if session.key != previous or session.closed or session.mic_muted:
+        return
+    if heard:
+        prefix = ''
     await session.cancel('VOICE_RESUMED', keep_capture=True)
     if session.closed or session.mic_muted:
         return
@@ -104,6 +148,7 @@ async def capture_dell(session, key, input_id, language, device, *, open_device)
                 while buffered is None:
                     buffered = session.onset.feed(await asyncio.wait_for(stream.readexactly(640), 2))
                 first = buffered
+                session.onset.observe(session.flow)
                 session.onset = None
             await session.start_stt(key, input_id, language, initial=first)
             if not session.input_current(key):
@@ -129,7 +174,9 @@ async def capture_dell(session, key, input_id, language, device, *, open_device)
                 if not size:
                     session.flush_capture(input_id)
                     if session.endpoint:
-                        detected = session.endpoint.end_reason(session.audio_size / 32)
+                        detected = session.endpoint.end_reason(
+                            session.audio_size / 32, draft=session.active_draft
+                        )
                         if detected:
                             await session.finish_capture(input_id, detected)
                     continue

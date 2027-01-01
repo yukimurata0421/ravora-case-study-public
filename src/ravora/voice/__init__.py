@@ -1,1 +1,1 @@
-"""Capture, recognition and response for one voice session."""
+"""マイク入力、終話、先行生成、応答、再生の各段階。セッションの状態は fast_voice が所有する。"""

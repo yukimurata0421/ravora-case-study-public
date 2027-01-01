@@ -1,22 +1,24 @@
-"""Stream recognition, continuation and final transcript handling."""
+"""音声認識開始から言い直し、確定、旧入力の破棄まで。"""
 
 import asyncio
 import hashlib
 import time
 from array import array
-from types import SimpleNamespace
 
-from ravora.comments import clean
+from ravora import voice_trace
+from ravora.chat.messages import clean
 from ravora.developer_identity import viewer_key
 from ravora.edge_grpc import EdgeClients, EdgeError
-from ravora.host_pipeline import VoiceLead, asks_for_reply, turn_cue
 from ravora.voice.capture import EarlyFinish
 from ravora.voice.errors import error_code
+from ravora.voice.intent import asks_for_reply, turn_cue
 from ravora.voice.recognition_preview import RecognitionPreview
+from ravora.voice.recognition_sources import RecognitionSources
+from ravora.voice_clauses import update_focus
 
 
 async def recognize(session, key, language, *, endpoint_factory):
-    """Finalize a single input before releasing it to the reply path."""
+    """音声入力1件の認識と先行生成を所有し、発話確定後にだけ返答へ渡す。"""
     begin = time.monotonic()
     input_id = session.input_id
     early = session.early
@@ -24,15 +26,39 @@ async def recognize(session, key, language, *, endpoint_factory):
     def lookup(text):
         if not session.s.memory_enabled:
             return ()
+        if session.incremental_voice and getattr(session.store, 'console_allowance', None):
+            from ravora.developer_reference import held, source_block_reason
+
+            if held(text) or source_block_reason(text):
+                return ()
+            if not session.input_current(key) or not session.store._active_audio(
+                key, session.inbox.session
+            ):
+                return ()
         owner = viewer_key('developer-mock' if session.mock else 'developer', session.s.developer_id)
         notes, _ = session.store.conversation_memories(owner, text, session.s)
         return [item['memory_id'] for item in notes]
 
-    lead = (
-        VoiceLead(lookup, adaptive=session.s.voice_adaptive_preview)
-        if language == 'ja-JP' and early
-        else None
-    )
+    lead = session._voice_lead(lookup) if language == 'ja-JP' and early else None
+    hints = None
+    if (
+        lead
+        and session.pause_snapshots
+        and not session.mock
+        and session.s.memory_enabled
+        and session.s.context_enabled
+        and getattr(session.store, 'console_allowance', None)
+        and (
+            getattr(getattr(session.store, 'article_candidates', None), 'cache', None) is not None
+            or getattr(getattr(session.store, 'article_candidates', None), 'semantic', None) is not None
+        )
+        and session.store.console_owner == viewer_key('developer', session.s.developer_id)
+    ):
+        from ravora.article_lookup import WindowHints
+
+        hints = WindowHints(
+            session.store, key, session.inbox.session, lambda: session.input_current(key), lead.metrics
+        )
     draft = None
     if (
         lead
@@ -50,6 +76,7 @@ async def recognize(session, key, language, *, endpoint_factory):
             from ravora.voice_delivery import ParallelDelivery
 
             lead.delivery = ParallelDelivery(session, key)
+
     preview = RecognitionPreview(
         session,
         key,
@@ -60,17 +87,19 @@ async def recognize(session, key, language, *, endpoint_factory):
         draft=draft,
         endpoint_factory=endpoint_factory,
     )
-    stream = _RecognitionStream(preview, language, begin)
+    stream = _RecognitionStream(preview, language, hints, begin)
     try:
         text, diagnostics = await session.clients.transcribe_frames(
             stream.frames(),
             stream.emit,
-            model=session.s.voice_stt_model,
+            model=session.recognition_model,
             timeout=session.s.stt_timeout,
             language=language,
             billing_usage=stream.billing_usage,
             **stream.stream_limit,
         )
+        if hints:
+            hints.close()
         if preview.split:
             if preview.manual_preview:
                 preview.draft.prime_segment(text, preview.split)
@@ -107,8 +136,17 @@ async def recognize(session, key, language, *, endpoint_factory):
             reserved_audio_seconds=session.max_input_seconds,
         )
         session.records.usage(key, {'local_diagnostics': diagnostics}, (time.monotonic() - begin) * 1000)
-        if getattr(session, 'flow', None):
-            session.flow.mark('final')
+        held = preview.held_sound
+        reviewed = bool(held and preview.energy.quiet_speech.ambiguous_after(held[0]))
+        preview.resolve_sound(text if reviewed else None)
+        if preview.offered_snapshot is not None:
+            # 本文・ハッシュは保存せず、最後の有効候補との完全一致だけを残す。
+            through = preview.offered_snapshot['snapshot_until_ms']
+            matched = preview.offered_snapshot['text'] == text and (
+                reviewed or (preview.energy.last_loud_ms or 0) <= through
+            )
+            voice_trace.mark('turn_check', through, int(matched))
+        voice_trace.mark('final', preview.sent, len(text))
         session.evaluate(
             'update',
             transcript=clean(text, 1000),
@@ -124,15 +162,52 @@ async def recognize(session, key, language, *, endpoint_factory):
             return
         if session.listening_face:
             session.update_listening_face({'text': clean(text, 1000), 'segment_final': True})
-        if early is not None:
-            early.seal(clean(text, 1000))
+        if preview.early is not None:
+            preview.early.seal(clean(text, 1000))
         if not session.input_current(key):
             return
-        await session.respond(clean(text, 1000), language, lead=lead, draft=preview.draft)
-        early = None  # respond owns final reaction cleanup once it accepts the transcript.
+        if session.session_memory and preview.draft:
+            preview.draft.begin_final(clean(text, 1000))
+        recovery = await session.respond(
+            clean(text, 1000),
+            language,
+            lead=lead,
+            draft=preview.draft,
+            handsfree=session.end_mode == 'handsfree',
+        )
+        preview.early = None  # respond owns final reaction cleanup once it accepts the transcript.
+        if recovery:
+            return recovery
+        if (
+            session.session_memory
+            and preview.draft
+            and (preview.draft.discarded or lead.retired)
+            and preview.draft.total_requests
+            and session.phase == 'generated'
+            and session.input_current(key)
+        ):
+            # 本文と全音声は送出済み。旧案の明細だけが少し遅れて届く場合に備える。
+            # 次の入力や切断を妨げず、期限後は通常の終了処理で予約を残す。
+            receiving = [task for task in (lead.draft, *lead.retired) if task and not task.done()]
+            if receiving:
+                await asyncio.wait(receiving, timeout=0.35)
     except BaseException as exc:
         code = error_code(exc)
+        # 話し直しの後半に確認できる声も文字もない。前半を復活させず、
+        # 元の音声認識エラーと区別して、新しい発声を待つ。
+        no_voice = (
+            code == 'STT_NO_FINAL_TRANSCRIPT'
+            and session.endpoint is not None
+            and session.endpoint.owner_resume
+            and session.end_reason == 'onset_silence'
+            and not session.endpoint.last_loud_ms
+            and not session.endpoint.has_text
+        )
+        if no_voice:
+            stream.billing_usage['unconfirmed_continuation'] = True
         if session.key == key:
+            if not session.cancelled.is_set() and not isinstance(exc, asyncio.CancelledError):
+                voice_trace.mark('failed', 1)
             session.evaluate('end', session.end_reason or code)
             session.evaluate(
                 'update', outcome='empty' if code == 'STT_NO_FINAL_TRANSCRIPT' else 'failed', error=code
@@ -146,9 +221,9 @@ async def recognize(session, key, language, *, endpoint_factory):
             session.phase = 'failed'
             state = 'outcome_unknown' if 'CONNECTION' in code or 'DEADLINE' in code else 'failed'
             session.records.state(key, 'empty' if code == 'STT_NO_FINAL_TRANSCRIPT' else state, code)
-        if early is not None:
-            await early.close()
-            early = None
+        if preview.early is not None:
+            await preview.early.close()
+            preview.early = None
         session.records.usage(
             key,
             {
@@ -172,8 +247,21 @@ async def recognize(session, key, language, *, endpoint_factory):
         ):
             await session.stop_capture()
             await session.send({'kind': 'reaction_reset', 'input_id': input_id})
+            if (
+                session.end_mode == 'handsfree'
+                and (no_voice or code == 'NANO_TOKEN_LIMIT')
+                and session.token is None
+            ):
+                return {
+                    'kind': 'error',
+                    'code': 'NO_SPEECH' if no_voice else code,
+                    'input_id': input_id,
+                }, None
             await session.send({'kind': 'error', 'code': code, 'input_id': input_id})
     finally:
+        await stream.sources.close()
+        if hints:
+            hints.close()
         if preview.split and not preview.split.task.done():
             preview.split.task.cancel()
             await asyncio.gather(preview.split.task, return_exceptions=True)
@@ -185,18 +273,20 @@ async def recognize(session, key, language, *, endpoint_factory):
             await preview.draft.close()
         if session.active_draft is preview.draft:
             session.active_draft = None
-        if early is not None and not session.input_current(key):
-            await early.close()
+        if preview.early is not None and not session.input_current(key):
+            await preview.early.close()
         if session.key == key and session.phase == 'failed' and session.monitor:
             await session.stop_monitor()
 
 
 class _RecognitionStream:
-    """Use one time base for audio packets, including a resumed utterance."""
+    """認識器へ渡す音声フレームと通知。一時的に認識を分割しても入力の時間軸は一つ。"""
 
-    def __init__(self, preview, language, begin):
+    def __init__(self, preview, language, hints, begin):
         self.preview = preview
+        self.sources = RecognitionSources(preview)
         self.language = language
+        self.hints = hints
         self.begin = begin
         session = preview.session
         self.reflex = session.reflex
@@ -205,6 +295,16 @@ class _RecognitionStream:
         self.stream_limit = (
             {'max_seconds': session.max_input_seconds} if session.max_input_seconds > 30 else {}
         )
+        self.tail_preview = (
+            preview.local_overlap
+            and session.luna
+            and session.endpoint
+            and session.endpoint.incremental
+            and getattr(session.recognizer, 'tail_preview', False) is True
+        )
+        if (session.pause_snapshots or self.tail_preview) and preview.detector:
+            # 自動は受信時、手動は frames() の中で観測する。同じPCMを二度解析しない。
+            self.stream_limit['speech_endpoint'] = preview.detector
         self.billing_usage = {}
         self.onset_settings = (
             {'handsfree_onset_dbfs': session.s.handsfree_onset_dbfs}
@@ -215,7 +315,7 @@ class _RecognitionStream:
         self.overlap = preview.local_overlap and preview.detector is not None
 
         self.tail_check = None
-        if self.overlap and session.endpoint and session.s.voice_tail_check:
+        if self.overlap and session.endpoint and session.s.voice_tail_check and session.recognizer is None:
             from ravora.voice_tail import TailCheck
 
             self.tail_check = TailCheck(session, preview.key, preview.input_id, preview.lead)
@@ -262,10 +362,14 @@ class _RecognitionStream:
         lead = self.preview.lead
         if value is None:
             self.preview.stopped_at = time.monotonic()
-            self.preview.consider()
+            await self.preview.consider()
             self.prime()
             return
         self.preview.sent += len(value) / 32
+        self.sources.advance(len(value) / 32)
+        voice_trace.mark('stt_read', self.preview.sent, len(value) / 32)
+        if self.hints and not session.audio_end:
+            self.hints.advance(self.preview.sent)
         if self.tail_check and not self.preview.split:
             self.tail_check.add(value)
         if self.reflex and self.reflex.feed(value, visual=True) is not None:
@@ -287,7 +391,7 @@ class _RecognitionStream:
                 lead.resumed()
                 lead.latest = None
                 self.preview.split.decided.set()
-            self.preview.consider()
+            await self.preview.consider()
             if self.tail_check and not self.preview.split and not session.audio_end:
                 self.tail_check.consider(self.preview.sent, energy, lead.latest, self.prime)
 
@@ -304,8 +408,8 @@ class _RecognitionStream:
         behind = (
             not self.preview.manual_preview and not settled and energy.recognizer_behind(self.preview.sent)
         )
-        if not (settled or behind) or not session.records.can_dispatch(
-            session.max_input_seconds - int(self.preview.sent / 1000), session.s
+        if not (settled or behind) or not session._can_split_recognition(
+            session.max_input_seconds - int(self.preview.sent / 1000)
         ):
             return False
         if behind:
@@ -345,9 +449,88 @@ class _RecognitionStream:
         session = self.preview.session
         energy = self.preview.energy
         lead = self.preview.lead
-        early = self.preview.early
         if session.input_current(self.preview.key):
+            voice_trace.hypothesis(value, self.preview.sent)
+            if value.get('kind') == 'stt_overlap':
+                self.preview.window_preview = None
+                if (
+                    session.pause_snapshots
+                    and self.preview.local_overlap
+                    and session.luna
+                    and session.endpoint
+                    and energy.incremental
+                    and energy.pause
+                    and not energy.prefix
+                    and session.s.voice_adaptive_preview
+                    and not session.audio_end
+                    and self.preview.stopped_at is None
+                    and not lead.attempts
+                    and value['text']
+                    and energy.last_loud_ms
+                    and energy.last_loud_ms <= value['through_ms'] <= self.preview.sent
+                    and not (session.monitor and session.monitor.continuation)
+                ):
+                    from ravora.developer_reference import safe
+
+                    words = ' '.join(value['text'].split())
+                    if 5 <= len(words) <= 1000 and safe(words):
+                        self.preview.window_preview = (value['through_ms'], words, value['anchor'])
+                        lead.metrics['overlap_candidates'] = lead.metrics.get('overlap_candidates', 0) + 1
+                        self.preview.offer_overlap(self.preview.sent - energy.last_loud_ms)
+                return
             if value.get('kind') == 'input_complete' and self.preview.split and not session.audio_end:
+                return
+            if self.hints and value.get('kind') == 'stt_window' and not session.audio_end:
+                self.hints.observe(value['text'], value['through_ms'], self.preview.sent)
+            if value.get('kind') == 'stt_window' and not session.audio_end:
+                self.sources.observe(value['text'], value['through_ms'])
+            if value.get('kind') == 'stt_preview':
+                # 実在する入力と確認可能な音声区間だけで仮生成を許す。
+                # 表示・表情・終話は本来の stt_partial が届くまで動かさない。
+                if (
+                    self.tail_preview
+                    and not session.audio_end
+                    and self.preview.stopped_at is None
+                    and energy.last_loud_ms
+                    and (
+                        value['through_ms'] == self.preview.sent
+                        or (
+                            self.preview.ready_to_draft(value['through_ms'])
+                            and self.preview.sent - value['through_ms'] <= 160
+                        )
+                    )
+                    and not energy.quiet_speech.waiting(self.preview.sent)
+                    and not (session.monitor and session.monitor.continuation)
+                ):
+                    words = ' '.join(value['text'].split())
+                    if self.sources.wiki:
+                        self.sources.wiki.observe(
+                            energy.prefix + words, value['through_ms'], self.preview.sent, full=True
+                        )
+                    lead.preview(
+                        energy.prefix + words,
+                        self.preview.sent,
+                        self.preview.sent - energy.last_loud_ms,
+                        self.preview.prepare_draft,
+                        energy.pause,
+                        prefix=energy.prefix,
+                        early=bool(
+                            self.preview.ready_to_draft(value['through_ms'])
+                            and (not energy.pause.active or value['through_ms'] != self.preview.sent)
+                        ),
+                    )
+                return
+            if value.get('kind') == 'stt_block':
+                # 未完の前半は画面、JEV、返答モデル、終話判定に渡さない。
+                if (
+                    session.pause_snapshots
+                    and lead
+                    and session.s.memory_enabled
+                    and not session.prefix
+                    and not session.audio_end
+                    and 0 < value.get('through_ms', 0) <= self.preview.sent
+                ):
+                    lead.prefetch_block(value['text'], self.preview.sent)
                 return
             if value.get('kind') == 'stt_activity':
                 session.evaluate(
@@ -362,6 +545,7 @@ class _RecognitionStream:
                     self.preview.detector.activity(value)
                 return
             if value.get('kind') == 'stt_partial':
+                self.preview.window_preview = None
                 if session.prefix:
                     if not value['text'].strip():
                         return
@@ -378,15 +562,64 @@ class _RecognitionStream:
                 if first_part and self.preview.split.resumed:
                     return  # 遅着した前半の結果を、訂正後の仮案には使わない。
                 limit = self.preview.split.mark if first_part else float('inf')
+                if session.pause_snapshots and not value.get('segment_final'):
+                    # 短窓は stt_window 専用。復号中に続きを受信した場合も古い全文を使わない。
+                    limit = value.get('snapshot_until_ms', 0)
+                    if not (0 < limit <= self.preview.sent and limit >= (energy.last_loud_ms or 0)):
+                        return
+                held = self.preview.held_sound
+                if held and (value['text'] != held[1] or not energy.quiet_speech.ambiguous_after(held[0])):
+                    self.preview.resolve_sound(None)
+                if (
+                    self.hints
+                    and self.hints.semantic is not None
+                    and not session.audio_end
+                    and not session.prefix
+                    and not value.get('segment_final')
+                    and 0 < limit <= self.preview.sent
+                ):
+                    self.hints.observe(value['text'], limit, self.preview.sent, full=True)
+                if (
+                    not session.audio_end
+                    and not value.get('segment_final')
+                    and 0 < limit <= self.preview.sent
+                ):
+                    self.sources.observe(value['text'], limit, full=True)
                 if self.preview.detector and not session.audio_end:
                     self.preview.detector.transcript(value, min(limit, session.audio_size / 32))
                 if session.listening_face:
                     session.update_listening_face(value)
-                if early is not None and not self.preview.defer_reaction():
-                    early.offer(value)
+                if self.preview.early is not None and not self.preview.defer_reaction():
+                    self.preview.early.offer(value)
                 if lead:
+                    if session.session_memory:
+                        focus = update_focus(value['text'])
+                        if focus:
+                            voice_trace.mark(
+                                'request_focus',
+                                len(focus.get('個数の指定', ())),
+                                len(focus.get('順序・範囲の指定', ())),
+                                int('言い直した箇所' in focus),
+                            )
                     lead.observe(value, min(limit, self.preview.sent))
-                    self.preview.consider(True)
+                    # 本人用の全文では履歴も先読みする。入力・権限・予算は送信直前に再確認する。
+                    if (
+                        session.pause_snapshots
+                        and self.preview.draft
+                        and not value.get('segment_final')
+                        and not session.audio_end
+                        and self.preview.stopped_at is None
+                        and not energy.prefix
+                        and energy.last_loud_ms
+                        and (self.preview.private_draft or limit - energy.last_loud_ms >= 80)
+                        and not (session.monitor and session.monitor.continuation)
+                    ):
+                        self.preview.draft.prefetch_reference(
+                            ' '.join(value['text'].split()),
+                            limit,
+                            documents_only=not self.preview.private_draft,
+                        )
+                    await self.preview.consider(True)
                     if self.tail_check and not self.preview.split and not session.audio_end:
                         self.tail_check.consider(self.preview.sent, energy, value, self.prime)
                     self.prime()
@@ -405,6 +638,7 @@ class _RecognitionStream:
         lead = self.preview.lead
 
         async def emit_rest(value):
+            voice_trace.hypothesis(value, self.preview.sent)
             kind = value.get('kind')
             if kind == 'input_complete':
                 return
@@ -425,14 +659,7 @@ class _RecognitionStream:
         rest, _ = session.records.create(
             hashlib.sha256((self.preview.input_id + ':rest').encode()).hexdigest()[:32], 'audio', b''
         )
-        session.records.prepare_audio(
-            rest,
-            SimpleNamespace(duration=seconds),
-            session.s,
-            'cloud_speech_grpc',
-            session.s.voice_stt_model,
-        )
-        if not session.records.dispatch(rest, session.s):
+        if not session._dispatch_recognition(rest, seconds):
             raise EdgeError(session.records.info(rest)['code'] or 'STT_SESSION_LIMIT')
         billing = {}
         started = time.monotonic()
@@ -441,7 +668,7 @@ class _RecognitionStream:
             value, _ = await session.clients.transcribe_frames(
                 self.preview.split.frames(),
                 emit_rest,
-                model=session.s.voice_stt_model,
+                model=session.recognition_model,
                 timeout=session.s.stt_timeout,
                 language=self.language,
                 billing_usage=billing,
@@ -462,7 +689,7 @@ class _RecognitionStream:
                 lead.observe(
                     dict(text=prefix, final_chars=len(prefix), segment_final=True), self.preview.sent
                 )
-                self.preview.consider(True)
+                await self.preview.consider(True)
                 return ''
             state = 'outcome_unknown' if 'CONNECTION' in code or 'DEADLINE' in code else 'failed'
             raise

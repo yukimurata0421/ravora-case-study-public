@@ -1,7 +1,7 @@
 {
-  "status": "PASS_PUBLIC_VOICE_CLIPS_AND_GUARD",
-  "validated_at_jst": "2026-12-31T20:59:52+09:00",
-  "scope": "Offline console, local MP4 export and synthetic transport observations. No broadcast, physical microphone or production GPU was used.",
+  "status": "PASS_PUBLIC_RAY_MODULES",
+  "validated_at_jst": "2027-01-01T12:46:27+09:00",
+  "scope": "Isolated local package and console checks using synthetic conversations and media. External providers, real microphones, production GPUs, external databases, deployments and viewer reception are outside these results.",
   "checks": {
     "installed_package": {
       "3.11.18": {
@@ -10,11 +10,13 @@
           "observations"
         ],
         "suite": {
-          "tests_run": 1760,
-          "skip_reports": 264,
+          "tests_run": 1972,
+          "skip_reports": 288,
           "failures": 0,
           "errors": 0
-        }
+        },
+        "packaged_files_compared": 639,
+        "file_mismatches": 0
       },
       "3.13.18": {
         "extras": [
@@ -22,26 +24,14 @@
           "observations",
           "youtube-live"
         ],
-        "console_startup": [
-          "default",
-          "--no-record",
-          "--no-evaluation"
-        ],
-        "voice_guard_replay": "passed"
-      }
-    },
-    "focused_checkout": {
-      "3.13.18": {
-        "modules": [
-          "test_voice_movie",
-          "test_voice_stream_guard",
-          "test_console_voice",
-          "test_voice_evaluation"
-        ],
-        "tests_run": 49,
-        "skip_reports": 0,
-        "failures": 0,
-        "errors": 0
+        "suite": {
+          "tests_run": 2445,
+          "skip_reports": 16,
+          "failures": 0,
+          "errors": 0
+        },
+        "packaged_files_compared": 639,
+        "file_mismatches": 0
       }
     },
     "standard_replays": [
@@ -52,7 +42,15 @@
       "media-timing"
     ],
     "interview_matches_fixture": true,
-    "media_timing_tests_per_interpreter": 30,
+    "without_site_packages": [
+      "replay",
+      "early-reaction",
+      "relationships",
+      "character-interview",
+      "media-timing",
+      "voice-guard"
+    ],
+    "media_timing_tests_per_interpreter": 38,
     "chromium": {
       "input": "Synthetic host microphone, 440 Hz",
       "reply": "Offline browser output, 220 Hz",
@@ -64,16 +62,48 @@
       "max_duration_difference_seconds": 0.05
     },
     "transport": {
-      "synthetic": true,
+      "status": "PASS_VOICE_GUARD_REPLAY",
+      "synthetic_data": true,
+      "broadcast_access": false,
       "confirmed_gaps": 1,
       "queue_warnings": 1,
-      "stopped_on": "CONNECTION_GENERATION_CHANGED"
+      "stopped_on": [
+        "CONNECTION_GENERATION_CHANGED"
+      ]
     },
     "public_map": {
-      "python_modules": 306,
+      "python_modules": 374,
+      "top_level_imports": 1045,
       "top_level_cycles": 0,
-      "files_hashed": 1001
-    }
+      "component_sizes_including_deferred_import_cycles": [
+        147,
+        3,
+        2,
+        2
+      ],
+      "files_hashed": 1107
+    },
+    "changed_python_files": {
+      "count": 193,
+      "language_target": "3.11",
+      "rules": [
+        "F811",
+        "F821",
+        "F822",
+        "F823"
+      ],
+      "findings": 0
+    },
+    "local_links_in_changed_documents": {
+      "targets": 312,
+      "anchors": 47,
+      "missing": 0
+    },
+    "secret_scan": {
+      "method": "Gitleaks on the local public payload",
+      "findings_after_review_and_rescan": 0
+    },
+    "earlier_checks": "Fixed missing imports, updated fixture bindings, retained the direct PCM path and added the missing opt-out filter. The scanner initially matched a vocabulary file checksum. Both original model digests remain in use."
   },
   "included_private_databases_or_recordings": false,
   "new_inference_api_calls": 0

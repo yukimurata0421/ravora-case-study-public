@@ -23,7 +23,7 @@ from ravora.japanese_news_bank import Bank
 from ravora.luna_request import request
 from ravora.luna_transport import PROFILE
 from ravora.openai_voice import MAX_INPUT_BYTES, payload
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 PURPOSES = frozenset("""
 ja_news_write ja_news_review

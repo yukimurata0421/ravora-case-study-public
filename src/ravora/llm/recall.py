@@ -6,7 +6,7 @@ import unicodedata
 from ravora import chat_selection, twitch_recall, viewer_recall
 from ravora.llm import public
 from ravora.memory_extraction import BroadcastPreferenceExtractor, TOPICS, _JA_TOPICS
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 _CATEGORY = {'飲み物': 'drink', '音楽': 'music', '趣味': 'hobby', 'drink': 'drink',

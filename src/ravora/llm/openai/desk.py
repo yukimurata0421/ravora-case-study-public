@@ -12,7 +12,7 @@ from ravora.llm import public
 from ravora.luna_live import bound_source
 from ravora.luna_tier import program_outputs
 from ravora.luna_transport import structured
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_register import register
 
 

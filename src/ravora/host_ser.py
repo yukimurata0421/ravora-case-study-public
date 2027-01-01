@@ -23,6 +23,22 @@ CLASSES = ('anger', 'disgust', 'fear', 'happy', 'sad', 'surprise', 'read')
 RATE = 16000
 
 
+def owner_files(root):
+    """本人用にはCPUで完結するYAMNetと対になる分類器だけを渡す。"""
+    files = {}
+    for name, limit, expected in (('yamnet.onnx', 17_000_000, ENCODER_SHA),
+                                  ('ja-v1.npz', 120_000, HEAD_SHA)):
+        path = root / name
+        if (not path.is_file() or path.resolve(strict=True) != path
+                or path.stat().st_size > limit):
+            return {}
+        data = path.read_bytes()
+        if sha256(data).hexdigest() != expected:
+            return {}
+        files[name] = data
+    return files
+
+
 def encoder(path):
     """検証済みの単一ファイルのみ。外部プロバイダやGPUは使わない。"""
     if path.stat().st_size > 17_000_000:

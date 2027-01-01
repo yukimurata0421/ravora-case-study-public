@@ -816,7 +816,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
                         self.assertFalse(store.history(owner, developer_session='unrelated'))
                         self.assertEqual(store.history(owner, developer_session=s.inbox.session)[0],
                                          ('user',edge.final_text))
-                        with patch('ravora.conversation.sensitive', side_effect=lambda line: line == edge.final_text):
+                        with patch('ravora.storage.turns.sensitive', side_effect=lambda line: line == edge.final_text):
                             self.assertFalse(store.history(owner, developer_session=s.inbox.session))
                         with self.assertRaises(ValueError):
                             store.history(owner, turn_id=s.token['turn_id'], developer_session=s.inbox.session)

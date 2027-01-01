@@ -1,39 +1,29 @@
 """Finite direct GCP clients. Reused TLS gRPC channels; retries and global fallback disabled."""
 import asyncio
-from contextlib import aclosing
-import io
 import json
 import re
 import time
-import wave
-from ravora.context_prompt import CONTEXT_RULES,context_text
-from ravora.host_pipeline import StreamingTranscript
-from ravora.relationships import RELATIONSHIP_RULES,relationship_text
-from ravora.persona import conversation_prompt, name_question_instruction, reply_style_context
+from contextlib import aclosing
+
+from ravora.adapters import recognition, synthesis
+from ravora.adapters.audio import EdgeError as EdgeError
+from ravora.adapters.audio import pcm_wave as pcm_wave
+from ravora.adapters.audio import wave_pcm as wave_pcm
+from ravora.context_prompt import CONTEXT_RULES, context_text
+from ravora.persona import (
+    conversation_prompt,
+    name_question_instruction,
+    reply_style_context,
+)
 from ravora.ray_character import PUBLIC_OUTPUT_SCHEMA, PUBLIC_PROTOCOL
-from ravora.settings import DEFAULT_STREAMING_VOICE, default_wavenet_voice, streaming_voice
-from ravora.stream_pitch import load_live_shifter, pitch_shift_pcm
+from ravora.relationships import RELATIONSHIP_RULES, relationship_text
+from ravora.settings import (
+    DEFAULT_STREAMING_VOICE,
+)
+from ravora.stream_pitch import load_live_shifter
 
 PROJECT='example-project'
 PROFILES=('wavenet_sentence','chirp_sentence','chirp_stream')
-
-
-class EdgeError(RuntimeError):pass
-
-
-def pcm_wave(data,rate):
-    out=io.BytesIO()
-    with wave.open(out,'wb') as audio:
-        audio.setnchannels(1);audio.setsampwidth(2);audio.setframerate(rate);audio.writeframes(data)
-    return out.getvalue()
-
-
-def wave_pcm(data,rate=24000):
-    with wave.open(io.BytesIO(data)) as audio:
-        if (audio.getnchannels(),audio.getsampwidth(),audio.getframerate())!=(1,2,rate):raise EdgeError('INVALID_PCM_WAV')
-        count=audio.getnframes();pcm=audio.readframes(count)
-        if len(pcm)!=count*2:raise EdgeError('TRUNCATED_PCM_WAV')
-        return pcm
 
 
 # Normal first responses arrive in 0.8-1.1 s; a request still silent after 1.3 s is likely a slow one.
@@ -45,14 +35,18 @@ class EdgeClients:
     # 日本語だけに使うローカル音声。未設定なら従来どおり Google で合成する。
     local_voice = None
     luna = None
+    recognizer = None
 
     def local_speech(self, language):
         return self.local_voice if language == 'ja-JP' else None
 
     def __init__(self,credential,*,stt_region='asia-northeast1',tts_region='asia-northeast1',project=PROJECT,
-                 language='en-US',voice=DEFAULT_STREAMING_VOICE,speaking_rate=.96,stream_pitch=0.,luna=None):
+                 language='en-US',voice=DEFAULT_STREAMING_VOICE,speaking_rate=.96,stream_pitch=0.,luna=None,recognizer=None):
         if stt_region not in ('asia-northeast1','asia-southeast1','us','eu') or tts_region!='asia-northeast1':raise EdgeError('UNAPPROVED_API_REGION')
-        if not re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]',project) or language not in ('en-US','ja-JP'):raise EdgeError('INVALID_PROJECT_OR_LANGUAGE')
+        project_required = recognizer is None or project != ''
+        if ((project_required and not re.fullmatch(r'[a-z][a-z0-9-]{4,28}[a-z0-9]', project))
+                or language not in ('en-US', 'ja-JP')):
+            raise EdgeError('INVALID_PROJECT_OR_LANGUAGE')
         self.credential=credential;self.stt_region=stt_region;self.tts_region=tts_region;self.channels=[]
         self.project=project;self.language=language;self.voice=voice;self.speaking_rate=speaking_rate
         self.stream_pitch=stream_pitch
@@ -61,14 +55,29 @@ class EdgeClients:
         self.luna = luna
         if luna is not None:
             del self.endpoints['llm']
+        if recognizer is not None:
+            if luna is None or language != 'ja-JP':
+                raise EdgeError('INVALID_STT_BINDING')
+            self.recognizer = recognizer
+            # 代替認識の試験でGoogle認証や音声合成のフォールバックを使わない。
+            self.endpoints = {}
     async def open(self):
+        if self.recognizer is not None:
+            if self.local_voice is None:
+                raise EdgeError('LOCAL_SPEECH_REQUIRED')
+            return self
         if self.stream_pitch:
             load_live_shifter()
         import grpc
         from google.auth.credentials import AnonymousCredentials
-        from google.cloud import speech_v2 as speech,texttospeech_v1 as tts
-        from google.cloud.speech_v2.services.speech.transports import SpeechGrpcAsyncIOTransport
-        from google.cloud.texttospeech_v1.services.text_to_speech.transports import TextToSpeechGrpcAsyncIOTransport
+        from google.cloud import speech_v2 as speech
+        from google.cloud import texttospeech_v1 as tts
+        from google.cloud.speech_v2.services.speech.transports import (
+            SpeechGrpcAsyncIOTransport,
+        )
+        from google.cloud.texttospeech_v1.services.text_to_speech.transports import (
+            TextToSpeechGrpcAsyncIOTransport,
+        )
         self.speech_types=speech.types;self.tts_types=tts
         options=(('grpc.enable_retries',0),('grpc.keepalive_time_ms',60000),('grpc.keepalive_timeout_ms',10000),('grpc.keepalive_permit_without_calls',0),('grpc.max_receive_message_length',16*1024*1024))
         for name in self.endpoints:
@@ -77,7 +86,9 @@ class EdgeClients:
         self.stt=speech.SpeechAsyncClient(transport=SpeechGrpcAsyncIOTransport(channel=self.channels[0],credentials=AnonymousCredentials()))
         if self.luna is None:
             from google.ai import generativelanguage_v1beta as gen
-            from google.ai.generativelanguage_v1beta.services.generative_service.transports import GenerativeServiceGrpcAsyncIOTransport
+            from google.ai.generativelanguage_v1beta.services.generative_service.transports import (
+                GenerativeServiceGrpcAsyncIOTransport,
+            )
             self.gen_types=gen
             self.llm=gen.GenerativeServiceAsyncClient(transport=GenerativeServiceGrpcAsyncIOTransport(channel=self.channels[1],credentials=AnonymousCredentials()))
         self.tts=tts.TextToSpeechAsyncClient(transport=TextToSpeechGrpcAsyncIOTransport(channel=self.channels[-1],credentials=AnonymousCredentials()))
@@ -97,68 +108,15 @@ class EdgeClients:
         return await self.transcribe_frames(frames(),emit,model=model,timeout=20)
 
     async def recognize_tail(self, audio, model, billing):
-        """短い録音専用の単発認識。ストリーミングAPIに蓄積音声を一括投入しない。"""
-        from ravora.voice_tail import MAX_TAIL_SECONDS
-        if not audio or len(audio)%2 or len(audio)>MAX_TAIL_SECONDS*32000:
-            raise EdgeError('INVALID_TAIL_PCM')
-        s = self.speech_types
-        cfg = s.RecognitionConfig(
-            explicit_decoding_config=s.ExplicitDecodingConfig(
-                encoding=s.ExplicitDecodingConfig.AudioEncoding.LINEAR16,
-                sample_rate_hertz=16000, audio_channel_count=1),
-            model=model, language_codes=['ja-JP'],
-            features=s.RecognitionFeatures(enable_automatic_punctuation=True))
-        request = s.RecognizeRequest(recognizer=f'projects/{self.project}/locations/{self.stt_region}/recognizers/_',
-                                     config=cfg, content=audio)
-        reply = await self.stt.recognize(request=request, retry=None, timeout=3, metadata=(
-            ('authorization','Bearer '+self.credential['access_token']), ('x-goog-user-project',self.project)))
-        if 'total_billed_duration' in reply.metadata:
-            billing['provider_billed_seconds'] = reply.metadata.total_billed_duration.total_seconds()
-        return ' '.join(r.alternatives[0].transcript.strip() for r in reply.results if r.alternatives).strip()
+        return await recognition.recognize_tail(self, audio, model, billing)
 
-    async def transcribe_frames(self,frames,emit,*,model='chirp_2',timeout=45,language=None,billing_usage=None,max_seconds=30):
-        if type(max_seconds) is not int or not 1 <= max_seconds <= 60:
-            raise EdgeError('INVALID_STREAMING_STT_LIMIT')
-        s=self.speech_types;begin=time.monotonic();transcript=StreamingTranscript();events=[];sent=0
-        language=language or self.language
-        if language not in ('en-US','ja-JP'):raise EdgeError('INVALID_INPUT_LANGUAGE')
-        config=s.StreamingRecognitionConfig(config=s.RecognitionConfig(
-            explicit_decoding_config=s.ExplicitDecodingConfig(encoding=s.ExplicitDecodingConfig.AudioEncoding.LINEAR16,
-                sample_rate_hertz=16000,audio_channel_count=1),model=model,language_codes=[language],
-            features=s.RecognitionFeatures(enable_automatic_punctuation=True)),
-            streaming_features=s.StreamingRecognitionFeatures(interim_results=True,enable_voice_activity_events=True))
-        async def requests():
-            nonlocal sent
-            yield s.StreamingRecognizeRequest(recognizer=f'projects/{self.project}/locations/{self.stt_region}/recognizers/_',streaming_config=config)
-            async for data in frames:
-                sent+=len(data)
-                if not data or len(data)%2 or len(data)>25000 or sent>max_seconds*32000:raise EdgeError('INVALID_STREAMING_PCM')
-                yield s.StreamingRecognizeRequest(audio=data)
-            await emit({'kind':'input_complete','input_seconds':sent/32000,'input_send_ms':(time.monotonic()-begin)*1000})
-        stream=await self.stt.streaming_recognize(requests=requests(),retry=None,timeout=timeout,metadata=(
-            ('authorization','Bearer '+self.credential['access_token']),('x-goog-user-project',self.project)))
-        async for response in stream:
-            # Google reports a per-request total, including on some streams without text.
-            if billing_usage is not None and 'total_billed_duration' in response.metadata:
-                billing_usage['provider_billed_seconds'] = response.metadata.total_billed_duration.total_seconds()
-            if response.speech_event_type:
-                event={'type':response.speech_event_type.name,'offset_ms':response.speech_event_offset.total_seconds()*1000}
-                events.append(event)
-                if event['type'] in ('SPEECH_ACTIVITY_BEGIN','SPEECH_ACTIVITY_END'):
-                    await emit({'kind':'stt_activity',**event})
-            snapshot=transcript.update(response.results)
-            if snapshot and len(snapshot['text'])>1000:
-                stream.cancel()
-                raise EdgeError('STT_TRANSCRIPT_TOO_LONG')
-            if snapshot:
-                for result in response.results:
-                    offset = getattr(result, 'result_end_offset', None)
-                    if result.is_final and result.alternatives and offset:
-                        snapshot['fixed_until_ms'] = int(offset.total_seconds()*1000)
-                await emit(snapshot)
-        text=transcript.final
-        if not text:raise EdgeError('STT_NO_FINAL_TRANSCRIPT')
-        return text,{'events':events,'final_segments':len(transcript.segments),'model':model,'endpoint':self.endpoints['stt']}
+    async def transcribe_frames(self, frames, emit, *, model='chirp_2', timeout=45, language=None,
+                                billing_usage=None, max_seconds=30, speech_endpoint=None):
+        return await recognition.transcribe_frames(
+            self, frames, emit, model=model, timeout=timeout, language=language,
+            billing_usage=billing_usage, max_seconds=max_seconds, speech_endpoint=speech_endpoint,
+        )
+
     async def classify_delivery(self, text, decision, *, model, usage, before_send):
         if self.luna is not None:
             raise EdgeError('LUNA_SEPARATE_CLASSIFICATION_DISABLED')
@@ -183,7 +141,7 @@ class EdgeClients:
             return ''
         return ''.join(part.text for part in rep.candidates[0].content.parts)
 
-    async def generate(self,text,*,model='gemini-3.5-flash-lite',prompt=None,history=(),memories=(),context=(),relationship=None,timings=None,before_send=None,developer_speaker=False,language=None,usage=None,grounding=None,host_reply=False,focus_host_tail=False,voice_hedge_ms=None,classify_host=True,continuation='',luna_sent=None):
+    async def generate(self,text,*,model='gemini-3.5-flash-lite',prompt=None,history=(),memories=(),context=(),relationship=None,timings=None,before_send=None,developer_speaker=False,language=None,usage=None,grounding=None,host_reply=False,focus_host_tail=False,voice_hedge_ms=None,classify_host=True,continuation='',luna_sent=None,confirmed_owner=False):
         if self.luna is not None:
             if model != self.luna.model:
                 raise EdgeError('LUNA_MODEL_MISMATCH')
@@ -191,7 +149,8 @@ class EdgeClients:
             stream = self.luna.generate(text,language,host=host_reply,acting=acting,classify=classify_host,
                                         focus=focus_host_tail,usage=usage,before_send=before_send,
                                         continuation=continuation,sent=luna_sent,
-                                        owner_context=context if developer_speaker else ())
+                                        owner_context=context if developer_speaker else (),
+                                        **({'confirmed_owner':True} if confirmed_owner and developer_speaker else {}))
             async with aclosing(stream):
                 async for delta in stream:
                     yield delta
@@ -349,44 +308,14 @@ class EdgeClients:
                 heartbeat.cancel()
         usage['finish_reason']=finish
         if finish!='STOP':raise EdgeError('INCOMPLETE_GENERATION')
-    async def synthesize(self,text,*,chirp=False,language=None):
-        language=language or self.language
-        t=self.tts_types;voice=streaming_voice(self.voice,language) if chirp else default_wavenet_voice(language)
-        config={'audio_encoding':t.AudioEncoding.LINEAR16,'sample_rate_hertz':24000,'speaking_rate':.96}
-        if not chirp:config['pitch']=2
-        result=await self.tts.synthesize_speech(request=t.SynthesizeSpeechRequest(input=t.SynthesisInput(text=text),
-            voice=t.VoiceSelectionParams(language_code=language,name=voice),audio_config=t.AudioConfig(**config)),
-            retry=None,timeout=20,metadata=(('x-goog-api-key',self.credential['tts_key']),))
-        return wave_pcm(result.audio_content)
-    async def synthesize_stream(self,texts,*,language=None):
-        t=self.tts_types
-        language=language or self.language
-        voice=streaming_voice(self.voice,language)
-        # Open the TTS stream with the first reply text, not before it: the service aborts an idle
-        # stream (gRPC ABORTED, seen as PROVIDER_HTTP_409) after ~6 s without input, and the LLM's
-        # first text took 5.5 s and more in later turns. Synthesis cannot start earlier anyway.
-        texts=texts.__aiter__()
-        try:first=await texts.__anext__()
-        except StopAsyncIteration:return
-        async def requests():
-            yield t.StreamingSynthesizeRequest(streaming_config=t.StreamingSynthesizeConfig(
-                voice=t.VoiceSelectionParams(language_code=language,name=voice),
-                streaming_audio_config=t.StreamingAudioConfig(audio_encoding=t.AudioEncoding.PCM,sample_rate_hertz=24000,speaking_rate=self.speaking_rate)))
-            yield t.StreamingSynthesizeRequest(input=t.StreamingSynthesisInput(text=first))
-            async for text in texts:yield t.StreamingSynthesizeRequest(input=t.StreamingSynthesisInput(text=text))
-        stream=await self.tts.streaming_synthesize(requests=requests(),retry=None,timeout=30,metadata=(('x-goog-api-key',self.credential['tts_key']),))
-        async def packets():
-            async for response in stream:
-                data=bytes(response.audio_content)
-                if data:
-                    if len(data)%2:raise EdgeError('ODD_PCM_BYTES')
-                    yield data
-        try:
-            async with aclosing(pitch_shift_pcm(packets(), self.stream_pitch)) as converted:
-                async for data in converted:
-                    yield data
-        finally:
-            stream.cancel()
+
+    async def synthesize(self, text, *, chirp=False, language=None):
+        return await synthesis.synthesize(self, text, chirp=chirp, language=language)
+
+    async def synthesize_stream(self, texts, *, language=None):
+        async with aclosing(synthesis.synthesize_stream(self, texts, language=language)) as packets:
+            async for packet in packets:
+                yield packet
 
 # Capability is on the method, so an overridden test/custom method must opt in.
 EdgeClients.generate.ray_public_output = True

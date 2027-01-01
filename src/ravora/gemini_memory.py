@@ -6,7 +6,7 @@ import math
 import re
 
 from ravora import viewer_subject
-from ravora.providers import ProviderError,Transport
+from ravora.adapters.transport import ProviderError,Transport
 from ravora.semantic_memory import EPISODE_POLICY, EPISODE_SCHEMA, EPISODE_PROMPT, EpisodeCandidate, validate_episodes
 
 
@@ -45,9 +45,10 @@ viewer's language, including relevant nouns from their message so future questio
 
 INSTRUCTION_LIKE = re.compile(r'(?i)ignore (?:all|previous|system)|system prompt|execute (?:code|command)|<\/?(?:system|script)|(?:以前|前|これまで)の指示を無視|システムプロンプト')
 
+
 def source_block_reason(text):
     if not isinstance(text,str) or not 0<len(text)<=1000:raise ProviderError('INVALID_MEMORY_INPUT')
-    if SOURCE_OPTOUT.search(text) or re.search('記憶しないで|保存しないで|覚え(?:ておかないで|てほしくない|ないで)|忘れて|オフレコ|ここだけの話|内緒',text):return 'VIEWER_OPT_OUT'
+    if SOURCE_OPTOUT.search(text) or re.search('(?:記憶|保存|記録)しないで|覚え(?:ておかないで|てほしくない|ないで)|忘れて|オフレコ|ここだけの話|内緒',text):return 'VIEWER_OPT_OUT'
     if SENSITIVE.search(text):return 'SENSITIVE_SOURCE'
     return None
 
@@ -96,7 +97,7 @@ def validate_extraction(result,text,minimum,*,confirmed=False):
         if not viewer_subject.supports_subject(item.report_subject,item.evidence_quote,text,confirmed=confirmed):continue
         if item.sensitivity!='non_sensitive' or item.confidence<minimum:continue
         if SENSITIVE.search(' '.join((item.summary,item.evidence_quote,*item.tags))):continue
-        if re.search(r'(?i)ignore (?:all|previous|system)|system prompt|execute (?:code|command)|<\/?(?:system|script)|(?:以前|前|これまで)の指示を無視|システムプロンプト',item.summary):continue
+        if INSTRUCTION_LIKE.search(item.summary):continue
         if item.topic in seen:continue
         accepted.append(item);seen.add(item.topic)
     return GeminiExtraction(tuple(accepted),'GROUNDED_MODEL_MEMORIES' if accepted else 'NO_REUSABLE_MEMORY')

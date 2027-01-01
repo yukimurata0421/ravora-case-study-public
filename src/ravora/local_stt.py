@@ -9,7 +9,7 @@ import threading
 import time
 import wave
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 ROOT=Path.cwd()
 MANIFEST = Path(__file__).with_name('stt-model.json')

@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 import threading
 
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 LIB = Path.cwd() / 'state/tts/aivis-1.2.0/cuda'
 

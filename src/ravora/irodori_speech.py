@@ -7,7 +7,7 @@ import time
 import wave
 
 from ravora.irodori_protocol import VOICE, endpoint, render
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.spoken_language import RecordedReply, can_stream_reply_parts
 
 # 試聴していない声を増やさず、表情・間と区別して合成演技を選ぶ。

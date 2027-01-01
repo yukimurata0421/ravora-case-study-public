@@ -8,7 +8,7 @@ from ravora.article_reading import safe_text
 from ravora.conversation_series import estimated_seconds
 from ravora.japanese_primary import clean_url
 from ravora.japanese_program import article_from, evidence_key, normal, same_chapter
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 SCHEMA='ravora.ja.prewritten.v3'
 QUESTION='ja_followup_question'

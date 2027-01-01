@@ -6,7 +6,7 @@ import socket
 import struct
 
 from ravora.avatar_rigs import RIGS
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.settings import SettingsError
 
 

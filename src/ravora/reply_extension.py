@@ -5,7 +5,7 @@ import threading
 import time
 
 from .conversation_context import sensitive
-from .providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from .ray_character import PublicOutput
 from .spoken_language import readable
 

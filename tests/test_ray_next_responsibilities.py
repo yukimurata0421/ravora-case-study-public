@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import AsyncMock, Mock
 
 from ravora import conversation, fast_voice, reply_generation, reply_output
-from ravora.voice import capture, endpoint, errors, response
+from ravora.edge_grpc import EdgeError
+from ravora.voice import reply_text, capture, endpoint, errors, response
 from ravora.voice.recognition_preview import RecognitionPreview
 from ravora.voice_evaluation import EvaluationConfig, VoiceEvaluation
 
@@ -28,6 +29,7 @@ class TurnBoundaries(unittest.IsolatedAsyncioTestCase):
         session = SimpleNamespace(
             s=SimpleNamespace(voice_local_overlap=False, voice_classify_delivery=False),
             endpoint=object(),
+            pause_snapshots=False,
             listening_face=face,
             token=None,
         )
@@ -67,6 +69,7 @@ class TurnBoundaries(unittest.IsolatedAsyncioTestCase):
             key='key',
             input_id='1',
             cancelled=asyncio.Event(),
+            cut_confirmation=None,
             store=object(),
             evaluate=Mock(),
             send=AsyncMock(),
@@ -74,13 +77,15 @@ class TurnBoundaries(unittest.IsolatedAsyncioTestCase):
             input_current=Mock(return_value=False),
         )
         turn = response._Response(session, '文', 'ja-JP', None, None)
+        head = turn.head = SimpleNamespace(close=AsyncMock())
         producer = asyncio.create_task(asyncio.Event().wait())
         turn.tasks.append(producer)
         session.cancelled.set()
         turn.accept = AsyncMock(side_effect=asyncio.CancelledError)
-        self.assertIsNone(await turn.run())
+        self.assertIsNone(await turn.run(False))
         self.assertTrue(turn.stop.is_set())
         self.assertTrue(producer.cancelled())
+        head.close.assert_awaited_once_with(session.store)
         session.early.close.assert_awaited_once_with()
         session.send.assert_not_awaited()
 
@@ -94,3 +99,33 @@ class TurnBoundaries(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(recorder.implementation['voice/' + name + '.py'], expected)
             finally:
                 recorder.close()
+
+    async def test_revoke_after_matching_prevents_draft_playback(self):
+        draft = Mock()
+        draft.options = None
+        draft.finalizing = False
+        draft.revalidate = AsyncMock(return_value=False)
+        ready = asyncio.get_running_loop().create_future()
+        ready.set_result(draft)
+        turn = SimpleNamespace(
+            session=SimpleNamespace(luna=None),
+            lead=Mock(),
+            draft=draft,
+            text='質問',
+            host_reply=object(),
+            candidates=(),
+        )
+        turn.lead.take.return_value = ready
+        with self.assertRaisesRegex(EdgeError, 'CONVERSATION_GROUNDING_SOURCE_REVOKED'):
+            await reply_text._matching_draft(
+                turn,
+                None,
+                {},
+                None,
+                confirmed_owner=False,
+                message_for_reply=turn.text,
+                notes=(),
+                background=None,
+            )
+        draft.revalidate.assert_awaited_once_with(None)
+        draft.authorize.assert_not_called()

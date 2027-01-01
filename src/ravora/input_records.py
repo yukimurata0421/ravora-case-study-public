@@ -37,7 +37,7 @@ class InputRecords:
         with self.store.connect() as db:db.execute('UPDATE developer_inputs SET duration_seconds=?,provider=?,model=? WHERE id=?',
             (packet.duration,provider,model or settings.stt_model,key))
 
-    def dispatch_local(self,key,settings):
+    def dispatch_local(self,key,settings,*,streaming=False):
         with self.store.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             row=db.execute("SELECT month,duration_seconds FROM developer_inputs WHERE id=? AND input_state='prepared' AND local_attempted=0",(key,)).fetchone()
@@ -47,7 +47,8 @@ class InputRecords:
             code='STT_SESSION_LIMIT' if count>=settings.stt_session_requests else 'STT_MONTHLY_AUDIO_LIMIT' if used+row[1]>settings.stt_monthly_audio_seconds else None
             if code:
                 db.execute("UPDATE developer_inputs SET input_state='held',code=?,updated_at=? WHERE id=?",(code,time.time(),key));return False
-            db.execute("UPDATE developer_inputs SET input_state='processing',local_attempted=1,updated_at=? WHERE id=?",(time.time(),key))
+            state = 'dispatched' if streaming else 'processing'
+            db.execute("UPDATE developer_inputs SET input_state=?,local_attempted=1,updated_at=? WHERE id=?",(state,time.time(),key))
         return True
 
     def dispatch(self,key,settings):

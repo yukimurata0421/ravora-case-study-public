@@ -8,7 +8,7 @@ import uuid
 from ravora.memory import safe_summary
 from ravora.relationships import VIEWER_PLATFORMS
 from ravora.viewer_recognition import name_command
-from ravora.context_prompt import context_text
+from ravora.storage.retrieval import select_context
 from ravora.memory_extraction import dialogue_terms, explicit_memory_request, historical_reference, session_recap
 from ravora.developer_identity import DEVELOPER_PLATFORMS, developer_keys
 
@@ -151,25 +151,7 @@ class ConversationContext:
                     text=('Developer: ' if tier==1 else 'Viewer: ')+question[:300]+'\nAssistant: '+answer[:600] if tier!=3 else answer[:800]
                     groups[tier].append({'context_id':f'turn:{tier}:{turn}','tier':tier,'kind':KINDS[tier],
                         'text':text,'source_turn_id':turn,'source_event_id':event})
-        # Reserve room for every tier; higher tiers get more space. Bound the
-        # actual serialized provider payload, including provenance and labels.
-        limits={1:(limit-1)//2,2:max(1,(limit-(limit-1)//2)//2)};limits[3]=limit-limits[1]-limits[2]
-        budgets={1:max_chars//2,2:max_chars*3//10,3:max_chars-max_chars//2-max_chars*3//10}
-        selected=[];turns=set()
-        for tier in (1,2,3):
-            used=0;count=0
-            for original in groups[tier]:
-                if count>=limits[tier]:break
-                if tier==3 and original.get('source_turn_id') in turns:continue
-                entry=dict(original);entry['text']=''
-                overhead=len(json.dumps(entry,ensure_ascii=False,separators=(',',':')))+1
-                room=min(800,budgets[tier]-used-overhead)
-                if room<40:break
-                entry['text']=original['text'][:room]
-                if len(context_text(selected+[entry]))>max_chars:break
-                selected.append(entry);count+=1;used+=len(json.dumps(entry,ensure_ascii=False,separators=(',',':')))+1
-                if entry.get('source_turn_id'):turns.add(entry['source_turn_id'])
-        return selected
+        return select_context(groups, limit, max_chars)
 
     def record_context_retrievals(self,turn,entries,*,call_id,prepared):
         with self.connect() as db:

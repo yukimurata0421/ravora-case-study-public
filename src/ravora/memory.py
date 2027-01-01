@@ -186,16 +186,28 @@ class MemoryRepository(Database):
     def developer_banter_memory(self, viewer, settings):
         if not settings.memory_enabled or viewer not in developer_keys(settings.developer_id):
             return []
+        return self._reply_style(viewer, settings.mode)
+
+    def _reply_style(self, viewer, mode):
         with self.connect() as db:
-            row=db.execute("""SELECT m.memory_id,json_extract(m.tags,'$[0]') FROM memory_items m
-                JOIN memory_sources x ON x.memory_id=m.memory_id
-                JOIN developer_memory_sources d ON d.event_id=x.event_id AND d.owner_key=m.viewer_key
-                JOIN source_events s ON s.id=x.event_id AND s.viewer_key=m.viewer_key
-                WHERE m.viewer_key=? AND m.scope=? AND m.topic_key='reply_style_banter'
-                AND m.approval_method='explicit_reply_style' AND m.review_state='approved'
-                AND m.sensitivity='non_sensitive' AND m.deleted_at IS NULL AND m.expires_at>? AND s.is_deleted=0
-                ORDER BY m.created_at DESC,m.memory_id DESC LIMIT 1""",(viewer,settings.mode,time.time())).fetchone()
+            return self._reply_style_in(db, viewer, mode)
+
+    @staticmethod
+    def _reply_style_in(db, viewer, mode):
+        row = db.execute(*MemoryRepository._reply_style_query(viewer, mode)).fetchone()
         return [{'memory_id':row[0],'retrieval':'private_reply_style','preference':row[1]}] if row else []
+
+    @staticmethod
+    def _reply_style_query(viewer, mode):
+        return ("""SELECT m.memory_id,json_extract(m.tags,'$[0]') FROM memory_items m
+            JOIN memory_sources x ON x.memory_id=m.memory_id
+            JOIN developer_memory_sources d ON d.event_id=x.event_id AND d.owner_key=m.viewer_key
+            JOIN source_events s ON s.id=x.event_id AND s.viewer_key=m.viewer_key
+            WHERE m.viewer_key=? AND m.scope=? AND m.topic_key='reply_style_banter'
+            AND m.approval_method='explicit_reply_style' AND m.review_state='approved'
+            AND m.sensitivity='non_sensitive' AND m.deleted_at IS NULL AND m.expires_at>? AND s.is_deleted=0
+            AND s.raw_purged_at IS NULL AND s.expires_at>?
+            ORDER BY m.created_at DESC,m.memory_id DESC LIMIT 1""",(viewer,mode,time.time(),time.time()))
 
     def recall_memory(self,viewer_key,comment,*,scope):
         _,wants_recall=retrieval_query(comment)

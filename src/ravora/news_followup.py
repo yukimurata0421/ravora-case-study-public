@@ -17,7 +17,7 @@ import zipfile
 from urllib.parse import urlsplit
 
 from ravora.article_reading import Article, Edition, Line, Reading, safe_text
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import INTEREST_DESCRIPTIONS
 from ravora.world_sources import SENSITIVE_EVENT
 

@@ -5,7 +5,7 @@ import json
 import wave
 
 from ravora.aivis_voice import UnixConnection, WAV_LIMIT
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 class RayEnglishProfile:

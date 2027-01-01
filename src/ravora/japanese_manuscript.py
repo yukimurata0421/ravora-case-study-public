@@ -9,7 +9,7 @@ import unicodedata
 from ravora.gemini_budget import LIMITS as GEMINI_LIMITS
 from ravora.article_reading import EditionHeld, Line, feature_sentences, safe_text
 from ravora.news_followup import feature_prose, passages, shape
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 def on_date(section, document_date, observed):

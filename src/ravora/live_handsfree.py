@@ -9,8 +9,8 @@ import av
 import numpy as np
 
 from ravora.developer_http import RequestError
-from ravora.edge_grpc import pcm_wave
-from ravora.fast_voice import SpeechOnset
+from ravora.adapters.audio import pcm_wave
+from ravora.voice.capture import SpeechOnset
 from ravora.live_media import RATE
 
 
@@ -59,7 +59,8 @@ def host_wave(pcm):
     frame = av.AudioFrame.from_ndarray(np.frombuffer(pcm, dtype='<i2').reshape(1, -1),
                                        format='s16', layout='mono')
     frame.sample_rate = RATE
-    converter = av.AudioResampler(format='s16', layout='mono', rate=16000)
+    # 途中認識ごとにフィルターが循環参照の回収までワーカーを保持するのを防ぐ。
+    converter = av.AudioResampler(format='s16', layout='mono', rate=16000, threads=1)
     frames = converter.resample(frame) + converter.resample(None)
     return pcm_wave(b''.join(f.to_ndarray().tobytes() for f in frames), 16000)
 

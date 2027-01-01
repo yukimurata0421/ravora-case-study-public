@@ -11,7 +11,7 @@ import urllib.request
 import urllib.error
 import threading
 
-from ravora.providers import ProviderError,NoRedirect
+from ravora.adapters.transport import ProviderError, NoRedirect
 from ravora.youtube_auth import YouTubeError
 
 LOG = logging.getLogger(__name__)

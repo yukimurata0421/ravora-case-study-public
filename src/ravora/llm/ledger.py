@@ -2,7 +2,7 @@
 from hashlib import sha256
 
 from ravora.database import MIGRATIONS, SCHEMA_VERSION
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.settings import SettingsError
 
 

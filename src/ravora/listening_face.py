@@ -4,7 +4,7 @@ from array import array
 from collections import deque
 
 from ravora.host_delivery import probability, request_spelling
-from ravora.host_pipeline import asks_for_reply, turn_cue
+from ravora.voice.intent import asks_for_reply, turn_cue
 
 
 MODES = ('off', 'sound', 'standard', 'early', 'preview')

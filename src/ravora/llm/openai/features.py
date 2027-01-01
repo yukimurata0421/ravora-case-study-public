@@ -8,7 +8,7 @@ from ravora.conversation import MemoryStore
 from ravora.luna_news import LunaBank, NewsModel
 from ravora.luna_transport import WebSocket
 from ravora.openai_voice import load_key
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 
 
 class FeatureBank(LunaBank):

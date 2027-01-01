@@ -8,7 +8,7 @@ from ravora.llm.inquiry import TopicWriter
 from ravora.luna_live import bound_source
 from ravora.luna_news import _validate
 from ravora.luna_transport import structured
-from ravora.providers import ProviderError
+from ravora.adapters.errors import ProviderError
 from ravora.ray_character import (CharacterOpening, ConversationThread, MONOLOGUE_STYLES,
                                   OPENING_IDEAS, PUBLIC_OUTPUT_SCHEMA, PublicOutput, TOPICS)
 from ravora.topic_inquiry import from_fact
